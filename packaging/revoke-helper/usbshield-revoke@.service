@@ -1,0 +1,28 @@
+[Unit]
+Description=USBShield opt-in lab Revoke request
+BindsTo=usbguard.service
+After=usbguard.service
+
+[Service]
+Type=simple
+User=usbshield-revoke
+Group=usbshield-revoke
+ExecCondition=+/usr/local/libexec/usbshield-revoke-check --attest
+ExecStart=/usr/local/libexec/usbshield-revoke-helper
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=2s
+RuntimeMaxSec=5s
+TimeoutStopSec=1s
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=true
+UnsetEnvironment=LD_PRELOAD LD_LIBRARY_PATH LD_AUDIT
+TasksMax=16

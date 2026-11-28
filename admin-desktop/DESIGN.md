@@ -17,6 +17,7 @@
 ## Trạng thái và tác vụ
 
 - Kịch bản chính là đăng nhập, tìm endpoint, xác nhận USB đúng máy, lưu Allow/Revoke và đọc trạng thái sau thay đổi.
+- Hộp thoại Allow/Revoke hiển thị endpoint và thiết bị, yêu cầu nhập lý do trước khi lưu. Chi tiết nhật ký hiển thị lại lý do đã ghi.
 - Giữ khác biệt giữa **Mong muốn**, **Đã ACK** và actual enforcement khi API có bằng chứng tương ứng. Ghi rõ tuổi của trạng thái stale. Allow cần cắm lại. Nội dung Revoke theo khả năng phiên bản đang chạy.
 - **Cài đặt tài khoản** chỉ phục vụ đổi tên đăng nhập và mật khẩu. Xác nhận bằng mật khẩu hiện tại, dùng trường mật khẩu che ký tự, xóa dữ liệu nhạy cảm khi gửi hoặc rời trang và yêu cầu đăng nhập lại sau khi đổi.
 - Kiểm trạng thái loading, rỗng, lỗi, timeout và kết quả ghi chưa chắc chắn. Hộp thoại xác nhận cho thao tác nhạy cảm phải có nhận diện đối tượng và lựa chọn hủy. Hiển thị khi phiên hết hạn, chặn thao tác trùng và để người dùng kiểm lại trạng thái sau timeout.

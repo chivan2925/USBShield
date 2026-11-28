@@ -13,6 +13,8 @@ import javafx.scene.control.Label;
 import javafx.scene.control.TableView;
 import javafx.scene.control.TextField;
 import javafx.scene.paint.Color;
+import javafx.stage.Stage;
+import javafx.stage.Window;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -159,6 +161,82 @@ class DesktopViewTest {
             assertEquals(2, updates.size());
             assertEquals("fixture-new-password", updates.getLast().newPassword());
         }
+    }
+
+    @Test void revokeDialogRequiresAReasonAndOnlySubmitsAfterConfirmation() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            var reasons = new CopyOnWriteArrayList<String>();
+            var json = new ObjectMapper();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/endpoints/EP-TEST/whitelist/12", exchange -> {
+                if (!"DELETE".equals(exchange.getRequestMethod())
+                        || !"after-login".equals(exchange.getRequestHeaders().getFirst("X-CSRF-TOKEN"))) {
+                    LocalHttpsFixture.respond(exchange, 403, "{}");
+                } else {
+                    reasons.add(json.readTree(exchange.getRequestBody().readAllBytes()).path("reason").asText());
+                    LocalHttpsFixture.respond(exchange, 204, "");
+                }
+            });
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(() -> {
+                var testStage = new Stage();
+                testStage.setScene(view.getScene());
+                testStage.setWidth(970);
+                testStage.setHeight(650);
+                testStage.show();
+                button(view, "Danh sách cho phép").fire();
+                return testStage;
+            });
+            try {
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    ((TableView<?>) view.lookup("#table")).getSelectionModel().selectFirst();
+                    return null;
+                });
+                openRevokeDialog(view, stage);
+                fx(() -> {
+                    var pane = activeDialog(stage).getScene().getRoot();
+                    assertTrue(button(pane, "Thu hồi").isDisabled());
+                    ((TextField) pane.lookup(".text-field")).setText(" \u00A0\u202F ");
+                    assertTrue(button(pane, "Thu hồi").isDisabled());
+                    button(pane, "Hủy").fire();
+                    return null;
+                });
+                assertTrue(reasons.isEmpty());
+
+                openRevokeDialog(view, stage);
+                fx(() -> {
+                    var pane = activeDialog(stage).getScene().getRoot();
+                    var reason = (TextField) pane.lookup(".text-field");
+                    reason.setText("\u00A0 Kết thúc đợt sao lưu \u202F");
+                    assertFalse(button(pane, "Thu hồi").isDisabled());
+                    button(pane, "Thu hồi").fire();
+                    return null;
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                assertEquals(java.util.List.of("Kết thúc đợt sao lưu"), reasons);
+            } finally {
+                fx(() -> {
+                    var remaining = activeDialog(stage);
+                    if (remaining != null) remaining.hide();
+                    stage.close();
+                    return null;
+                });
+            }
+        }
+    }
+
+    private static void openRevokeDialog(Parent view, Stage stage) throws Exception {
+        Platform.runLater(() -> button(view, "Thu hồi quyền cho phép").fire());
+        await(() -> activeDialog(stage) != null);
+    }
+
+    private static Window activeDialog(Stage owner) {
+        return Window.getWindows().stream().filter(window -> window instanceof Stage stage && stage.getOwner() == owner)
+                .filter(Window::isShowing).findFirst().orElse(null);
     }
 
     private static Parent signIn(DesktopController controller, int width, int height) throws Exception {

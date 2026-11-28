@@ -9,7 +9,10 @@ import java.util.List;
 public class AdminEndpointWhitelistController {
     private final EndpointPolicyService service;
     @GetMapping public List<EndpointPolicyService.EntryResponse> list(@AuthenticationPrincipal AdminIdentity admin, @PathVariable String endpointId){return service.list(admin.workspaceId(), endpointId);}
-    @PostMapping public EndpointPolicyService.EntryResponse allow(@AuthenticationPrincipal AdminIdentity admin, @PathVariable String endpointId,@RequestBody EndpointPolicyService.AllowRequest request){return service.allow(admin.workspaceId(), endpointId,request);}
+    @PostMapping public EndpointPolicyService.EntryResponse allow(@AuthenticationPrincipal AdminIdentity admin, @PathVariable String endpointId,@RequestBody EndpointPolicyService.AllowRequest request){return service.allow(admin, endpointId,request);}
     @DeleteMapping("/{entryId}") @ResponseStatus(org.springframework.http.HttpStatus.NO_CONTENT)
-    public void revoke(@AuthenticationPrincipal AdminIdentity admin, @PathVariable String endpointId,@PathVariable Long entryId){service.revoke(admin.workspaceId(), endpointId,entryId);}
+    public void revoke(@AuthenticationPrincipal AdminIdentity admin, @PathVariable String endpointId,
+                       @PathVariable Long entryId, @RequestBody(required = false) EndpointPolicyService.RevokeRequest request) {
+        service.revoke(admin, endpointId, entryId, request);
+    }
 }

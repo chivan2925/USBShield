@@ -36,7 +36,7 @@ public final class CentralLiveProbe {
             require(desktop.dashboard(Instant.EPOCH, Instant.now().plusSeconds(2)).summary().totalDevices() > 0, "dashboard");
             var devices = desktop.devices(0, "", endpoint, "blocked");
             require(devices.content().size() == 1, "observed device");
-            desktop.allow(endpoint, devices.content().getFirst().usbDeviceId());
+            desktop.allow(endpoint, devices.content().getFirst().usbDeviceId(), "Sao lưu fixture");
             var whitelist = desktop.whitelist(0, "", endpoint);
             require(whitelist.content().size() == 1, "allow mutation");
             var policyRequest = HttpRequest.newBuilder(agentOrigin.resolve("/api/agent/policy"))
@@ -47,13 +47,22 @@ public final class CentralLiveProbe {
             long desired = JSON.readTree(policy.body()).required("policyVersion").asLong();
             post(agent, agentOrigin, "/api/agent/policy/ack", endpoint, token, Map.of("appliedPolicyVersion", desired));
             require(desktop.endpoint(endpoint).appliedPolicyVersion() == desired, "ACK visible in Desktop");
-            desktop.revoke(endpoint, whitelist.content().getFirst().id());
+            desktop.revoke(endpoint, whitelist.content().getFirst().id(), "Kết thúc fixture");
             require(desktop.whitelist(0, "", endpoint).content().isEmpty(), "revoke mutation");
             var events = desktop.events(0, Map.of("endpointId", endpoint));
             require(events.content().size() == 1 && "BLOCKED".equals(desktop.event(events.content().getFirst().id()).decision()), "event queries");
             verifyEventDateBoundary(desktop, agent, agentOrigin, endpoint, token, install);
             require(desktop.audit(0).totalElements() > 0, "audit");
             verifyCredentialChange(config, desktop, endpoint);
+            var policyAudit = desktop.audit(0).content().stream().filter(row -> endpoint.equals(row.endpointId())).toList();
+            require(policyAudit.size() == 2 && policyAudit.stream().allMatch(row -> "p2-synthetic-admin".equals(row.actorUsername())),
+                    "policy audit preserves the actor before rename");
+            require(policyAudit.stream().anyMatch(row -> "POLICY_ALLOW".equals(row.action())
+                    && "Sao lưu fixture".equals(row.reason()) && row.policyVersion() == desired), "Allow reason and revision");
+            require(policyAudit.stream().anyMatch(row -> "POLICY_REVOKE".equals(row.action())
+                    && "Kết thúc fixture".equals(row.reason()) && row.policyVersion() == desired + 1), "Revoke reason and revision");
+            require("USB_POLICY_BLOCKED".equals(desktop.event(events.content().getFirst().id()).decisionReason()), "derived block reason");
+            System.out.println("PASS policy reasons and actor history through packaged HTTPS");
             desktop.revokeCredential(endpoint);
             desktop.logout();
             try {

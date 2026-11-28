@@ -113,12 +113,12 @@ final class CentralClient implements AutoCloseable {
         return page("/api/admin/audit", page, Map.of(), Audit.class);
     }
 
-    void allow(String endpoint, long device) throws IOException, InterruptedException {
-        mutate("POST", endpointPath(endpoint) + "/whitelist", Map.of("usbDeviceId", device), Void.class);
+    void allow(String endpoint, long device, String reason) throws IOException, InterruptedException {
+        mutate("POST", endpointPath(endpoint) + "/whitelist", Map.of("usbDeviceId", device, "reason", reason), Void.class);
     }
 
-    void revoke(String endpoint, long rule) throws IOException, InterruptedException {
-        mutate("DELETE", endpointPath(endpoint) + "/whitelist/" + rule, null, Void.class);
+    void revoke(String endpoint, long rule, String reason) throws IOException, InterruptedException {
+        mutate("DELETE", endpointPath(endpoint) + "/whitelist/" + rule, Map.of("reason", reason), Void.class);
     }
 
     Slot allocateSlot(UUID installation, String hostname) throws IOException, InterruptedException {

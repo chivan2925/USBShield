@@ -4,13 +4,10 @@ import com.group.usbshield.agent.endpoint.EndpointManager;
 import com.group.usbshield.agent.endpoint.EndpointRegistration;
 import com.group.usbshield.agent.sync.dto.PolicyAckRequest;
 import com.group.usbshield.agent.sync.dto.PolicyResponse;
-import com.group.usbshield.agent.sync.dto.WhitelistedDeviceDto;
 import com.group.usbshield.agent.usbguard.UsbGuardGateway;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Optional;
 
 @Slf4j
@@ -21,16 +18,23 @@ public class PolicySyncService {
     private final UsbGuardGateway usbGuardGateway;
     private final EndpointManager endpointManager;
     private final UsbGuardHealthProbe healthProbe;
+    private final RevokeSync revokeSync;
 
     @org.springframework.beans.factory.annotation.Autowired
-    public PolicySyncService(AdminServerClient adminServerClient,
+    PolicySyncService(AdminServerClient adminServerClient,
                              UsbGuardGateway usbGuardGateway,
                              EndpointManager endpointManager,
-                             UsbGuardHealthProbe healthProbe) {
+                             UsbGuardHealthProbe healthProbe, RevokeSync revokeSync) {
         this.adminServerClient = adminServerClient;
         this.usbGuardGateway = usbGuardGateway;
         this.endpointManager = endpointManager;
         this.healthProbe = healthProbe;
+        this.revokeSync = revokeSync;
+    }
+
+    public PolicySyncService(AdminServerClient adminServerClient, UsbGuardGateway usbGuardGateway,
+                             EndpointManager endpointManager, UsbGuardHealthProbe healthProbe) {
+        this(adminServerClient, usbGuardGateway, endpointManager, healthProbe, null);
     }
 
     /** Backward-compatible constructor for isolated unit tests. */
@@ -44,6 +48,10 @@ public class PolicySyncService {
      * Kéo desired policy mới từ Admin Server và nạp vào USBGuard Engine
      */
     public boolean syncPolicy(EndpointRegistration registration) {
+        return syncPolicy(registration, 0);
+    }
+
+    synchronized boolean syncPolicy(EndpointRegistration registration, long advertisedVersion) {
         String endpointId = registration.getEndpointId();
         String agentToken = registration.getAgentToken();
 
@@ -53,38 +61,21 @@ public class PolicySyncService {
             return false;
         }
 
-        PolicyResponse policyResponse = policyOpt.get();
-        Long newVersion = policyResponse.getPolicyVersion();
-        if (newVersion == null || newVersion < 0 || policyResponse.getWhitelistedDevices() == null) {
-            log.error("Invalid server policy response; rejecting reconciliation");
+        long appliedVersion = registration.getCurrentPolicyVersion() == null ? 0 : registration.getCurrentPolicyVersion();
+        PolicySnapshot snapshot;
+        try {
+            snapshot = PolicySnapshot.read(endpointId, policyOpt.get(), Math.max(appliedVersion, advertisedVersion));
+        } catch (IllegalArgumentException invalid) {
+            log.warn("Refusing policy snapshot: {}", invalid.getMessage());
             return false;
         }
-        if (registration.getCurrentPolicyVersion() != null
-                && newVersion < registration.getCurrentPolicyVersion()) {
-            log.error("Server policy version regressed; refusing stale reconciliation");
+        long newVersion = snapshot.checkpoint().version();
+        if (!endpointManager.preparePolicy(registration, snapshot.checkpoint())) {
+            log.warn("Policy revision {} conflicts with local state or its checkpoint could not be saved", newVersion);
             return false;
         }
-        log.info("Applying new policy version {} with {} whitelisted devices",
-                newVersion, policyResponse.getWhitelistedDevices().size());
-
-        // Server contract is strictly HASH-based. Validate the ENTIRE payload before
-        // invoking USBGuard; a skipped/invalid entry could otherwise be falsely ACKed.
-        List<String> fingerprints = new ArrayList<>();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        for (WhitelistedDeviceDto device : policyResponse.getWhitelistedDevices()) {
-            if (device == null) {
-                log.error("Null whitelist item; rejecting full policy and withholding ACK");
-                return false;
-            }
-            String raw = device.getFingerprintValue();
-            String mirrored = device.getDeviceHash();
-            String hash = raw == null ? mirrored : raw;
-            if (!validHash(hash) || (mirrored != null && !mirrored.equals(hash)) || !seen.add(hash)) {
-                log.error("Invalid, conflicting or duplicate HASH in policy; rejecting full policy and withholding ACK");
-                return false;
-            }
-            fingerprints.add(hash);
-        }
+        var fingerprints = snapshot.hashes();
+        log.info("Reconciling policy revision {} with {} allowed HASHes", newVersion, fingerprints.size());
 
         // Nạp vào USBGuard Engine (qua Adapter của Member 2)
         boolean applied;
@@ -109,6 +100,14 @@ public class PolicySyncService {
         // Keep the complete verified managed-rule set for live health inspection.
         if (healthProbe != null) healthProbe.recordAppliedHashes(fingerprints);
 
+        if (revokeSync != null) {
+            try {
+                revokeSync.reconcile(registration, snapshot);
+            } catch (RuntimeException failure) {
+                log.warn("Revoke enforcement failed before reporting ({})", failure.getClass().getSimpleName());
+            }
+        }
+
         // Gửi ACK lên Server
         PolicyAckRequest ackRequest = PolicyAckRequest.builder()
                 .appliedPolicyVersion(newVersion)
@@ -128,11 +127,4 @@ public class PolicySyncService {
 
         return true;
     }
-    /** Must remain identical to Server UsbHashIdentity / Agent UsbGuardRuleBuilder HASH guard. */
-    static boolean validHash(String value) {
-        return value != null && value.matches("[a-zA-Z0-9+/=_:.\\-]{1,255}")
-                && value.matches(".*[a-zA-Z0-9].*")
-                && !value.matches("[a-fA-F0-9]{4}:[a-fA-F0-9]{4}");
-    }
-
 }

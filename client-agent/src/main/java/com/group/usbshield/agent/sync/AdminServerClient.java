@@ -1,5 +1,13 @@
 package com.group.usbshield.agent.sync;
 
+import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.ObjectReader;
+import com.fasterxml.jackson.databind.cfg.CoercionAction;
+import com.fasterxml.jackson.databind.cfg.CoercionInputShape;
+import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.fasterxml.jackson.databind.type.LogicalType;
 import com.group.usbshield.agent.config.AgentProperties;
 import com.group.usbshield.agent.event.UsbEventPayload;
 import com.group.usbshield.agent.sync.dto.*;
@@ -26,12 +34,29 @@ import javax.net.ssl.TrustManagerFactory;
 public class AdminServerClient {
     private static final String PROTOCOL_HEADER = "X-USBShield-Protocol";
     private static final String PROTOCOL_VERSION = "2";
+    private static final JsonMapper SYNC_JSON = syncJson();
+    private static final ObjectReader HEARTBEAT_READER = SYNC_JSON.readerFor(HeartbeatResponse.class);
+    private static final ObjectReader POLICY_READER = SYNC_JSON.readerFor(PolicyResponse.class);
 
     private final RestClient restClient;
     private final AgentProperties properties;
     // Same-thread status from the most recent sendEvent() call. Outbox invokes
     // sendEvent synchronously, so mock/test compatibility is preserved.
     private final ThreadLocal<Boolean> permanentEventRejection = ThreadLocal.withInitial(() -> false);
+
+    private static JsonMapper syncJson() {
+        var mapper = JsonMapper.builder()
+                .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT, DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
+                .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
+                .build();
+        mapper.coercionConfigFor(LogicalType.Textual)
+                .setCoercion(CoercionInputShape.Integer, CoercionAction.Fail)
+                .setCoercion(CoercionInputShape.Float, CoercionAction.Fail)
+                .setCoercion(CoercionInputShape.Boolean, CoercionAction.Fail);
+        return mapper;
+    }
 
     /** Only HTTP 400/409/413/422 are permanently invalid for the same payload.
      * Auth failures, rate limits, server failures and transport errors remain retryable. */
@@ -159,18 +184,16 @@ public class AdminServerClient {
      */
     public Optional<HeartbeatResponse> sendHeartbeat(HeartbeatRequest request, String agentToken) {
         try {
-            HeartbeatResponse response = restClient.post()
+            var requestSpec = restClient.post()
                     .uri("/api/agent/heartbeat")
                     .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
                     .header("X-Endpoint-Id", request.getEndpointId())
                     .header("X-Agent-Token", agentToken != null ? agentToken : "")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(request)
-                    .retrieve()
-                    .body(HeartbeatResponse.class);
-            return Optional.ofNullable(response);
+                    .body(request);
+            return readSyncResponse(requestSpec, HEARTBEAT_READER);
         } catch (Exception e) {
-            log.debug("Heartbeat failed (Server offline): {}", e.getMessage());
+            log.debug("Heartbeat response unavailable or invalid ({})", e.getClass().getSimpleName());
             return Optional.empty();
         }
     }
@@ -181,19 +204,25 @@ public class AdminServerClient {
     public Optional<PolicyResponse> fetchPolicy(String endpointId, String agentToken) {
         try {
             log.info("Fetching latest policy for endpoint {}", endpointId);
-            PolicyResponse response = restClient.get()
+            var requestSpec = restClient.get()
                     .uri("/api/agent/policy")
                     .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
+                    .header("X-USBShield-Revoke", "1")
+                    .header("X-USBShield-Enforcement", "1")
                     .header("X-Endpoint-Id", endpointId)
                     .header("X-Agent-Token", agentToken != null ? agentToken : "")
-                    .accept(MediaType.APPLICATION_JSON)
-                    .retrieve()
-                    .body(PolicyResponse.class);
-            return Optional.ofNullable(response);
+                    .accept(MediaType.APPLICATION_JSON);
+            return readSyncResponse(requestSpec, POLICY_READER);
         } catch (Exception e) {
-            log.warn("Failed to fetch policy: {}", e.getMessage());
+            log.warn("Policy response unavailable or invalid ({})", e.getClass().getSimpleName());
             return Optional.empty();
         }
+    }
+
+    private static <T> Optional<T> readSyncResponse(RestClient.RequestHeadersSpec<?> request, ObjectReader reader) {
+        T decoded = request.exchange((sent, response) -> response.getStatusCode().is2xxSuccessful()
+                ? reader.readValue(response.getBody()) : null);
+        return Optional.ofNullable(decoded);
     }
 
     /**
@@ -201,7 +230,7 @@ public class AdminServerClient {
      */
     public boolean acknowledgePolicy(String endpointId, String agentToken, PolicyAckRequest request) {
         try {
-            restClient.post()
+            var response = restClient.post()
                     .uri("/api/agent/policy/ack")
                     .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
                     .header("X-Endpoint-Id", endpointId)
@@ -210,11 +239,36 @@ public class AdminServerClient {
                     .body(request)
                     .retrieve()
                     .toBodilessEntity();
+            if (!response.getStatusCode().is2xxSuccessful()) {
+                log.warn("Policy ACK not confirmed (HTTP {})", response.getStatusCode().value());
+                return false;
+            }
             log.info("Acknowledged policy version {} to server", request.getAppliedPolicyVersion());
             return true;
         } catch (Exception e) {
             log.warn("Failed to acknowledge policy: {}", e.getMessage());
             return false;
+        }
+    }
+
+    public enum EnforcementDelivery { ACCEPTED, REJECTED, WINDOW_EXPIRED, RETRY }
+
+    public EnforcementDelivery reportEnforcement(String endpointId, String agentToken, EnforcementReport report) {
+        try {
+            return restClient.post().uri("/api/agent/policy/enforcement")
+                    .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
+                    .header("X-Endpoint-Id", endpointId)
+                    .header("X-Agent-Token", agentToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(report)
+                    .exchange((sent, response) -> switch (response.getStatusCode().value()) {
+                        case 204 -> EnforcementDelivery.ACCEPTED;
+                        case 400, 404, 409, 422 -> EnforcementDelivery.REJECTED;
+                        case 410 -> EnforcementDelivery.WINDOW_EXPIRED;
+                        default -> EnforcementDelivery.RETRY;
+                    });
+        } catch (RuntimeException unavailable) {
+            return EnforcementDelivery.RETRY;
         }
     }
 

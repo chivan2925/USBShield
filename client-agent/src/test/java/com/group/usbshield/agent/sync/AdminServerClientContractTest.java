@@ -8,22 +8,44 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.*;
+import static com.group.usbshield.agent.sync.AdminServerClient.EnforcementDelivery.*;
+import static com.group.usbshield.agent.usbguard.AttachedStorageRevoke.Outcome.CONFIRMED;
 
 class AdminServerClientContractTest {
 
     private AdminServerClient client;
     private MockRestServiceServer mockServer;
     private ObjectMapper objectMapper;
+
+    @Test void reportEnforcementPostsExactReceiptAndKeepsRetryableFailures() throws Exception {
+        var report = new EnforcementReport(UUID.randomUUID(), 13, UUID.randomUUID(), 4, CONFIRMED, 2, 2, null);
+        var results = List.of(HttpStatus.NO_CONTENT, HttpStatus.CONFLICT, HttpStatus.GONE, HttpStatus.SERVICE_UNAVAILABLE);
+        for (var result : results) {
+            mockServer.expect(requestTo("http://localhost:8080/api/agent/policy/enforcement"))
+                    .andExpect(method(HttpMethod.POST)).andExpect(header("X-USBShield-Protocol", "2"))
+                    .andExpect(header("X-Endpoint-Id", "EP-TEST-001")).andExpect(header("X-Agent-Token", "fixture-token"))
+                    .andExpect(content().json(objectMapper.writeValueAsString(report)))
+                    .andRespond(withStatus(result));
+        }
+        assertEquals(ACCEPTED, client.reportEnforcement("EP-TEST-001", "fixture-token", report));
+        assertEquals(REJECTED, client.reportEnforcement("EP-TEST-001", "fixture-token", report));
+        assertEquals(WINDOW_EXPIRED, client.reportEnforcement("EP-TEST-001", "fixture-token", report));
+        assertEquals(RETRY, client.reportEnforcement("EP-TEST-001", "fixture-token", report));
+        mockServer.verify();
+    }
 
     @BeforeEach
     void setUp() {
@@ -113,6 +135,7 @@ class AdminServerClientContractTest {
 
         mockServer.expect(requestTo("http://localhost:8080/api/agent/policy"))
                 .andExpect(header("X-USBShield-Protocol", "2"))
+                .andExpect(header("X-USBShield-Revoke", "1"))
                 .andExpect(method(HttpMethod.GET))
                 .andExpect(header("X-Endpoint-Id", "EP-TEST-001"))
                 .andExpect(header("X-Agent-Token", "token-secret-123"))
@@ -123,6 +146,57 @@ class AdminServerClientContractTest {
         assertEquals(5L, result.get().getPolicyVersion());
         assertEquals(1, result.get().getWhitelistedDevices().size());
         assertEquals("0951", result.get().getWhitelistedDevices().get(0).getVendorId());
+        mockServer.verify();
+    }
+
+    @Test
+    void conflictingWhitelistAliasesAreRejectedByHttpDecoder() {
+        mockServer.expect(requestTo("http://localhost:8080/api/agent/policy"))
+                .andRespond(withSuccess("""
+                        {"policyVersion":5,"allowedDevices":null,"whitelistedDevices":[]}
+                        """, MediaType.APPLICATION_JSON));
+        assertTrue(client.fetchPolicy("EP-TEST-001", "token-secret-123").isEmpty());
+        mockServer.verify();
+    }
+
+    @Test
+    void malformedRevisionsAndHashTypesAreRejectedBeforeDtoCoercion() {
+        var malformed = List.of(
+                "{\"policyVersion\":5,\"policyVersion\":6,\"whitelistedDevices\":[]}",
+                "{\"policyVersion\":5.3,\"whitelistedDevices\":[]}",
+                "{\"policyVersion\":\"5\",\"whitelistedDevices\":[]}",
+                "{\"policyVersion\":5,\"whitelistedDevices\":[{\"deviceHash\":123}]}",
+                "{\"policyVersion\":5,\"whitelistedDevices\":[{\"deviceHash\":\"HashA\",\"deviceHash\":\"HashB\"}]}",
+                "{\"policyVersion\":5,\"whitelistedDevices\":[],\"revokeContract\":null}",
+                "{\"policyVersion\":5,\"whitelistedDevices\":[],\"revokeContract\":1,\"revokeObligations\":null}",
+                "{\"policyVersion\":5,\"whitelistedDevices\":[],\"revokeContract\":\"1\",\"revokeObligations\":[]}",
+                "{\"policyVersion\":5,\"whitelistedDevices\":[],\"revokeContract\":1,\"revokeObligations\":[null]}",
+                "{\"policyVersion\":5,\"whitelistedDevices\":[]} {}");
+        for (String json : malformed) {
+            mockServer.expect(requestTo("http://localhost:8080/api/agent/policy"))
+                    .andRespond(withSuccess(json, MediaType.APPLICATION_JSON));
+        }
+        for (String json : malformed) {
+            assertTrue(client.fetchPolicy("EP-TEST-001", "token-secret-123").isEmpty(), json);
+        }
+        mockServer.verify();
+    }
+
+    @Test
+    void heartbeatRejectsARevisionThatWouldRequireCoercion() {
+        mockServer.expect(requestTo("http://localhost:8080/api/agent/heartbeat"))
+                .andRespond(withSuccess("{\"serverPolicyVersion\":5.3}", MediaType.APPLICATION_JSON));
+        var request = HeartbeatRequest.builder().endpointId("EP-TEST-001").build();
+        assertTrue(client.sendHeartbeat(request, "token-secret-123").isEmpty());
+        mockServer.verify();
+    }
+
+    @Test
+    void redirectDoesNotConfirmPolicyAck() {
+        mockServer.expect(requestTo("http://localhost:8080/api/agent/policy/ack"))
+                .andRespond(withStatus(HttpStatus.FOUND));
+        assertFalse(client.acknowledgePolicy("EP-TEST-001", "token-secret-123",
+                PolicyAckRequest.builder().appliedPolicyVersion(5L).build()));
         mockServer.verify();
     }
 

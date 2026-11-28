@@ -4,13 +4,14 @@ Mở USBShield trên máy Windows Central bằng launcher do IT cung cấp. Đă
 
 - **Máy trạm** hiển thị trạng thái kết nối, USBGuard, người dùng Ubuntu và hai phiên bản policy. Chọn máy để xem chi tiết, các thiết bị đã thấy hoặc danh sách cho phép của máy đó.
 - **Thiết bị USB** hiển thị trạng thái ghi nhận gần nhất của thiết bị theo từng máy. **Danh sách cho phép** hiển thị quy tắc desired theo endpoint.
-- **Sự kiện USB** có bộ lọc máy, thiết bị, người dùng, loại sự kiện, quyết định và ngày. Chọn sự kiện để xem thời điểm, attribution và phiên Ubuntu. **Nhật ký quản trị** ghi các thao tác cấp tài khoản, slot, vé và thu hồi credential trong workspace.
+- **Sự kiện USB** có bộ lọc máy, thiết bị, người dùng, loại sự kiện, quyết định và ngày. Chọn sự kiện để xem thời điểm, attribution và phiên Ubuntu. Sự kiện Block có thông báo mặc định **Agent ghi nhận quyết định chặn USB trong sự kiện này**. **Nhật ký quản trị** ghi Allow/Revoke, các thao tác tài khoản, slot, vé và thu hồi credential trong workspace.
 
 ## Cho phép và thu hồi quyền USB
 
 1. Chọn máy trạm, mở **Thiết bị đã thấy**, chọn thiết bị rồi bấm **Cho phép tại máy này**. Central chỉ cấp quyền cho HASH hợp lệ mà máy đích đã quan sát.
 2. Muốn thu hồi, mở **Quyền cho phép**, chọn quy tắc rồi bấm **Thu hồi quyền cho phép**.
-3. Xem **Mong muốn** và **Đã ACK** tại **Máy trạm**. Máy mất LAN tiếp tục dùng policy đã áp dụng. Khi Agent đã đồng bộ, rút và cắm lại USB để kiểm tra hiệu lực hiện tại. ACK cho biết phiên bản rules Agent đã áp dụng.
+3. Nhập lý do rồi xác nhận. Vào **Nhật ký quản trị** và chọn bản ghi Allow/Revoke để xem lý do, tên Admin, endpoint, HASH và phiên bản policy.
+4. Xem **Mong muốn** và **Đã ACK** tại **Máy trạm**. Máy mất LAN tiếp tục dùng policy đã áp dụng. Khi Agent đã đồng bộ, rút và cắm lại USB để kiểm tra hiệu lực hiện tại. ACK cho biết phiên bản rules Agent đã áp dụng.
 
 ## Đăng ký và vận hành
 

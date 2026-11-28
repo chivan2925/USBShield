@@ -32,8 +32,9 @@ final class CentralData {
     record EventDevice(String name, String hash, String vendorId, String productId, String serial) {}
     record Event(Long id, String endpointId, String hostname, String linuxUsername, Long linuxUid,
                  String sessionId, String sessionType, String seat, EventDevice device, String eventType,
-                 String decision, String occurredAt, String receivedAt) {}
-    record Audit(String actorUsername, String action, String targetId, String occurredAt) {}
+                 String decision, String decisionReason, String occurredAt, String receivedAt) {}
+    record Audit(String actorUsername, String action, String targetId, String occurredAt,
+                 String endpointId, String deviceHash, Long policyVersion, String reason) {}
     record Slot(String endpointId) {}
     record Ticket(String expiresAt, String enrollmentToken) {
         @Override public String toString() { return "Ticket[expiresAt=" + expiresAt + "]"; }

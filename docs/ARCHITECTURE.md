@@ -22,9 +22,17 @@ USBGuard cho thiết bị không có interface Mass Storage đi qua base allow r
 
 ## Admin Allow, Revoke và đồng bộ policy
 
-![Admin sửa desired policy, Agent heartbeat, pull, reconcile rules, lưu version và ACK](../diagrams/policy-sync.svg)
+![Admin cập nhật policy, Agent reconcile rules, gửi ACK và báo kết quả Revoke riêng](../diagrams/policy-sync.svg)
 
-Allow được xác thực theo endpoint đã báo thiết bị và HASH hợp lệ. Revoke tắt mục whitelist theo endpoint. Server tăng desired version khi thực sự thay đổi. Agent heartbeat gửi version local và health, pull snapshot khi version đổi hoặc đến kỳ verify, rồi validate toàn bộ snapshot, reconcile và kiểm tra rules. Agent lưu applied version và pending ACK trước khi gửi ACK. ACK hỏng được thử lại sau khi verify. Khi endpoint mất LAN, desired version có thể đi trước applied version. Baseline Allow/Revoke cần rút và cắm lại để kiểm tra kết quả trên thiết bị đang cắm. ACK chỉ cho biết revision rules đã áp dụng theo contract hiện tại.
+Mỗi Allow/Revoke thực sự đổi quyền ghi actor, endpoint, HASH, revision và lý do vào `admin_audit` cùng giao dịch cập nhật policy. Sự kiện USB bị Block hiển thị mã lý do mặc định, suy ra khi đọc từ quyết định Agent đã ghi.
+
+Allow được xác thực theo endpoint đã báo thiết bị và HASH hợp lệ. Revoke tắt mục whitelist và ghi obligation theo đúng workspace và endpoint trong cùng giao dịch. Allow lại kết thúc obligation. Server tăng desired version khi thực sự thay đổi. Agent heartbeat gửi version local và health, rồi pull snapshot khi version đổi hoặc đến kỳ kiểm tra. Agent kiểm JSON, whitelist và obligation được thương lượng, rồi lưu checkpoint của revision cùng digest trước khi reconcile USBGuard. Agent từ chối heartbeat lùi dưới mốc đã biết trong phiên, pull thấp hơn revision đã yêu cầu, snapshot cùng revision đổi HASH hoặc obligation, và việc mất contract đã kích hoạt. Checkpoint vẫn giữ các ràng buộc qua restart, kể cả khi lần reconcile trước chưa xong.
+
+Sau khi kiểm tra rules, Agent lưu applied version và pending ACK trước khi gửi ACK. Pending ACK chỉ được xóa khi nhận HTTP 2xx. Lần thử tiếp theo đi qua pull và reconcile mới. Khi endpoint mất LAN, desired version có thể đi trước applied version. Hành vi hiện tại cần rút/cắm lại để kiểm tra Allow/Revoke trên thiết bị đang cắm. ACK xác nhận revision rules đã áp dụng.
+
+Sau khi lưu applied rules, Agent gọi [AttachedStorageRevoke](../client-agent/src/main/java/com/group/usbshield/agent/usbguard/AttachedStorageRevoke.java) theo danh sách Revoke của snapshot. Agent lưu từng kết quả và sequence trước khi gửi. Khi hết cửa sổ hoặc mất LAN, Agent ưu tiên các kết quả còn chờ ở lần pull tiếp theo. Agent quan sát lại trước khi gửi và giữ receipt cũ nếu bằng chứng và cửa sổ trùng nhau. Allow mới bỏ yêu cầu cũ. Central lưu bản nhận mới nhất theo yêu cầu và credential generation.
+
+Adapter Ubuntu dành cho lab gửi một HASH tới helper riêng qua Unix socket. Helper xác thực UID của Agent, chọn Mass Storage trên một kết nối USBGuard và xác minh lại định danh, `authorized=0` và các block device dưới đúng node USB. Helper chạy bằng tài khoản riêng với ACL USBGuard cho thao tác thiết bị. Bản mặc định tắt đường native và báo `FAILED/BACKEND_UNAVAILABLE`. Điều kiện bật và các ca nghiệm thu nằm trong [hướng dẫn lab](LAB_ACCEPTANCE_GUIDE.md).
 
 ## Mục tiêu v2.5
 

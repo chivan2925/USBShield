@@ -14,6 +14,7 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
 import java.util.Optional;
+import java.util.function.LongSupplier;
 
 @Slf4j
 @Component
@@ -26,10 +27,13 @@ public class HeartbeatCoordinator {
     private final ActiveUserResolver activeUserResolver;
     private final SystemInfoProvider systemInfoProvider;
     private final UsbGuardHealthProbe healthProbe;
+    private final LongSupplier monotonicTime;
     private static final long SUCCESS_VERIFY_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(60);
     private static final long FAILURE_RETRY_NANOS = java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
     private long lastVerificationAttempt;
     private long lastVerificationSuccess;
+    private Long lastRequestedVersion;
+    private EndpointRegistration trackedRegistration;
 
     @Autowired
     public HeartbeatCoordinator(EndpointManager endpointManager,
@@ -39,6 +43,14 @@ public class HeartbeatCoordinator {
                                 ActiveUserResolver activeUserResolver,
                                 SystemInfoProvider systemInfoProvider,
                                 UsbGuardHealthProbe healthProbe) {
+        this(endpointManager, adminServerClient, policySyncService, outboxSpoolService, activeUserResolver,
+                systemInfoProvider, healthProbe, System::nanoTime);
+    }
+
+    HeartbeatCoordinator(EndpointManager endpointManager, AdminServerClient adminServerClient,
+                         PolicySyncService policySyncService, OutboxSpoolService outboxSpoolService,
+                         ActiveUserResolver activeUserResolver, SystemInfoProvider systemInfoProvider,
+                         UsbGuardHealthProbe healthProbe, LongSupplier monotonicTime) {
         this.endpointManager = endpointManager;
         this.adminServerClient = adminServerClient;
         this.policySyncService = policySyncService;
@@ -46,6 +58,7 @@ public class HeartbeatCoordinator {
         this.activeUserResolver = activeUserResolver;
         this.systemInfoProvider = systemInfoProvider;
         this.healthProbe = healthProbe;
+        this.monotonicTime = monotonicTime;
     }
 
     // Preserve the existing six-argument construction route used outside Spring.
@@ -76,6 +89,11 @@ public class HeartbeatCoordinator {
         }
 
         EndpointRegistration registration = endpointManager.getCurrentRegistration();
+        if (trackedRegistration != registration) {
+            trackedRegistration = registration;
+            lastRequestedVersion = null;
+            lastVerificationSuccess = 0;
+        }
         String endpointId = registration.getEndpointId();
         String agentToken = registration.getAgentToken();
         Long localVersion = registration.getCurrentPolicyVersion() != null ? registration.getCurrentPolicyVersion() : 0L;
@@ -100,7 +118,7 @@ public class HeartbeatCoordinator {
                 .currentUser(currentUser)
                 .usbGuardStatus(healthProbe == null ? "UNKNOWN" : healthProbe.measure(
                         lastVerificationSuccess != 0 &&
-                        System.nanoTime() - lastVerificationSuccess <= SUCCESS_VERIFY_NANOS +
+                        monotonicTime.getAsLong() - lastVerificationSuccess <= SUCCESS_VERIFY_NANOS +
                                 java.util.concurrent.TimeUnit.SECONDS.toNanos(15)))
                 .build();
 
@@ -114,55 +132,32 @@ public class HeartbeatCoordinator {
         log.debug("Heartbeat ACK from server: status={}, serverPolicyVersion={}",
                 response.getStatus(), response.getServerPolicyVersion());
 
-        // 3. Never retry an old ACK before verifying that the local daemon still
-        // enforces the desired policy. A previous ACK is not live health evidence.
-        // 4. A version is not evidence that local USBGuard rules still match.
-        // Reconcile on first heartbeat and periodically even if version is unchanged.
+        // Retry ACK through a fresh snapshot/reconcile. A cached verification cannot authorize another ACK.
         Long desiredVersion = response.getServerPolicyVersion();
-        boolean verifiedEnforcement = false;
-        if (desiredVersion == null || desiredVersion < localVersion) {
+        long floor = lastRequestedVersion == null ? localVersion : Math.max(localVersion, lastRequestedVersion);
+        if (registration.getPolicyCheckpoint() != null) {
+            floor = Math.max(floor, registration.getPolicyCheckpoint().version());
+        }
+        if (desiredVersion == null || desiredVersion < floor) {
+            lastVerificationSuccess = 0;
             log.error("Missing/stale server policy version; local enforcement not verified");
         } else {
-            long now = System.nanoTime();
-            boolean changed = desiredVersion > localVersion;
-            long retryInterval = lastVerificationSuccess == 0 ? FAILURE_RETRY_NANOS : SUCCESS_VERIFY_NANOS;
-            boolean due = lastVerificationAttempt == 0 || now - lastVerificationAttempt >= retryInterval;
-            if (changed || due) {
+            long now = monotonicTime.getAsLong();
+            boolean newer = desiredVersion > localVersion
+                    && (lastRequestedVersion == null || desiredVersion > lastRequestedVersion);
+            var revoke = registration.getRevokeDelivery();
+            boolean needsRetry = lastVerificationSuccess == 0 || registration.getPendingAckVersion() != null
+                    || (revoke != null && !revoke.pending().isEmpty());
+            long interval = needsRetry ? FAILURE_RETRY_NANOS : SUCCESS_VERIFY_NANOS;
+            if (newer || lastRequestedVersion == null || now - lastVerificationAttempt >= interval) {
+                lastRequestedVersion = desiredVersion;
                 lastVerificationAttempt = now;
-                if (policySyncService.syncPolicy(registration)) {
-                    lastVerificationSuccess = now;
-                    verifiedEnforcement = true;
-                } else {
-                    lastVerificationSuccess = 0;
-                    log.error("USBGuard reconciliation failed; do not treat policy ACK as verified enforcement");
-                }
-            } else {
-                verifiedEnforcement = lastVerificationSuccess != 0;
+                lastVerificationSuccess = policySyncService.syncPolicy(registration, desiredVersion) ? now : 0;
             }
         }
-        if (verifiedEnforcement) retryPendingAckIfAny(registration, endpointId, agentToken);
 
         // 5. Nếu Server đang ONLINE, gửi bù các sự kiện cũ trong hàng đợi spool ngoại tuyến
         outboxSpoolService.drainOutbox(endpointId, agentToken, adminServerClient);
     }
 
-    private void retryPendingAckIfAny(EndpointRegistration registration, String endpointId, String agentToken) {
-        Long pendingAck = registration.getPendingAckVersion();
-        if (pendingAck != null) {
-            log.info("Retrying pending policy ACK for version {}...", pendingAck);
-            com.group.usbshield.agent.sync.dto.PolicyAckRequest retryAck = com.group.usbshield.agent.sync.dto.PolicyAckRequest.builder()
-                    .appliedPolicyVersion(pendingAck)
-                    .build();
-            if (adminServerClient.acknowledgePolicy(endpointId, agentToken, retryAck)) {
-                boolean cleared = endpointManager.clearPendingAck();
-                if (cleared) {
-                    log.info("Pending policy ACK for version {} successfully confirmed by server and cleared from disk.", pendingAck);
-                } else {
-                    log.warn("Server confirmed policy ACK for version {}, but clearing pending ACK from disk failed. Retained for next cycle.", pendingAck);
-                }
-            } else {
-                log.warn("Retry of pending policy ACK for version {} failed. Will retry on next heartbeat cycle.", pendingAck);
-            }
-        }
-    }
 }

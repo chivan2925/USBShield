@@ -1,10 +1,12 @@
 package com.group.usbshield.server;
 
 import com.fasterxml.jackson.databind.*;
+import com.group.usbshield.server.auth.AdminIdentity;
 import com.group.usbshield.server.auth.AdminProvisioningService;
 import com.group.usbshield.server.endpoint.*;
 import com.group.usbshield.server.event.*;
 import com.group.usbshield.server.device.*;
+import com.group.usbshield.server.policy.EndpointPolicyService;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -12,6 +14,9 @@ import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.test.web.servlet.*;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import java.nio.file.*;
 import java.util.*;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -35,6 +40,8 @@ class ServerApiIntegrationTest {
     @Autowired UsbDeviceRepository devices;
     @Autowired UsbEventRepository events;
     @Autowired AdminProvisioningService admins;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbc;
+    @Autowired PlatformTransactionManager transactions;
     MockHttpSession session;
     String csrf;
     record Agent(String id,String token){}
@@ -89,7 +96,7 @@ class ServerApiIntegrationTest {
     }
 
     private JsonNode response(ResultActions result) throws Exception {
-        return mapper.readTree(result.andReturn().getResponse().getContentAsString());
+        return mapper.readTree(result.andReturn().getResponse().getContentAsByteArray());
     }
     org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder agentPost(String path,Agent agent,Object body)throws Exception{
         return post(path).header("X-USBShield-Protocol", "2").header("X-Endpoint-Id",agent.id()).header("X-Agent-Token",agent.token()).contentType("application/json").content(mapper.writeValueAsString(body));
@@ -126,7 +133,7 @@ class ServerApiIntegrationTest {
     }
     @Test void agentRoutesRejectMissingInvalidAndCrossEndpointCredentials() throws Exception {
         var a=enroll();var b=enroll();
-        for(String route:List.of("/api/agent/heartbeat","/api/agent/events","/api/agent/policy/ack")) {
+        for(String route:List.of("/api/agent/heartbeat","/api/agent/events","/api/agent/policy/ack", "/api/agent/policy/enforcement")) {
             mvc.perform(post(route).header("X-USBShield-Protocol", "2").contentType("application/json").content("{}" )).andExpect(status().isUnauthorized());
             mvc.perform(post(route).header("X-USBShield-Protocol", "2").header("X-Endpoint-Id",a.id()).header("X-Agent-Token","wrong").contentType("application/json").content("{}" )).andExpect(status().isUnauthorized());
         }
@@ -136,6 +143,99 @@ class ServerApiIntegrationTest {
         mvc.perform(agentPost("/api/agent/heartbeat",a,Map.of("endpointId",b.id()))).andExpect(status().isForbidden());
         mvc.perform(agentPost("/api/agent/events",a,sample(b))).andExpect(status().isForbidden());
         mvc.perform(get("/api/admin/endpoints").header("X-Endpoint-Id",a.id()).header("X-Agent-Token",a.token())).andExpect(status().isUnauthorized());
+    }
+    @Test void enforcementReceiptIsScopedDurableAndExpiresIndependentlyOfRuleAck() throws Exception {
+        var agent = enroll();
+        var other = enroll();
+        var payload = sample(agent);
+        var storage = (com.fasterxml.jackson.databind.node.ObjectNode) payload.get("device");
+        storage.put("name", "Revoke fixture").put("hash", UUID.randomUUID().toString()).put("interface", "08:06:50");
+        long eventId = response(mvc.perform(agentPost("/api/agent/events", agent, payload))
+                .andExpect(status().isOk())).path("eventId").asLong();
+        long device = response(mvc.perform(get("/api/admin/events/{id}", eventId).session(session))
+                .andExpect(status().isOk())).path("usbDeviceId").asLong();
+        String whitelistUrl = "/api/admin/endpoints/" + agent.id() + "/whitelist";
+        long entry = response(mvc.perform(post(whitelistUrl).session(session).header("X-CSRF-TOKEN", csrf)
+                .contentType("application/json").content(mapper.writeValueAsString(Map.of("usbDeviceId", device))))
+                .andExpect(status().isOk())).path("id").asLong();
+        mvc.perform(delete(whitelistUrl + "/" + entry).session(session).header("X-CSRF-TOKEN", csrf))
+                .andExpect(status().isNoContent());
+
+        String resultUrl = "/api/admin/endpoints/" + agent.id() + "/policy-enforcement";
+        String reportUrl = "/api/agent/policy/enforcement";
+        var pull = response(mvc.perform(policy(agent).header("X-USBShield-Revoke", "1")
+                        .header("X-USBShield-Enforcement", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revokeObservation.credentialGeneration").isNumber()));
+        var obligation = UUID.fromString(pull.path("revokeObligations").get(0).path("id").asText());
+        var report = mapper.createObjectNode().put("obligationId", obligation.toString())
+                .put("observedPolicyVersion", pull.path("policyVersion").asLong())
+                .put("observationWindowId", pull.path("revokeObservation").path("id").asText())
+                .put("sequence", 1).put("outcome", "CONFIRMED").put("matched", 2).put("verified", 2);
+        mvc.perform(agentPost("/api/agent/policy/ack", agent,
+                Map.of("appliedPolicyVersion", report.path("observedPolicyVersion").asLong()))).andExpect(status().isOk());
+        mvc.perform(get(resultUrl).session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("PENDING"));
+        mvc.perform(agentPost(reportUrl, other, report)).andExpect(status().isNotFound());
+        mvc.perform(agentPost(reportUrl, agent, report.deepCopy().put("verified", 1))).andExpect(status().isBadRequest());
+        mvc.perform(agentPost(reportUrl, agent, report.deepCopy().put("outcome", 0))).andExpect(status().isBadRequest());
+        mvc.perform(agentPost(reportUrl, agent, report)).andExpect(status().isNoContent());
+        var before = response(mvc.perform(get(resultUrl).session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("CONFIRMED")).andExpect(jsonPath("$[0].verified").value(2)));
+        mvc.perform(agentPost(reportUrl, agent, report)).andExpect(status().isNoContent());
+        assertThat(response(mvc.perform(get(resultUrl).session(session)).andExpect(status().isOk()))).isEqualTo(before);
+        mvc.perform(agentPost(reportUrl, agent, report.deepCopy().put("matched", 3).put("verified", 3)))
+                .andExpect(status().isConflict());
+
+        var failure = report.deepCopy().put("sequence", 2).put("outcome", "FAILED").put("verified", 1)
+                .put("failure", "INCOMPLETE_VERIFICATION");
+        mvc.perform(agentPost(reportUrl, agent, failure)).andExpect(status().isNoContent());
+        mvc.perform(agentPost(reportUrl, agent, report)).andExpect(status().isConflict());
+        mvc.perform(get(resultUrl).session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("FAILED"));
+        jdbc.update("UPDATE policy_observation_windows SET expires_at = now() - interval '1 second' WHERE endpoint_id = ?",
+                agent.id());
+        jdbc.update("UPDATE policy_enforcement_receipts SET received_at = now() - interval '2 seconds', "
+                        + "expires_at = now() - interval '1 second' WHERE obligation_id = ?",
+                obligation);
+        mvc.perform(agentPost(reportUrl, agent, failure)).andExpect(status().isNoContent());
+        mvc.perform(agentPost(reportUrl, agent, failure.deepCopy().put("sequence", 3))).andExpect(status().isGone());
+        mvc.perform(get(resultUrl).session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("PENDING"));
+
+        var fresh = response(mvc.perform(policy(agent).header("X-USBShield-Revoke", "1")
+                .header("X-USBShield-Enforcement", "1")).andExpect(status().isOk()));
+        var newResult = report.deepCopy().put("sequence", 3)
+                .put("observationWindowId", fresh.path("revokeObservation").path("id").asText());
+        mvc.perform(agentPost(reportUrl, agent, newResult)).andExpect(status().isNoContent());
+
+        String enrollment = "/api/admin/enrollment/" + agent.id();
+        var enrolledEndpoint = endpoints.findByEndpointId(agent.id()).orElseThrow();
+        mvc.perform(delete(enrollment + "/credential").session(session).header("X-CSRF-TOKEN", csrf))
+                .andExpect(status().isNoContent());
+        mvc.perform(agentPost(reportUrl, agent, newResult)).andExpect(status().isUnauthorized());
+        var ticket = response(mvc.perform(post(enrollment + "/ticket").session(session).header("X-CSRF-TOKEN", csrf))
+                .andExpect(status().isCreated())).path("enrollmentToken").asText();
+        var replacementClaim = claimData(enrolledEndpoint.getInstallationId(), ticket);
+        replacementClaim.put("machineId", enrolledEndpoint.getMachineId());
+        var replacement = response(mvc.perform(claim(replacementClaim)).andExpect(status().isOk()));
+        var newAgent = new Agent(agent.id(), replacement.path("agentToken").asText());
+        mvc.perform(agentPost(reportUrl, newAgent, newResult)).andExpect(status().isGone());
+        mvc.perform(get(resultUrl).session(session)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].status").value("PENDING"));
+        var newGeneration = response(mvc.perform(policy(newAgent).header("X-USBShield-Revoke", "1")
+                .header("X-USBShield-Enforcement", "1")).andExpect(status().isOk())).path("revokeObservation");
+        assertThat(newGeneration.path("credentialGeneration").asLong())
+                .isGreaterThan(pull.path("revokeObservation").path("credentialGeneration").asLong());
+        var newCredentialResult = newResult.deepCopy().put("sequence", 1)
+                .put("observationWindowId", newGeneration.path("id").asText());
+        mvc.perform(agentPost(reportUrl, newAgent, newCredentialResult)).andExpect(status().isNoContent());
+        mvc.perform(post(whitelistUrl).session(session).header("X-CSRF-TOKEN", csrf)
+                .contentType("application/json").content(mapper.writeValueAsString(Map.of("usbDeviceId", device))))
+                .andExpect(status().isOk());
+        mvc.perform(agentPost(reportUrl, newAgent, newCredentialResult)).andExpect(status().isNoContent());
+        mvc.perform(agentPost(reportUrl, newAgent, newCredentialResult.deepCopy().put("sequence", 2)))
+                .andExpect(status().isConflict());
+        mvc.perform(get(resultUrl).session(session)).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
     }
 
     @Test void workspaceOwnsCatalogMetadataPolicyAndAdminReadSurfaces() throws Exception {
@@ -153,6 +253,7 @@ class ServerApiIntegrationTest {
                 .andExpect(status().isOk()));
         long entryId = entry.path("id").asLong();
         var workspaceASession = session;
+        var workspaceACsrf = csrf;
 
         login("scope-admin-b");
         var b = enroll();
@@ -163,6 +264,8 @@ class ServerApiIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].endpointId").value(b.id()));
         mvc.perform(get("/api/admin/endpoints/{id}", a.id()).session(session)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/admin/endpoints/{id}/policy-enforcement", a.id()).session(session))
+                .andExpect(status().isNotFound());
         mvc.perform(get("/api/admin/events/{id}", eventIdA).session(session)).andExpect(status().isNotFound());
         mvc.perform(get("/api/admin/events").session(session).param("deviceId", Long.toString(deviceA)))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
@@ -195,6 +298,105 @@ class ServerApiIntegrationTest {
         mvc.perform(get("/api/admin/events/{id}", eventIdA).session(workspaceASession))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.device.name").value("Storage A"));
         mvc.perform(policy(a)).andExpect(status().isOk()).andExpect(jsonPath("$.whitelistedDevices.length()").value(1));
+        mvc.perform(delete(url + "/{entryId}", a.id(), entryId).session(session).header("X-CSRF-TOKEN", csrf))
+                .andExpect(status().isNotFound());
+        mvc.perform(delete(url + "/{entryId}", a.id(), entryId).session(workspaceASession)
+                .header("X-CSRF-TOKEN", workspaceACsrf)).andExpect(status().isNoContent());
+        mvc.perform(policy(a).header("X-USBShield-Revoke", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revokeObligations.length()").value(1));
+        mvc.perform(policy(b).header("X-USBShield-Revoke", "1"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revokeObligations").isEmpty());
+    }
+
+    @Test void policyReasonsAreAuditedWithTheActorAtTheTimeAndRollbackWithTheChange() throws Exception {
+        String original = "policy-history-admin";
+        String renamed = "policy-history-renamed";
+        admins.create(original, WorkspaceTestData.PASSWORD);
+        login(original);
+        var agent = enroll();
+        var payload = (com.fasterxml.jackson.databind.node.ObjectNode) sample(agent);
+        String hash = UUID.randomUUID().toString();
+        ((com.fasterxml.jackson.databind.node.ObjectNode) payload.get("device")).put("hash", hash);
+        payload.put("decision", "BLOCKED");
+        long eventId = response(mvc.perform(agentPost("/api/agent/events", agent, payload))
+                .andExpect(status().isOk())).path("eventId").asLong();
+        long device = response(mvc.perform(get("/api/admin/events/{id}", eventId).session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.decisionReason").value("USB_POLICY_BLOCKED")))
+                .path("usbDeviceId").asLong();
+        String whitelistUrl = "/api/admin/endpoints/" + agent.id() + "/whitelist";
+        var allow = mapper.createObjectNode().put("usbDeviceId", device).put("reason", "\u00A0 Sao lưu định kỳ \u202F");
+        mvc.perform(post(whitelistUrl).session(session).header("X-CSRF-TOKEN", csrf).contentType("application/json")
+                .content(mapper.writeValueAsBytes(allow.deepCopy().put("reason", " \u00A0\u202F "))))
+                .andExpect(status().isBadRequest());
+        long entry = response(mvc.perform(post(whitelistUrl).session(session).header("X-CSRF-TOKEN", csrf)
+                .contentType("application/json").content(mapper.writeValueAsBytes(allow)))
+                .andExpect(status().isOk())).path("id").asLong();
+        mvc.perform(post(whitelistUrl).session(session).header("X-CSRF-TOKEN", csrf).contentType("application/json")
+                .content(mapper.writeValueAsBytes(allow.deepCopy().put("reason", "Retry must not replace reason"))))
+                .andExpect(status().isOk());
+
+        // An audit FK failure must roll back the already-written obligation and rule change.
+        long scopedWorkspace = endpoints.findByEndpointId(agent.id()).orElseThrow().getWorkspaceId();
+        var invalidActor = new AdminIdentity(-1, scopedWorkspace, "fixture-invalid-actor");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> policyService.revoke(invalidActor, agent.id(), entry,
+                new EndpointPolicyService.RevokeRequest("Synthetic rollback")))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+        mvc.perform(policy(agent).header("X-USBShield-Revoke", "1")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.policyVersion").value(2)).andExpect(jsonPath("$.whitelistedDevices[0].deviceHash").value(hash))
+                .andExpect(jsonPath("$.revokeObligations").isEmpty());
+
+        byte[] revoke = mapper.writeValueAsBytes(Map.of("reason", "Kết thúc đợt sao lưu"));
+        mvc.perform(delete(whitelistUrl + "/" + entry).session(session).header("X-CSRF-TOKEN", csrf)
+                .contentType("application/json").content(revoke)).andExpect(status().isNoContent());
+        mvc.perform(delete(whitelistUrl + "/" + entry).session(session).header("X-CSRF-TOKEN", csrf))
+                .andExpect(status().isNoContent());
+        mvc.perform(post("/api/admin/account/credentials").session(session).header("X-CSRF-TOKEN", csrf)
+                .contentType("application/json").content(mapper.writeValueAsBytes(Map.of("currentPassword",
+                        WorkspaceTestData.PASSWORD, "newUsername", renamed)))).andExpect(status().isNoContent());
+        login(renamed);
+
+        var rows = response(mvc.perform(get("/api/admin/audit").session(session)).andExpect(status().isOk()));
+        var byAction = new HashMap<String, JsonNode>();
+        for (var record : rows.path("content")) {
+            if (agent.id().equals(record.path("endpointId").asText())) {
+                assertThat(byAction.put(record.path("action").asText(), record)).isNull();
+                assertThat(record.path("actorUsername").asText()).isEqualTo(original);
+                assertThat(record.path("deviceHash").asText()).isEqualTo(hash);
+                assertThat(record.path("targetId").asText()).isEqualTo(Long.toString(entry));
+            }
+        }
+        assertThat(byAction).containsOnlyKeys("POLICY_ALLOW", "POLICY_REVOKE");
+        assertThat(byAction.get("POLICY_ALLOW").path("policyVersion").asLong()).isEqualTo(2);
+        assertThat(byAction.get("POLICY_ALLOW").path("reason").asText()).isEqualTo("Sao lưu định kỳ");
+        assertThat(byAction.get("POLICY_REVOKE").path("policyVersion").asLong()).isEqualTo(3);
+        assertThat(byAction.get("POLICY_REVOKE").path("reason").asText()).isEqualTo("Kết thúc đợt sao lưu");
+        login(WorkspaceTestData.ADMIN);
+        var otherWorkspaceRows = response(mvc.perform(get("/api/admin/audit").session(session)).andExpect(status().isOk()));
+        for (var record : otherWorkspaceRows.path("content")) {
+            assertThat(record.path("endpointId").asText()).isNotEqualTo(agent.id());
+        }
+    }
+
+    @Test void policyAuditReflectsMutationOrderEvenWhenATransactionStartsEarlier() throws Exception {
+        var admin = workspace.admin();
+        var agent = enroll();
+        long device = ingestWorkspaceEvent(agent, "Audit order fixture", "audit-order-host")
+                .path("usbDeviceId").asLong();
+        var newTransaction = new TransactionTemplate(transactions);
+        newTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        new TransactionTemplate(transactions).executeWithoutResult(earlier -> {
+            // Let this transaction's start time precede both writes, then apply Allow in a separate transaction.
+            jdbc.execute("SELECT pg_sleep(0.02)");
+            var entry = newTransaction.execute(later -> policyService.allow(admin, agent.id(),
+                    new EndpointPolicyService.AllowRequest(device, "Synthetic Allow")));
+            policyService.revoke(admin, agent.id(), entry.id(), new EndpointPolicyService.RevokeRequest("Synthetic Revoke"));
+        });
+        var rows = response(mvc.perform(get("/api/admin/audit").session(session)).andExpect(status().isOk()));
+        var versions = new ArrayList<Long>();
+        for (var record : rows.path("content")) {
+            if (agent.id().equals(record.path("endpointId").asText())) versions.add(record.path("policyVersion").asLong());
+        }
+        assertThat(versions).containsExactly(3L, 2L);
     }
 
     @Test void latestDeviceStateUsesIngestionOrderForEqualOccurredTime() throws Exception {
@@ -227,6 +429,8 @@ class ServerApiIntegrationTest {
             .eventType("CONNECTED").decision("BLOCKED").occurredAt(java.time.Instant.now()).build());
         String url="/api/admin/endpoints/"+a.id()+"/whitelist";
         mvc.perform(policy(a)).andExpect(status().isOk()).andExpect(jsonPath("$.whitelistedDevices").isEmpty()).andExpect(jsonPath("$.allowedDevices").doesNotExist());
+        mvc.perform(policy(a).header("X-USBShield-Revoke", "1")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.revokeContract").value(1)).andExpect(jsonPath("$.revokeObligations").isEmpty());
         var result=mvc.perform(post(url).session(session).header("X-CSRF-TOKEN",csrf).contentType("application/json").content(mapper.writeValueAsString(Map.of("usbDeviceId",device.getId(),"endpointId",b.id())))).andExpect(status().isOk()).andReturn();
         long entry=mapper.readTree(result.getResponse().getContentAsString()).get("id").asLong();
         mvc.perform(post(url).session(session).header("X-CSRF-TOKEN",csrf).contentType("application/json").content(mapper.writeValueAsString(Map.of("usbDeviceId",device.getId())))).andExpect(status().isOk());
@@ -243,8 +447,30 @@ class ServerApiIntegrationTest {
         mvc.perform(delete("/api/admin/endpoints/"+b.id()+"/whitelist/"+entry).session(session).header("X-CSRF-TOKEN",csrf)).andExpect(status().isNotFound());
         for(int i=0;i<2;i++)mvc.perform(delete(url+"/"+entry).session(session).header("X-CSRF-TOKEN",csrf)).andExpect(status().isNoContent());
         mvc.perform(policy(a)).andExpect(jsonPath("$.whitelistedDevices").isEmpty()).andExpect(jsonPath("$.policyVersion").value(3));
+        mvc.perform(policy(a)).andExpect(jsonPath("$.revokeContract").doesNotExist())
+                .andExpect(jsonPath("$.revokeObligations").doesNotExist());
+        var revoked = response(mvc.perform(policy(a).header("X-USBShield-Revoke", "1"))
+                .andExpect(jsonPath("$.revokeObligations.length()").value(1))
+                .andExpect(jsonPath("$.revokeObligations[0].hash").value(device.getDeviceHash()))
+                .andExpect(jsonPath("$.revokeObligations[0].revokeRevision").value(3)));
+        var obligationId = UUID.fromString(revoked.path("revokeObligations").get(0).path("id").asText());
+        mvc.perform(policy(b).header("X-USBShield-Revoke", "1"))
+                .andExpect(jsonPath("$.revokeObligations").isEmpty());
         assertThat(endpoints.findByEndpointId(b.id()).orElseThrow().getPolicyVersion()).isEqualTo(1L);
         mvc.perform(agentPost("/api/agent/policy/ack",a,Map.of("appliedPolicyVersion",3))).andExpect(status().isOk());
+        mvc.perform(policy(a).header("X-USBShield-Revoke", "1"))
+                .andExpect(jsonPath("$.revokeObligations[0].id").value(obligationId.toString()));
+
+        mvc.perform(post(url).session(session).header("X-CSRF-TOKEN", csrf).contentType("application/json")
+                .content(mapper.writeValueAsString(Map.of("usbDeviceId", device.getId())))).andExpect(status().isOk());
+        mvc.perform(policy(a).header("X-USBShield-Revoke", "1"))
+                .andExpect(jsonPath("$.policyVersion").value(4)).andExpect(jsonPath("$.revokeObligations").isEmpty());
+        mvc.perform(delete(url + "/" + entry).session(session).header("X-CSRF-TOKEN", csrf)).andExpect(status().isNoContent());
+        var revokedAgain = response(mvc.perform(policy(a).header("X-USBShield-Revoke", "1"))
+                .andExpect(jsonPath("$.revokeObligations.length()").value(1))
+                .andExpect(jsonPath("$.revokeObligations[0].revokeRevision").value(5)));
+        assertThat(UUID.fromString(revokedAgain.path("revokeObligations").get(0).path("id").asText()))
+                .isNotEqualTo(obligationId);
     }
     @Test void retryingSameEventKeyReturnsStoredEventInsteadOfDuplicatingAudit() throws Exception {
         var a = enroll();
@@ -382,8 +608,8 @@ class ServerApiIntegrationTest {
                     .occurredAt(java.time.Instant.now()).build());
         }
         try(var executor=java.util.concurrent.Executors.newFixedThreadPool(2)){
-            var x=executor.submit(()->policyService.allow(workspace.workspaceId(), a.id(),new com.group.usbshield.server.policy.EndpointPolicyService.AllowRequest(first.getId())));
-            var y=executor.submit(()->policyService.allow(workspace.workspaceId(), a.id(),new com.group.usbshield.server.policy.EndpointPolicyService.AllowRequest(second.getId())));
+            var x=executor.submit(()->policyService.allow(workspace.admin(), a.id(),new com.group.usbshield.server.policy.EndpointPolicyService.AllowRequest(first.getId(), "First fixture")));
+            var y=executor.submit(()->policyService.allow(workspace.admin(), a.id(),new com.group.usbshield.server.policy.EndpointPolicyService.AllowRequest(second.getId(), "Second fixture")));
             x.get(15,java.util.concurrent.TimeUnit.SECONDS);y.get(15,java.util.concurrent.TimeUnit.SECONDS);
         }
         assertThat(endpoints.findByEndpointId(a.id()).orElseThrow().getPolicyVersion()).isEqualTo(3L);

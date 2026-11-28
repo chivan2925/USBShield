@@ -1,5 +1,7 @@
 package com.group.usbshield.desktop;
 
+import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.concurrent.Task;
 import javafx.fxml.FXML;
@@ -18,17 +20,20 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import static com.group.usbshield.desktop.CentralData.*;
 
 final class DesktopController implements AutoCloseable {
     private static final String ALL_STATES = "Tất cả";
+    private static final Pattern REASON_EDGE_SPACES = Pattern.compile("(?U)^\\s+|\\s+$");
     private enum View {
         DASHBOARD("Tổng quan"), ENDPOINTS("Máy trạm"), DEVICES("Thiết bị USB"),
         WHITELIST("Danh sách cho phép"), EVENTS("Sự kiện USB"), AUDIT("Nhật ký quản trị"),
@@ -340,6 +345,12 @@ final class DesktopController implements AutoCloseable {
                 action("Thu hồi quyền cho phép", () -> revokeRule(value));
             }
             case Event value -> action("Chi tiết sự kiện", () -> run(() -> client.event(value.id()), this::eventDetail, true));
+            case Audit value -> {
+                if (value.policyVersion() != null) action("Chi tiết thao tác", () -> detail("Nhật ký quản trị",
+                        lines("Thao tác", value.action(), "Tài khoản", value.actorUsername(), "Endpoint", value.endpointId(),
+                                "HASH", value.deviceHash(), "Revision", value.policyVersion(), "Thời điểm", value.occurredAt(),
+                                "Lý do", Objects.requireNonNullElse(value.reason(), "Không có lý do được ghi nhận"))));
+            }
             default -> { }
         }
     }
@@ -359,25 +370,45 @@ final class DesktopController implements AutoCloseable {
 
     private void eventDetail(Event e) {
         var d = e.device();
+        String reason = "USB_POLICY_BLOCKED".equals(e.decisionReason())
+                ? lines("Lý do", "Agent ghi nhận quyết định chặn USB trong sự kiện này.") : "";
         detail("Sự kiện USB", lines("Máy trạm", e.hostname(), "Endpoint", e.endpointId(),
                 "Thiết bị", d == null ? null : d.name(), "HASH", d == null ? null : d.hash(),
                 "Sự kiện", e.eventType(), "Quyết định", e.decision(), "Thời điểm", e.occurredAt(),
                 "Central nhận", e.receivedAt(), "Người dùng", e.linuxUsername(), "UID", e.linuxUid(),
-                "Phiên", e.sessionId(), "Loại phiên", e.sessionType(), "Seat", e.seat()));
+                "Phiên", e.sessionId(), "Loại phiên", e.sessionType(), "Seat", e.seat()) + reason);
     }
 
     private void allowDevice(Device value) {
         String description = deviceIdentity(value);
-        if (confirm("Cho phép USB", description + "\nÁp dụng sau khi Agent đồng bộ và USB được rút/cắm lại.")) {
-            change(() -> client.allow(value.endpointId(), value.usbDeviceId()));
-        }
+        policyReason("Cho phép USB", description + "\nÁp dụng sau khi Agent đồng bộ và USB được rút/cắm lại.",
+                "Cho phép").ifPresent(reason -> change(() -> client.allow(value.endpointId(), value.usbDeviceId(), reason)));
     }
 
     private void revokeRule(Rule value) {
-        if (confirm("Thu hồi quyền cho phép", ruleIdentity(value)
-                + "\nThay đổi chính sách mong muốn. Kiểm tra thiết bị sau đồng bộ và rút/cắm lại.")) {
-            change(() -> client.revoke(value.endpointId(), value.id()));
-        }
+        policyReason("Thu hồi quyền cho phép", ruleIdentity(value)
+                        + "\nThay đổi chính sách mong muốn. Kiểm tra thiết bị sau đồng bộ và rút/cắm lại.",
+                "Thu hồi").ifPresent(reason -> change(() -> client.revoke(value.endpointId(), value.id(), reason)));
+    }
+
+    private Optional<String> policyReason(String title, String description, String action) {
+        var dialog = dialog(title);
+        var identity = new Label(description);
+        identity.setWrapText(true);
+        var reason = new TextField();
+        var caption = new Label("Lý do (tối đa 240 ký tự)");
+        caption.setLabelFor(reason);
+        reason.setTextFormatter(new TextFormatter<String>(edit -> edit.getControlNewText().length() <= 240 ? edit : null));
+        dialog.getDialogPane().setContent(new VBox(9, identity, caption, reason));
+        var confirm = new ButtonType(action, ButtonBar.ButtonData.OK_DONE);
+        var cancel = new ButtonType("Hủy", ButtonBar.ButtonData.CANCEL_CLOSE);
+        dialog.getDialogPane().getButtonTypes().setAll(confirm, cancel);
+        dialog.getDialogPane().lookupButton(confirm).disableProperty().bind(
+                Bindings.createBooleanBinding(() -> REASON_EDGE_SPACES.matcher(reason.getText()).replaceAll("").isEmpty(),
+                        reason.textProperty()));
+        dialog.setOnShown(event -> Platform.runLater(reason::requestFocus));
+        return dialog.showAndWait().filter(confirm::equals)
+                .map(chosen -> REASON_EDGE_SPACES.matcher(reason.getText()).replaceAll(""));
     }
 
     static String deviceIdentity(Device device) {

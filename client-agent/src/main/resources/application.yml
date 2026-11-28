@@ -23,6 +23,7 @@ usbshield:
     config-dir: ${USBSHIELD_CONFIG_DIR:./config}
     # Simulation mode (disabled by default in live/hardware)
     simulation-enabled: ${USBSHIELD_SIMULATION_ENABLED:false}
+    native-revoke-enabled: ${USBSHIELD_NATIVE_REVOKE_ENABLED:false}
 
 logging:
   level:

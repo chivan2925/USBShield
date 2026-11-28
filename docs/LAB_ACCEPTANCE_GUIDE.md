@@ -19,6 +19,19 @@ python3 -B packaging/tests/verify-vmware-usb.py --usb-id 0951:1665
 
 Thay VID:PID trong ví dụ bằng ID thiết bị thử từ `lsusb`. Thêm `--hash` để chọn đúng HASH khi có thiết bị cùng VID:PID. Mặc định `--revoke replug` dành cho P2. Sau khi có bản hỗ trợ Revoke trực tiếp, dùng `--revoke direct` và giữ USB gắn vào cùng guest trong bước Revoke. Script kiểm HASH/cổng USBGuard, managed Allow, kernel authorization và thiết bị khối. Ở bước giữ nguyên kết nối, script cũng đối chiếu runtime ID và địa chỉ bus/device của Linux. Script lấy mẫu, vì vậy người thao tác phải giữ kết nối USB trong bước đó. Script chỉ đọc. Nó thoát mã 1 nếu không có quan sát đạt trong thời gian chờ.
 
+## Adapter Revoke dành cho lab Ubuntu
+
+Dùng Ubuntu 24.04 amd64 với `usbguard` và `libusbguard1` bản `1.1.2+ds-6build2`, `libqb100` bản `2.0.8-1ubuntu2` và `DeviceManagerBackend=uevent` trong `/etc/usbguard/usbguard-daemon.conf`. Gate so hash daemon cùng thư viện được nạp và kiểm service đã khởi động với cấu hình này. Các binary hoặc backend khác cần đối chiếu nguồn và thử riêng trước khi mở hỗ trợ. Dùng USB scratch cho ca chặn trực tiếp vì block có thể làm gián đoạn I/O.
+
+Adapter lab chỉ báo `NOT_PRESENT` khi inventory kernel không còn USB ở cổng thiết bị ngoài root hub. Nếu USBGuard chưa thấy HASH đích nhưng vẫn có USB ở các cổng này, helper báo `FAILED/INCOMPLETE_VERIFICATION` vì có thể daemon chưa thấy lần cắm thay vào cùng cổng.
+
+1. Build trên Ubuntu với `g++`, `make`, `libusbguard-dev` và `libqb-dev` đúng bản Noble ở trên. Chạy `make -C packaging/revoke-helper all test`. Binary nằm ở `target/usbshield-revoke-helper/usbshield-revoke-helper`.
+2. Trong guest lab, chuẩn bị cùng bản Agent, tạo system user/group riêng `usbshield-revoke` với shell `nologin`. Cài binary và [gate kiểm daemon](../packaging/revoke-helper/usbshield-revoke-check.sh) vào `/usr/local/libexec/` với owner root và mode `0755`. Đặt tên file đã cài của gate là `usbshield-revoke-check`. Cài [socket](../packaging/revoke-helper/usbshield-revoke.socket) và [service](../packaging/revoke-helper/usbshield-revoke@.service) vào `/etc/systemd/system/`.
+3. Đặt [ACL riêng của helper](../packaging/revoke-helper/usbshield-revoke.acl) thành `/etc/usbguard/IPCAccessControl.d/usbshield-revoke` với owner root và mode `0600`. Khởi động lại USBGuard trong guest, chạy `sudo /usr/local/libexec/usbshield-revoke-check`, rồi chạy `sudo systemctl daemon-reload` và `sudo systemctl start usbshield-revoke.socket`. ACL `Devices=modify` chỉ cấp cho UID helper. Socket yêu cầu UID Agent `usbshield`.
+4. Đặt `USBSHIELD_NATIVE_REVOKE_ENABLED=true` trong `/etc/usbshield-agent/agent.env`, khởi động lại Agent, rồi chạy ca `--revoke direct`. Đối chiếu `CONFIRMED` từ Central với quan sát kernel cho đúng USB. Thử thêm khi đang I/O, nhiều phân vùng, hai thiết bị cùng HASH, thiết bị khác cùng VID:PID, rút/cắm nhanh và restart daemon. Xác minh một tiến trình chạy bằng UID thường bị từ chối kết nối.
+
+Để dừng thử, tắt cờ Agent và dừng `usbshield-revoke.socket`. Installer mặc định chưa kích hoạt overlay hoặc thêm ACL này.
+
 ## Những bước phải có quan sát bổ sung
 
 | Tình huống | Quan sát cần đối chiếu |

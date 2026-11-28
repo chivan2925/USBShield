@@ -19,7 +19,7 @@ public class AdminEventController {
     private final UsbEventRepository events;
     private final UsbDeviceRepository devices;
     private final EndpointRepository endpoints;
-    public record EventResponse(Long id,String endpointId,String hostname,String linuxUsername,Long linuxUid,String sessionId,String sessionType,String seat,Long usbDeviceId,AgentUsbDeviceDto device,String eventType,String decision,Instant occurredAt,Instant receivedAt){}
+    public record EventResponse(Long id,String endpointId,String hostname,String linuxUsername,Long linuxUid,String sessionId,String sessionType,String seat,Long usbDeviceId,AgentUsbDeviceDto device,String eventType,String decision,String decisionReason,Instant occurredAt,Instant receivedAt){}
     public record EventPage(List<EventResponse> content,int page,int size,long totalElements,int totalPages){}
     private static AgentUsbDeviceDto deviceDto(UsbDevice d) {
         return AgentUsbDeviceDto.builder().vendorId(d.getVendorId()).productId(d.getProductId())
@@ -34,7 +34,8 @@ public class AdminEventController {
         return new EventResponse(e.getId(), e.getEndpointId(), hostname, e.getLinuxUsername(),
             e.getLinuxUid(), e.getSessionId(), e.getSessionType(), e.getSeat(),
             e.getUsbDeviceId(), d == null ? null : deviceDto(d), e.getEventType(),
-            e.getDecision(), e.getOccurredAt(), e.getReceivedAt());
+            e.getDecision(), "BLOCKED".equals(e.getDecision()) ? "USB_POLICY_BLOCKED" : null,
+            e.getOccurredAt(), e.getReceivedAt());
     }
 
     // Batch metadata on one page: O(1) extra queries, not one lookup per event.

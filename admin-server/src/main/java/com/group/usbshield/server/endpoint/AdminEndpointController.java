@@ -1,6 +1,7 @@
 package com.group.usbshield.server.endpoint;
 
 import com.group.usbshield.server.auth.AdminIdentity;
+import com.group.usbshield.server.config.AdminDateRange;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import lombok.RequiredArgsConstructor;
@@ -52,7 +53,10 @@ public class AdminEndpointController {
     public EndpointPage page(@AuthenticationPrincipal AdminIdentity admin, @RequestParam(defaultValue = "0") int page,
                              @RequestParam(defaultValue = "20") int size,
                              @RequestParam(required = false) String q,
-                             @RequestParam(required = false) String status) {
+                             @RequestParam(required = false) String status,
+                             @RequestParam(required = false) Instant from,
+                             @RequestParam(required = false) Instant before) {
+        AdminDateRange.validate(from, before);
         if (page < 0 || page > 100_000 || size < 1 || size > 100)
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid endpoint pagination");
         if (q != null && q.length() > 200)
@@ -64,12 +68,14 @@ public class AdminEndpointController {
         Specification<Endpoint> filter = (root, query, cb) -> {
             var predicates = new java.util.ArrayList<jakarta.persistence.criteria.Predicate>();
             predicates.add(cb.equal(root.get("workspaceId"), admin.workspaceId()));
+            var lastSeen = root.<Instant>get("lastSeen");
             if (status != null) {
-                var lastSeen = root.<Instant>get("lastSeen");
                 predicates.add("online".equals(status)
                         ? cb.greaterThan(lastSeen, cutoff)
                         : cb.or(cb.isNull(lastSeen), cb.lessThanOrEqualTo(lastSeen, cutoff)));
             }
+            if (from != null) predicates.add(cb.greaterThanOrEqualTo(lastSeen, from));
+            if (before != null) predicates.add(cb.lessThan(lastSeen, before));
             if (q != null && !q.isBlank()) {
                 String pattern = "%" + q.trim().toLowerCase(Locale.ROOT)
                         .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%";
@@ -77,7 +83,8 @@ public class AdminEndpointController {
                         cb.like(cb.lower(root.<String>get("endpointId")), pattern, '!'),
                         cb.like(cb.lower(root.<String>get("hostname")), pattern, '!'),
                         cb.like(cb.lower(root.<String>get("ipAddress")), pattern, '!'),
-                        cb.like(cb.lower(root.<String>get("currentUser")), pattern, '!')));
+                        cb.like(cb.lower(root.<String>get("currentUser")), pattern, '!'),
+                        cb.like(cb.lower(root.<String>get("operatingSystem")), pattern, '!')));
             }
             return cb.and(predicates.toArray(jakarta.persistence.criteria.Predicate[]::new));
         };

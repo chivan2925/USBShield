@@ -2,12 +2,13 @@ package com.group.usbshield.desktop;
 
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
-import javafx.beans.property.ReadOnlyStringWrapper;
 import javafx.concurrent.Task;
+import javafx.css.PseudoClass;
 import javafx.fxml.FXML;
 import javafx.geometry.Insets;
 import javafx.scene.Node;
 import javafx.scene.control.*;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.*;
 
 import javax.net.ssl.SSLException;
@@ -17,6 +18,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -30,22 +32,35 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 
 import static com.group.usbshield.desktop.CentralData.*;
+import static com.group.usbshield.desktop.DesktopLabels.time;
+import static com.group.usbshield.desktop.DesktopLabels.status;
+import static com.group.usbshield.desktop.DesktopLabels.fileOperation;
+import static com.group.usbshield.desktop.DesktopLabels.fileDirection;
+import static com.group.usbshield.desktop.DesktopLabels.filePath;
+import com.group.usbshield.desktop.DesktopTable.Row;
 
 final class DesktopController implements AutoCloseable {
     private static final String ALL_STATES = "Tất cả";
+    private static final PseudoClass CURRENT_PAGE = PseudoClass.getPseudoClass("current-page");
     private static final Pattern REASON_EDGE_SPACES = Pattern.compile("(?U)^\\s+|\\s+$");
     private enum View {
-        DASHBOARD("Tổng quan"), ENDPOINTS("Máy trạm"), DEVICES("Thiết bị USB"),
+        DASHBOARD("Tổng quan"), ENDPOINTS("Máy trạm"), DEVICES("USB"),
         WHITELIST("Danh sách cho phép"), EVENTS("Sự kiện USB"), AUDIT("Nhật ký quản trị"),
+        FILE_ACTIVITY("Hoạt động tệp"),
         SETTINGS("Cài đặt tài khoản");
         final String title;
         View(String title) { this.title = title; }
     }
-    private record Row(Object source, List<String> cells) {}
-    private record Filters(String search, String endpoint, String device, String user,
-                           String state, String eventType, LocalDate from, LocalDate to) {}
+    private record Filters(String search, String state, String eventType, LocalDate from, LocalDate to) {
+        DateRange dates(ZoneId zone) {
+            return new DateRange(from == null ? null : from.atStartOfDay(zone).toInstant(),
+                    to == null ? null : to.plusDays(1).atStartOfDay(zone).toInstant());
+        }
+    }
+    private record Location(View view, String workstation, Filters filters, int page) {}
 
-    private final CentralClient client;
+    private final DesktopBackend client;
+    private final boolean demo;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
         var thread = new Thread(task, "usbshield-desktop-io");
         thread.setDaemon(true);
@@ -56,49 +71,127 @@ final class DesktopController implements AutoCloseable {
     private int pageIndex;
     private boolean hasNext;
     private Filters appliedFilters;
+    private Map<View, Button> navigation;
+    private final ArrayDeque<Location> backStack = new ArrayDeque<>();
+    private Endpoint scope;
+    private Filters activeLoadFilters;
 
     @FXML private VBox login;
+    @FXML private Button createAccountButton;
+    @FXML private Label demoLogin;
+    @FXML private Label demoSidebar;
+    @FXML private Button createSlotButton;
+    @FXML private VBox scopeHeader;
+    @FXML private Label scopeSummary;
+    @FXML private FlowPane scopeActions;
     @FXML private BorderPane workspace;
     @FXML private TextField username;
     @FXML private PasswordField password;
     @FXML private Label identity;
     @FXML private Label title;
+    @FXML private Button dashboardNav;
+    @FXML private Button endpointsNav;
+    @FXML private Button devicesNav;
+    @FXML private Button whitelistNav;
+    @FXML private Button eventsNav;
+    @FXML private Button auditNav;
+    @FXML private Button fileActivityNav;
+    @FXML private Button settingsNav;
     @FXML private Label notice;
     @FXML private ProgressIndicator progress;
     @FXML private Button cancel;
-    @FXML private HBox searchBar;
+    @FXML private FlowPane searchBar;
+    @FXML private Button findButton;
+    @FXML private Button refreshButton;
     @FXML private TextField query;
-    @FXML private TextField endpointFilter;
-    @FXML private TextField deviceFilter;
-    @FXML private TextField userFilter;
     @FXML private ComboBox<String> stateFilter;
     @FXML private ComboBox<String> eventType;
-    @FXML private HBox dateBar;
     @FXML private DatePicker fromDate;
     @FXML private DatePicker toDate;
-    @FXML private Button clearDates;
+    @FXML private Label fromLabel;
+    @FXML private Label toLabel;
     @FXML private FlowPane dashboard;
     @FXML private HBox dashboardCaption;
-    @FXML private Label endpointCounts;
     @FXML private TableView<Row> table;
     @FXML private HBox paging;
     @FXML private Label pageLabel;
     @FXML private Button previous;
     @FXML private Button next;
-    @FXML private HBox actions;
     @FXML private HBox dataToolbar;
     @FXML private VBox dataPane;
     @FXML private VBox accountSettings;
     @FXML private AccountSettingsController accountSettingsController;
 
-    DesktopController(CentralClient client) { this.client = client; }
+    DesktopController(DesktopBackend client) {
+        this.client = client;
+        demo = client instanceof DemoBackend;
+    }
 
     @FXML private void initialize() {
         table.setPlaceholder(new Label("Không có kết quả."));
-        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
-        table.getSelectionModel().selectedItemProperty().addListener((ignored, before, selected) -> showActions(selected));
+        table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
+        table.setRowFactory(ignored -> {
+            var row = new TableRow<Row>();
+            row.setOnMouseClicked(event -> {
+                if (view != View.DEVICES && event.getClickCount() == 2 && !row.isEmpty()
+                        && !(event.getTarget() instanceof Node node && inside(node, Button.class))) openDetails(row.getItem().source());
+            });
+            return row;
+        });
+        table.setOnKeyPressed(event -> {
+            if (view == View.DEVICES || event.getCode() != javafx.scene.input.KeyCode.ENTER
+                    || event.getTarget() instanceof Node node && inside(node, Button.class)) return;
+            var selected = table.getSelectionModel().getSelectedItem();
+            if (selected != null) {
+                openDetails(selected.source());
+                event.consume();
+            }
+        });
+        show(createAccountButton, !demo);
+        show(demoLogin, demo);
+        show(demoSidebar, demo);
+        configureSearchControls();
+        navigation = Map.of(View.DASHBOARD, dashboardNav, View.ENDPOINTS, endpointsNav,
+                View.DEVICES, devicesNav, View.WHITELIST, whitelistNav, View.EVENTS, eventsNav,
+                View.AUDIT, auditNav, View.FILE_ACTIVITY, fileActivityNav, View.SETTINGS, settingsNav);
+        workspace.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+            if (event.getTarget() instanceof Node node && inside(node, DatePicker.class)) return;
+            if (fromDate.isFocused() || toDate.isFocused()) workspace.requestFocus();
+        });
+        stateFilter.setButtonCell(allStatesCell());
+        stateFilter.setCellFactory(ignored -> filterCell(false));
+        eventType.setButtonCell(allStatesCell());
+        eventType.setCellFactory(ignored -> filterCell(false));
         accountSettingsController.configure(this::changeCredentials, error -> message(error, true));
         showLogin();
+    }
+
+    private void configureSearchControls() {
+        searchBar.getChildren().removeAll(stateFilter, eventType, fromLabel, fromDate, toLabel, toDate);
+        var stateLabel = new Label();
+        stateLabel.textProperty().bind(stateFilter.accessibleTextProperty());
+        var typeLabel = new Label();
+        typeLabel.textProperty().bind(eventType.accessibleTextProperty());
+        stateFilter.setPrefWidth(144);
+        eventType.setPrefWidth(144);
+        fromDate.setPrefWidth(143);
+        toDate.setPrefWidth(143);
+        searchBar.getChildren().addAll(searchBar.getChildren().indexOf(findButton), List.of(
+                filterGroup(stateLabel, stateFilter), filterGroup(typeLabel, eventType),
+                filterGroup(fromLabel, fromDate), filterGroup(toLabel, toDate)));
+        refreshButton.setTooltip(DesktopTable.tooltip("Xóa bộ lọc và tải lại từ trang đầu."));
+        findButton.setTooltip(DesktopTable.tooltip("Tìm theo từ khóa và áp dụng các bộ lọc đang chọn."));
+        query.setTooltip(DesktopTable.tooltip("Tìm trên các cột thông tin. Dùng bộ lọc riêng cho trạng thái và thời gian."));
+        table.widthProperty().addListener((ignored, before, after) -> DesktopTable.fitColumns(table));
+    }
+
+    private static HBox filterGroup(Label label, Control control) {
+        label.setLabelFor(control);
+        var group = new HBox(6, label, control);
+        group.setAlignment(javafx.geometry.Pos.CENTER_LEFT);
+        group.visibleProperty().bind(control.visibleProperty());
+        group.managedProperty().bind(control.managedProperty());
+        return group;
     }
 
     @FXML private void signIn() {
@@ -113,8 +206,19 @@ final class DesktopController implements AutoCloseable {
             identity.setText(session.username());
             show(login, false);
             show(workspace, true);
-            navigate(View.DASHBOARD, "");
+            navigate(View.DASHBOARD);
         }, false);
+    }
+
+    @FXML private void openAccountCreation() {
+        if (active != null) return;
+        password.clear();
+        run(() -> {
+            WindowsAccountSetup.installed().openForm();
+            return null;
+        }, ignored -> message("Hoàn tất tạo tài khoản trong cửa sổ vừa mở.", false), false,
+                failure -> message(failure.getMessage(), true));
+        message("Đang chờ xác nhận quyền quản trị Windows…", false);
     }
 
     @FXML private void signOut() {
@@ -125,6 +229,8 @@ final class DesktopController implements AutoCloseable {
     }
 
     private void showLogin() {
+        scope = null;
+        backStack.clear();
         show(workspace, false);
         show(login, true);
         table.getItems().clear();
@@ -132,28 +238,46 @@ final class DesktopController implements AutoCloseable {
         identity.setText("");
         appliedFilters = null;
         query.clear();
-        endpointFilter.clear();
-        deviceFilter.clear();
-        userFilter.clear();
         stateFilter.setValue(null);
         password.clear();
         accountSettingsController.clear();
         message("", false);
     }
 
-    @FXML private void openDashboard() { navigate(View.DASHBOARD, ""); }
-    @FXML private void openEndpoints() { navigate(View.ENDPOINTS, ""); }
-    @FXML private void openDevices() { navigate(View.DEVICES, ""); }
-    @FXML private void openWhitelist() { navigate(View.WHITELIST, ""); }
-    @FXML private void openEvents() { navigate(View.EVENTS, ""); }
-    @FXML private void openAudit() { navigate(View.AUDIT, ""); }
+    @FXML private void openDashboard() { navigate(View.DASHBOARD); }
+    @FXML private void openEndpoints() { navigate(View.ENDPOINTS); }
+    @FXML private void openDevices() { navigate(View.DEVICES); }
+    @FXML private void openWhitelist() { navigate(View.WHITELIST); }
+    @FXML private void openEvents() { navigate(View.EVENTS); }
+    @FXML private void openFileActivity() { navigate(View.FILE_ACTIVITY); }
+    @FXML private void openAudit() { navigate(View.AUDIT); }
     @FXML private void openSettings() {
-        if (view != View.SETTINGS) navigate(View.SETTINGS, "");
+        if (view != View.SETTINGS) navigate(View.SETTINGS);
     }
 
-    private void navigate(View target, String endpoint) {
+    private void navigate(View target) {
+        scope = null;
+        backStack.clear();
+        showView(target, null);
+    }
+
+    private void showView(View target, Location restore) {
         view = target;
-        title.setText(target.title);
+        table.getItems().clear();
+        dashboard.getChildren().clear();
+        pageIndex = 0;
+        appliedFilters = null;
+        pageLabel.setText("");
+        setPageButtons(0, false);
+        table.setPlaceholder(new Label("Đang chờ dữ liệu…"));
+        navigation.forEach((page, button) -> {
+            button.pseudoClassStateChanged(CURRENT_PAGE, page == target);
+            button.setAccessibleHelp(page == target ? "Trang hiện hành" : null);
+        });
+        title.setText(scope == null ? target.title : text(scope.hostname()) + " · " + target.title);
+        title.setTooltip(scope == null ? null : new Tooltip(title.getText()));
+        show(scopeHeader, scope != null);
+        show(createSlotButton, target == View.ENDPOINTS && scope == null);
         boolean settings = target == View.SETTINGS;
         show(dataToolbar, !settings);
         show(dataPane, !settings);
@@ -165,115 +289,182 @@ final class DesktopController implements AutoCloseable {
         }
         accountSettingsController.clear();
         query.clear();
-        endpointFilter.setText(endpoint);
-        endpointFilter.setPromptText(target == View.EVENTS ? "Máy trạm / endpoint" : "Endpoint ID");
-        deviceFilter.clear();
-        userFilter.clear();
         var states = switch (target) {
             case ENDPOINTS -> List.of("online", "offline");
             case DEVICES -> List.of("allowed", "blocked", "detected", "disconnected");
-            case EVENTS -> List.of("ALLOWED", "BLOCKED");
+            case EVENTS -> demo ? List.of("ALLOWED", "BLOCKED", "SUCCEEDED", "FAILED") : List.of("ALLOWED", "BLOCKED", "SUCCEEDED");
+            case FILE_ACTIVITY -> List.of("SUCCEEDED", "FAILED", "UNKNOWN");
             default -> List.<String>of();
         };
         stateFilter.getItems().setAll(states);
         stateFilter.getItems().addFirst(ALL_STATES);
-        stateFilter.setValue(ALL_STATES);
+        stateFilter.getSelectionModel().selectFirst();
         show(stateFilter, !states.isEmpty());
-        show(query, target == View.ENDPOINTS || target == View.DEVICES || target == View.WHITELIST);
-        show(endpointFilter, target == View.DEVICES || target == View.WHITELIST || target == View.EVENTS);
-        show(deviceFilter, target == View.EVENTS);
-        show(userFilter, target == View.EVENTS);
-        eventType.getItems().setAll(ALL_STATES, "CONNECTED", "DISCONNECTED", "POLICY_APPLIED");
-        eventType.setValue(ALL_STATES);
-        show(eventType, target == View.EVENTS);
-        show(clearDates, target == View.EVENTS);
-        show(searchBar, target != View.DASHBOARD && target != View.AUDIT);
-        show(dateBar, target == View.DASHBOARD || target == View.EVENTS);
-        var today = LocalDate.now();
-        fromDate.setValue(target == View.DASHBOARD ? today : null);
-        toDate.setValue(target == View.DASHBOARD ? today : null);
+        boolean searchable = target != View.DASHBOARD && target != View.AUDIT;
+        boolean fileActivity = target == View.FILE_ACTIVITY;
+        stateFilter.setAccessibleText(fileActivity || target == View.EVENTS ? "Kết quả" : "Trạng thái");
+        eventType.setAccessibleText(fileActivity ? "Hướng truyền" : "Loại sự kiện");
+        if (fileActivity) {
+            eventType.getItems().setAll(ALL_STATES, "HOST_TO_USB", "USB_TO_HOST", "UNKNOWN", "NOT_APPLICABLE");
+        } else if (demo) {
+            eventType.getItems().setAll(ALL_STATES, "CONNECTED", "DISCONNECTED", "DEMO_ALLOW", "DEMO_REVOKE");
+        } else {
+            eventType.getItems().setAll(ALL_STATES, "CONNECTED", "DISCONNECTED", "POLICY_APPLIED");
+        }
+        eventType.getSelectionModel().selectFirst();
+        show(eventType, target == View.EVENTS || fileActivity);
+        show(searchBar, searchable);
+        show(fromDate, searchable);
+        show(toDate, searchable);
+        fromDate.setValue(null);
+        toDate.setValue(null);
         show(paging, target != View.DASHBOARD);
         show(dashboard, target == View.DASHBOARD);
         show(dashboardCaption, target == View.DASHBOARD);
-        reload(0);
+        if (scope != null) renderScope();
+        if (restore == null || restore.filters() == null) {
+            reload(0);
+            return;
+        }
+        var saved = restore.filters();
+        query.setText(saved.search());
+        if (!saved.state().isEmpty()) stateFilter.getSelectionModel().select(saved.state());
+        if (!saved.eventType().isEmpty()) eventType.getSelectionModel().select(saved.eventType());
+        fromDate.setValue(saved.from());
+        toDate.setValue(saved.to());
+        appliedFilters = saved;
+        reload(restore.page());
     }
 
     @FXML private void search() { reload(0); }
-    @FXML private void refresh() { reload(pageIndex); }
-    @FXML private void previousPage() { if (pageIndex > 0) reload(pageIndex - 1); }
-    @FXML private void nextPage() { if (hasNext) reload(pageIndex + 1); }
+    @FXML private void refresh() {
+        query.clear();
+        stateFilter.getSelectionModel().selectFirst();
+        eventType.getSelectionModel().selectFirst();
+        fromDate.setValue(null);
+        toDate.setValue(null);
+        reloadCurrent(0, draftFilters());
+    }
+
+    private void reloadCurrent(int index, Filters filters) {
+        if (scope == null) reload(index, filters);
+        else reloadScope(index, filters);
+    }
+    @FXML private void previousPage() { if (pageIndex > 0) reload(pageIndex - 1, currentPageFilters()); }
+    @FXML private void nextPage() { if (hasNext) reload(pageIndex + 1, currentPageFilters()); }
     @FXML private void cancelRead() { if (active != null) active.cancel(true); }
-    @FXML private void clearEventDates() { fromDate.setValue(null); toDate.setValue(null); reload(0); }
 
     private void reload(int index) {
+        reload(index, draftFilters());
+    }
+
+    private Filters draftFilters() {
+        return new Filters(query.getText(), selected(stateFilter), selected(eventType), fromDate.getValue(), toDate.getValue());
+    }
+
+    private Filters currentPageFilters() {
+        return appliedFilters == null ? draftFilters() : appliedFilters;
+    }
+
+    private void reload(int index, Filters filters) {
         if (view == View.SETTINGS) return;
-        var filters = new Filters(query.getText(), endpointFilter.getText(), deviceFilter.getText(), userFilter.getText(),
-                selected(stateFilter), selected(eventType), fromDate.getValue(), toDate.getValue());
+        if (filters.from() != null && filters.to() != null && filters.to().isBefore(filters.from())) {
+            message("Chọn khoảng ngày hợp lệ.", true);
+            return;
+        }
+        DateRange dates = filters.dates(ZoneId.systemDefault());
+        String workstation = scope == null ? "" : scope.endpointId();
         int requestedPage = filters.equals(appliedFilters) ? index : 0;
-        appliedFilters = filters;
-        pageIndex = requestedPage;
-        table.getItems().clear();
-        dashboard.getChildren().clear();
-        endpointCounts.setText("");
-        showActions(null);
-        pageLabel.setText("");
-        setPageButtons(0, false);
+        Task<?> previousTask = active;
         switch (view) {
             case DASHBOARD -> loadDashboard();
-            case ENDPOINTS -> run(() -> client.endpoints(requestedPage, filters.search(), filters.state()), page -> present(page,
-                    List.of("Máy trạm", "Kết nối", "Người dùng", "USBGuard", "Mong muốn", "Đã ACK", "Liên lạc cuối"),
-                    e -> cells(e.hostname(), e.status(), e.currentUser(), health(e), e.policyVersion(),
-                            e.appliedPolicyVersion(), e.lastSeen())), true);
-            case DEVICES -> run(() -> client.devices(requestedPage, filters.search(), filters.endpoint(), filters.state()), page -> present(page,
-                    List.of("Thiết bị", "Máy trạm", "Trạng thái ghi nhận", "HASH", "VID:PID", "Serial", "Phát hiện"),
-                    d -> cells(d.name(), d.endpointName(), d.status(), d.hash(), d.vendorId() + ":" + d.productId(),
-                            d.serialNumber(), d.detectedAt())), true);
-            case WHITELIST -> run(() -> client.whitelist(requestedPage, filters.search(), filters.endpoint()), page -> present(page,
-                    List.of("Thiết bị", "Máy trạm", "HASH", "Serial", "Thời điểm cấp"),
-                    w -> cells(w.name(), w.endpointId(), w.fingerprintValue(), w.serial(), w.createdAt())), true);
-            case EVENTS -> loadEvents(requestedPage, filters);
+            case ENDPOINTS -> run(() -> client.endpoints(requestedPage, filters.search(), filters.state(), dates), page -> present(page,
+                    List.of("Máy trạm", "Kết nối", "IP", "OS", "Người dùng", "Policy/ACK", "USBGuard", "Liên lạc cuối"),
+                    e -> cells(e.hostname(), status(e.status()), e.ipAddress(), e.operatingSystem(), e.currentUser(),
+                            text(e.policyVersion()) + " / " + text(e.appliedPolicyVersion()), health(e), time(e.lastSeen()))), true);
+            case DEVICES -> run(() -> client.devices(requestedPage, filters.search(), workstation, filters.state(), null, dates), page -> present(page,
+                    List.of("USB", "Máy trạm", "VID:PID", "Serial", "Trạng thái", "Whitelist", "Ghi nhận cuối"),
+                    d -> cells(d.name(), d.endpointName(), vidPid(d.vendorId(), d.productId()), d.serialNumber(),
+                            status(d.status()), whitelistStatus(d), time(d.detectedAt()))), true);
+            case WHITELIST -> run(() -> client.whitelist(requestedPage, filters.search(), workstation, "", dates), this::presentWhitelist, true);
+            case EVENTS -> loadEvents(requestedPage, workstation, filters, dates);
+            case FILE_ACTIVITY -> loadFileActivity(requestedPage, workstation, filters, dates);
             case AUDIT -> run(() -> client.audit(requestedPage), page -> present(page,
-                    List.of("Thời điểm", "Tài khoản", "Thao tác", "Đối tượng"),
-                    a -> cells(a.occurredAt(), a.actorUsername(), a.action(), a.targetId())), true);
+                    List.of("Thời điểm", "Tài khoản", "Thao tác", "Lý do", "Máy trạm", "USB / Đối tượng", "Revision", "Kết quả"),
+                    a -> cells(time(a.occurredAt()), a.actorUsername(), status(a.action()),
+                            auditReason(a), a.endpointId(), Objects.requireNonNullElse(a.deviceHash(), text(a.targetId())), a.policyVersion(),
+                            DesktopLabels.adminOutcome(a.outcome()))), true);
             case SETTINGS -> throw new IllegalStateException("Settings has no data refresh");
         }
+        if (active != null && active != previousTask) activeLoadFilters = filters;
+    }
+
+    private void presentWhitelist(Page<Rule> page) {
+        present(page, List.of("USB", "Máy trạm", "VID:PID", "Serial", "Thời điểm cấp"),
+                w -> cells(w.name(), w.endpointId(), vidPid(w.vendorId(), w.productId()), w.serial(), time(w.createdAt())));
     }
 
     private void loadDashboard() {
-        var from = fromDate.getValue();
-        var to = toDate.getValue();
-        if (from == null || to == null || to.isBefore(from)) {
-            message("Chọn khoảng ngày hợp lệ.", true);
-            return;
-        }
+        var today = LocalDate.now();
         var zone = ZoneId.systemDefault();
-        run(() -> client.dashboard(from.atStartOfDay(zone).toInstant(), to.plusDays(1).atStartOfDay(zone).toInstant()),
+        run(() -> client.dashboard(today.atStartOfDay(zone).toInstant(), today.plusDays(1).atStartOfDay(zone).toInstant()),
                 snapshot -> {
                     var totals = snapshot.summary();
-                    dashboard.getChildren().setAll(metric("Thiết bị ghi nhận", totals.totalDevices()),
-                            metric("Bị chặn theo ghi nhận gần nhất", totals.blockedDevices()),
-                            metric("Được phép theo ghi nhận gần nhất", totals.allowedDevices()),
-                            metric("Sự kiện lưu trữ", totals.recentEvents()),
-                            metric("Ghi nhận gần nhất là chặn, trong kỳ", totals.blockedToday()));
                     var counts = snapshot.endpoints();
-                    endpointCounts.setText(counts.onlineEndpoints() + " online  ·  " + counts.offlineEndpoints() + " offline");
-                    displayRows(snapshot.recent(), eventHeadings(), DesktopController::eventCells);
+                    dashboard.getChildren().setAll(metric("Tổng máy trạm", counts.onlineEndpoints() + counts.offlineEndpoints()),
+                            metric("Trực tuyến", counts.onlineEndpoints()), metric("Ngoại tuyến", counts.offlineEndpoints()),
+                            metric("USB từng ghi nhận", totals.totalDevices()),
+                            metric("Sự kiện đã lưu", totals.recentEvents()));
+                    displayRows(snapshot.recent().stream().limit(DesktopBackend.PAGE_SIZE).toList(),
+                            eventHeadings(), this::eventCells);
                 }, true);
     }
 
-    private void loadEvents(int index, Filters draft) {
-        var from = draft.from();
-        var to = draft.to();
-        if (from != null && to != null && to.isBefore(from)) {
-            message("Chọn khoảng ngày hợp lệ.", true);
-            return;
-        }
-        var zone = ZoneId.systemDefault();
-        var filters = Map.of("endpoint", draft.endpoint(), "device", draft.device(), "username", draft.user(),
-                "decision", draft.state(), "eventType", draft.eventType(), "from", from == null ? "" : from.atStartOfDay(zone).toInstant().toString(),
-                "to", to == null ? "" : inclusiveEventEnd(to, zone).toString());
-        run(() -> client.events(index, filters),
-                page -> present(page, eventHeadings(), DesktopController::eventCells), true);
+    private void loadEvents(int index, String workstation, Filters draft, DateRange dates) {
+        var filters = Map.of("endpointId", workstation, "q", draft.search(), "outcome", draft.state(),
+                "eventType", draft.eventType(), "from", iso(dates.from()),
+                "to", dates.before() == null ? "" : dates.before().minus(1, ChronoUnit.MICROS).toString());
+        run(() -> client.events(index, filters), page -> present(page, eventHeadings(), this::eventCells), true);
+    }
+
+    private void loadFileActivity(int index, String workstation, Filters draft, DateRange dates) {
+        var filters = Map.of("endpointId", workstation, "q", draft.search(), "result", draft.state(),
+                "direction", draft.eventType(), "from", iso(dates.from()), "before", iso(dates.before()));
+        run(() -> client.fileActivity(index, filters), page -> {
+            displayRows(page.content(), List.of("Thời điểm", "Thao tác", "Nguồn → Đích", "Hướng", "Máy trạm", "USB", "UID", "Kết quả"),
+                    this::fileCells);
+            pageIndex = index;
+            pageLabel.setText("Trang " + (index + 1));
+            setPageButtons(index, page.hasMore());
+        }, true, this::showFileMonitoringFailure);
+    }
+
+    private static String iso(Instant time) { return time == null ? "" : time.toString(); }
+
+    private List<String> fileCells(FileActivity row) {
+        var event = row.event();
+        String stamp = time(event.observedAt());
+        String operation = fileOperation(event.operation());
+        String direction = fileDirection(row.direction());
+        String path = DesktopLabels.fileTransfer(event);
+        String result = fileResult(event.result());
+        return cells(stamp, operation, path, direction, row.endpointId(), event.usbHash(), event.uid(), result);
+    }
+
+    private static String fileEvidence(String value) {
+        return switch (value) {
+            case "OBSERVED" -> "Quan sát trực tiếp";
+            case "INFERRED" -> "Suy luận";
+            default -> "Chưa xác định";
+        };
+    }
+
+    private static String fileResult(String value) {
+        return switch (value) {
+            case "SUCCEEDED" -> "Thao tác hệ thống thành công";
+            case "FAILED" -> "Thao tác hệ thống thất bại";
+            default -> "Chưa xác định kết quả";
+        };
     }
 
     static Instant inclusiveEventEnd(LocalDate date, ZoneId zone) {
@@ -285,13 +476,41 @@ final class DesktopController implements AutoCloseable {
         return ALL_STATES.equals(value) ? "" : Objects.toString(value, "");
     }
 
-    private static List<String> eventHeadings() {
-        return List.of("Thời điểm", "Máy trạm", "Người dùng Ubuntu", "Thiết bị", "Sự kiện", "Quyết định");
+    private ListCell<String> allStatesCell() {
+        return filterCell(true);
     }
 
-    private static List<String> eventCells(Event event) {
-        return cells(event.occurredAt(), event.hostname(), event.linuxUsername(),
-                event.device() == null ? null : event.device().name(), event.eventType(), event.decision());
+    private ListCell<String> filterCell(boolean button) {
+        return new ListCell<>() {
+            @Override protected void updateItem(String value, boolean empty) {
+                super.updateItem(value, empty);
+                setText(value == null ? (button ? ALL_STATES : null) : switch (value) {
+                    case "HOST_TO_USB", "USB_TO_HOST", "NOT_APPLICABLE" -> fileDirection(value);
+                    case "SUCCEEDED" -> view == View.EVENTS ? "Thành công" : fileResult(value);
+                    case "FAILED" -> view == View.EVENTS ? "Thất bại" : fileResult(value);
+                    case "DEMO_ALLOW" -> "Áp dụng Allow";
+                    case "DEMO_REVOKE" -> "Áp dụng Revoke";
+                    case "UNKNOWN" -> "Chưa xác định";
+                    default -> status(value);
+                });
+            }
+        };
+    }
+
+    private static boolean inside(Node node, Class<? extends Node> type) {
+        for (Node current = node; current != null; current = current.getParent()) {
+            if (type.isInstance(current)) return true;
+        }
+        return false;
+    }
+
+    private static List<String> eventHeadings() {
+        return List.of("Thời điểm", "Sự kiện", "Quyết định / Kết quả", "Máy trạm", "USB", "Người dùng");
+    }
+
+    private List<String> eventCells(Event event) {
+        return cells(time(event.occurredAt()), DesktopLabels.eventType(event), DesktopLabels.eventResult(event), event.hostname(),
+                event.device() == null ? null : event.device().name(), event.linuxUsername());
     }
 
     private <T> void present(Page<T> page, List<String> headings, Function<T, List<String>> adapter) {
@@ -302,15 +521,9 @@ final class DesktopController implements AutoCloseable {
     }
 
     private <T> void displayRows(List<T> items, List<String> headings, Function<T, List<String>> adapter) {
-        table.getColumns().clear();
-        for (int index = 0; index < headings.size(); index++) {
-            int field = index;
-            var column = new TableColumn<Row, String>(headings.get(index));
-            column.setCellValueFactory(row -> new ReadOnlyStringWrapper(row.getValue().cells().get(field)));
-            column.setSortable(false);
-            table.getColumns().add(column);
-        }
-        table.getItems().setAll(items.stream().map(item -> new Row(item, adapter.apply(item))).toList());
+        boolean usb = view == View.DEVICES;
+        DesktopTable.show(table, items, headings, adapter, usb ? null : this::openDetails,
+                usb ? row -> usbActions((Device) row) : null);
     }
 
     private void setPageButtons(int index, boolean more) {
@@ -319,76 +532,229 @@ final class DesktopController implements AutoCloseable {
         next.setDisable(!more);
     }
 
-    private void showActions(Row row) {
-        actions.getChildren().clear();
-        if (row == null) return;
-        switch (row.source()) {
-            case Endpoint value -> {
-                action("Chi tiết", () -> run(() -> client.endpoint(value.endpointId()), this::endpointDetail, true));
-                action("Thiết bị đã thấy", () -> navigate(View.DEVICES, value.endpointId()));
-                action("Quyền cho phép", () -> navigate(View.WHITELIST, value.endpointId()));
-                action("Cấp vé", () -> issueTicket(value.endpointId()));
-                action("Thu hồi credential", () -> revokeCredential(value));
-            }
-            case Device value -> {
-                action("Chi tiết USB", () -> detail(text(value.name()), lines("Máy trạm", value.endpointName(),
-                        "Endpoint", value.endpointId(), "HASH", value.hash(), "VID:PID", value.vendorId() + ":" + value.productId(),
-                        "Serial", value.serialNumber(), "Trạng thái ghi nhận", value.status(), "Phát hiện", value.detectedAt())));
-                if (value.usbDeviceId() != null && value.hash() != null && !value.hash().isBlank()) {
-                    action("Cho phép tại máy này", () -> allowDevice(value));
-                }
-            }
-            case Rule value -> {
-                action("Chi tiết quy tắc", () -> detail(text(value.name()), lines("Endpoint", value.endpointId(),
-                        "HASH", value.fingerprintValue(), "VID:PID", value.vendorId() + ":" + value.productId(),
-                        "Serial", value.serial(), "Thời điểm cấp", value.createdAt())));
-                action("Thu hồi quyền cho phép", () -> revokeRule(value));
-            }
-            case Event value -> action("Chi tiết sự kiện", () -> run(() -> client.event(value.id()), this::eventDetail, true));
-            case Audit value -> {
-                if (value.policyVersion() != null) action("Chi tiết thao tác", () -> detail("Nhật ký quản trị",
-                        lines("Thao tác", value.action(), "Tài khoản", value.actorUsername(), "Endpoint", value.endpointId(),
-                                "HASH", value.deviceHash(), "Revision", value.policyVersion(), "Thời điểm", value.occurredAt(),
-                                "Lý do", Objects.requireNonNullElse(value.reason(), "Không có lý do được ghi nhận"))));
-            }
+    private List<DesktopTable.RowAction> usbActions(Device usb) {
+        if (!identifiable(usb)) return List.of();
+        if (Boolean.FALSE.equals(usb.whitelisted())) {
+            return List.of(new DesktopTable.RowAction("Cho phép", () -> allowDevice(usb)));
+        }
+        if (Boolean.TRUE.equals(usb.whitelisted())) {
+            return List.of(new DesktopTable.RowAction("Thu hồi", () -> revokeDevice(usb)));
+        }
+        return List.of();
+    }
+
+    private static void addAction(FlowPane target, String label, Runnable handler) {
+        var button = new Button(label);
+        button.setOnAction(event -> handler.run());
+        target.getChildren().add(button);
+    }
+
+    private void openDetails(Object row) {
+        if (active != null || view == View.DEVICES) return;
+        switch (row) {
+            case Endpoint endpoint -> openScope(endpoint.endpointId());
+            case Rule rule -> ruleDetail(rule);
+            case Event event -> run(() -> client.event(event.id()), this::eventDetail, true);
+            case FileActivity file -> fileActivityDetail(file);
+            case Audit audit -> auditDetail(audit);
             default -> { }
         }
     }
 
-    private void action(String label, Runnable handler) {
-        var button = new Button(label);
-        button.setOnAction(event -> handler.run());
-        actions.getChildren().add(button);
+    private void ruleDetail(Rule rule) {
+        String summary = lines("ID máy trạm", rule.endpointId(),
+                "Mã nhận dạng USB (HASH)", rule.fingerprintValue(),
+                "VID:PID", vidPid(rule.vendorId(), rule.productId()), "Serial", rule.serial(),
+                "Thời điểm cấp", time(rule.createdAt()));
+        var dialog = detailDialog("Chi tiết quy tắc", summary);
+        var revoke = new ButtonType("Thu hồi quyền USB", ButtonBar.ButtonData.OTHER);
+        dialog.getDialogPane().getButtonTypes().addFirst(revoke);
+        if (dialog.showAndWait().orElse(ButtonType.CLOSE) == revoke) revokeRule(rule);
     }
 
-    private void endpointDetail(Endpoint e) {
-        detail(e.hostname(), lines("Endpoint", e.endpointId(), "Hệ điều hành", e.operatingSystem(),
-                "Địa chỉ", e.ipAddress(), "Người dùng Ubuntu", e.currentUser(), "Kết nối", e.status(),
-                "Liên lạc cuối", e.lastSeen(), "USBGuard", health(e), "Kiểm tra cuối", e.usbGuardCheckedAt(),
-                "Policy mong muốn", e.policyVersion(), "Policy Agent đã ACK", e.appliedPolicyVersion()));
+    private void fileActivityDetail(FileActivity row) {
+        var e = row.event();
+        detail("Hoạt động tệp", lines("Máy trạm", row.endpointId(), "HASH", e.usbHash(),
+                "Volume", e.volumeId(), "Thời điểm", time(e.observedAt()), "Central nhận", time(row.receivedAt()),
+                "UID", e.uid(), "Audit UID", e.auditUid(), "Thao tác", fileOperation(e.operation()),
+                "Hướng", fileDirection(row.direction()), "Bằng chứng", fileEvidence(e.evidence()),
+                "Kết quả", fileResult(e.result()), "Nguồn", filePath(e.source()), "Đích", filePath(e.destination())));
+    }
+
+    private void auditDetail(Audit a) {
+        String policy = a.policyVersion() == null ? "" : lines("ID máy trạm", a.endpointId(), "HASH", a.deviceHash(),
+                "Revision gửi", a.policyVersion(), "Revision đã ACK hiện tại", a.currentAppliedRevision());
+        String enforcement = a.enforcementOutcome() == null ? "" : lines("Bằng chứng Revoke gần nhất đã lưu",
+                DesktopLabels.enforcement(a.enforcementOutcome()), "Central nhận", time(a.enforcementReceivedAt()),
+                "USB phù hợp", a.enforcementMatched(),
+                "Đã xác minh", a.enforcementVerified(), "Lỗi", a.enforcementFailure());
+        String text = lines("Thao tác", status(a.action()), "Mã thao tác", a.action(),
+                "Tài khoản", a.actorUsername(), "Đối tượng", a.targetId(), "Thời điểm", time(a.occurredAt()),
+                "Kết quả", DesktopLabels.adminOutcome(a.outcome()), "Lý do", auditReason(a)) + policy + enforcement;
+        var dialog = detailDialog("Nhật ký quản trị", text);
+        var checkRevoke = new ButtonType("Trạng thái thực thi Revoke", ButtonBar.ButtonData.OTHER);
+        if ("POLICY_REVOKE".equals(a.action()) && a.endpointId() != null && a.deviceHash() != null) {
+            dialog.getDialogPane().getButtonTypes().addFirst(checkRevoke);
+        }
+        if (dialog.showAndWait().orElse(ButtonType.CLOSE) == checkRevoke) {
+            run(() -> client.endpointDetail(a.endpointId()),
+                    fresh -> endpointDetail(fresh, a.deviceHash(), a.policyVersion()), true);
+        }
+    }
+
+    private static String auditReason(Audit audit) {
+        if (audit.reason() != null && !audit.reason().isBlank()) return audit.reason();
+        return "POLICY_ALLOW".equals(audit.action()) || "POLICY_REVOKE".equals(audit.action())
+                ? "Chưa có lý do lưu" : "Không áp dụng";
+    }
+
+    private void openScope(String workstation) {
+        run(() -> client.endpoint(workstation), fresh -> {
+            backStack.push(new Location(view, scope == null ? null : scope.endpointId(), appliedFilters, pageIndex));
+            scope = fresh;
+            showView(View.DEVICES, null);
+        }, true);
+    }
+
+    private void reloadScope(int index, Filters filters) {
+        String workstation = scope.endpointId();
+        run(() -> client.endpoint(workstation), fresh -> {
+            scope = fresh;
+            renderScope();
+            reload(index, filters);
+        }, true);
+    }
+
+    @FXML private void backFromDetail() {
+        var back = backStack.peek();
+        if (back == null) return;
+        if (back.workstation() == null) {
+            backStack.pop();
+            scope = null;
+            showView(back.view(), back);
+        } else {
+            run(() -> client.endpoint(back.workstation()), fresh -> {
+                backStack.pop();
+                scope = fresh;
+                showView(back.view(), back);
+            }, true);
+        }
+    }
+
+    private void renderScope() {
+        var workstation = scope;
+        String summary = text(workstation.endpointId()) + "  ·  " + status(workstation.status())
+                + "  ·  USBGuard " + health(workstation) + "  ·  Policy " + text(workstation.policyVersion())
+                + " / ACK " + text(workstation.appliedPolicyVersion());
+        scopeSummary.setText(summary);
+        scopeSummary.setTooltip(DesktopTable.tooltip(summary));
+        scopeActions.getChildren().clear();
+        scopeAction("Thông tin máy trạm", () -> detail(workstation.hostname(), endpointSummary(workstation)));
+        scopeAction("USB đã thấy", () -> showView(View.DEVICES, null));
+        scopeAction("Quyền cho phép", () -> showView(View.WHITELIST, null));
+        scopeAction("Sự kiện USB", () -> showView(View.EVENTS, null));
+        scopeAction("Hoạt động tệp", () -> showView(View.FILE_ACTIVITY, null));
+        scopeAction("Cấp vé đăng ký", () -> issueTicket(workstation.endpointId()));
+        scopeAction("Thu hồi thông tin xác thực Agent", () -> revokeCredential(workstation));
+    }
+
+    private void scopeAction(String title, Runnable handler) { addAction(scopeActions, title, handler); }
+
+    private void revokeDevice(Device usb) {
+        run(() -> client.whitelist(0, "", usb.endpointId(), usb.hash()).content().stream()
+                .filter(rule -> usb.endpointId().equals(rule.endpointId()) && usb.hash().equals(rule.fingerprintValue()))
+                .findFirst().orElseThrow(() -> new DesktopBackend.RequestFailure(404)), this::revokeRule, true);
+    }
+
+    private static boolean identifiable(Device usb) {
+        return usb.usbDeviceId() != null && usb.hash() != null && !usb.hash().isBlank();
+    }
+
+    private static String whitelistStatus(Device usb) {
+        if (usb.whitelisted() == null) return "Chưa xác định quyền";
+        return usb.whitelisted() ? "Có quyền · cần cắm lại nếu vừa cấp" : "Chưa cấp quyền";
+    }
+
+    private static String vidPid(String vendor, String product) {
+        return DesktopLabels.usbModel(vendor, product);
+    }
+
+    private String endpointSummary(Endpoint e) {
+        return lines("Tên máy", e.hostname(), "ID máy trạm", e.endpointId(), "Hệ điều hành", e.operatingSystem(),
+                "Địa chỉ", e.ipAddress(), "Người dùng Ubuntu", e.currentUser(), "Kết nối", status(e.status()),
+                "Liên lạc cuối", time(e.lastSeen()), "USBGuard", health(e), "Kiểm tra cuối", time(e.usbGuardCheckedAt()),
+                "Policy mong muốn", e.policyVersion(), "Policy Agent đã ACK", e.appliedPolicyVersion());
+    }
+
+    private void endpointDetail(EndpointDetail snapshot, String hash, Long revision) {
+        var e = snapshot.endpoint();
+        var sameRevoke = new EndpointDetail(e, snapshot.enforcement().stream()
+                .filter(result -> Objects.equals(revision, result.revokeRevision())).toList());
+        String content = lines("ID máy trạm", e.endpointId(), "Policy mong muốn", e.policyVersion(),
+                "Policy Agent đã ACK", e.appliedPolicyVersion()) + "\n" + enforcementText(sameRevoke, hash, Instant.now());
+        detail("Kết quả Revoke · " + text(e.hostname()), content);
+    }
+
+    static String enforcementText(EndpointDetail snapshot, String hash, Instant now) {
+        var content = new StringBuilder(lines("Thời điểm tải", time(now.toString())));
+        content.append("Mở lại để kiểm tra kết quả mới. Kết quả có bằng chứng chỉ có giá trị trong thời hạn hiển thị.\n\n");
+        var results = snapshot.enforcement().stream().filter(result -> hash == null || hash.equals(result.hash())).toList();
+        if (results.isEmpty()) content.append("Chưa có yêu cầu Revoke đang hiệu lực.\n");
+        for (var result : results) {
+            content.append(lines("HASH", result.hash(), "Revision Revoke", result.revokeRevision()));
+            if (result.validUntil() != null && !Instant.parse(result.validUntil()).isAfter(now)) {
+                content.append(lines("Kết quả", "Bằng chứng đã hết hạn", "Hết hạn lúc", time(result.validUntil()))).append('\n');
+                continue;
+            }
+            content.append(lines("Kết quả", DesktopLabels.enforcement(result.status()), "Đã xác minh", result.verified(),
+                    "USB phù hợp", result.matched(),
+                    "Central nhận", time(result.receivedAt()), "Bằng chứng có hiệu lực đến", time(result.validUntil()),
+                    "Lỗi", result.failure())).append('\n');
+        }
+        return content.toString();
     }
 
     private void eventDetail(Event e) {
         var d = e.device();
-        String reason = "USB_POLICY_BLOCKED".equals(e.decisionReason())
+        String reason = "CONNECTED".equals(e.eventType()) && "USB_POLICY_BLOCKED".equals(e.decisionReason())
                 ? lines("Lý do", "Agent ghi nhận quyết định chặn USB trong sự kiện này.") : "";
-        detail("Sự kiện USB", lines("Máy trạm", e.hostname(), "Endpoint", e.endpointId(),
-                "Thiết bị", d == null ? null : d.name(), "HASH", d == null ? null : d.hash(),
-                "Sự kiện", e.eventType(), "Quyết định", e.decision(), "Thời điểm", e.occurredAt(),
-                "Central nhận", e.receivedAt(), "Người dùng", e.linuxUsername(), "UID", e.linuxUid(),
-                "Phiên", e.sessionId(), "Loại phiên", e.sessionType(), "Seat", e.seat()) + reason);
+        boolean application = "POLICY_APPLIED".equals(e.eventType());
+        String content = lines("Máy trạm", e.hostname(), "ID máy trạm", e.endpointId(),
+                "USB", d == null ? null : d.name(), "HASH", d == null ? null : d.hash(),
+                "Sự kiện", DesktopLabels.eventType(e), "Mã sự kiện", e.eventType(), application ? "Kết quả áp dụng" : "Quyết định", DesktopLabels.eventResult(e),
+                "Thời điểm", time(e.occurredAt()), "Central nhận", time(e.receivedAt()), "Người dùng", e.linuxUsername(),
+                "UID", e.linuxUid(), "Phiên", e.sessionId(), "Loại phiên", e.sessionType(), "Seat", e.seat()) + reason;
+        if (application) content += lines("Trạng thái USB ghi nhận", status(e.decision()));
+        var dialog = detailDialog("Sự kiện USB", content);
+        var endpointLink = new ButtonType("Mở máy trạm", ButtonBar.ButtonData.OTHER);
+        if (e.endpointId() != null) dialog.getDialogPane().getButtonTypes().addFirst(endpointLink);
+        if (dialog.showAndWait().orElse(ButtonType.CLOSE) == endpointLink) openScope(e.endpointId());
     }
 
     private void allowDevice(Device value) {
-        String description = deviceIdentity(value);
-        policyReason("Cho phép USB", description + "\nÁp dụng sau khi Agent đồng bộ và USB được rút/cắm lại.",
-                "Cho phép").ifPresent(reason -> change(() -> client.allow(value.endpointId(), value.usbDeviceId(), reason)));
+        run(() -> client.endpoint(value.endpointId()), endpoint ->
+                policyReason("Cho phép USB", deviceIdentity(value)
+                                + "\nRevision hiện tại: " + endpoint.policyVersion()
+                                + (demo ? "\nDemo lưu quyền cho phép và giữ quyết định USB đã ghi nhận."
+                                        : "\nÁp dụng sau khi Agent đồng bộ và USB được rút/cắm lại."),
+                        "Cho phép").ifPresent(reason -> {
+                    UUID operation = UUID.randomUUID();
+                    change(() -> client.allow(value.endpointId(), value.usbDeviceId(), reason, endpoint.policyVersion(), operation));
+                }), true);
     }
 
     private void revokeRule(Rule value) {
-        policyReason("Thu hồi quyền cho phép", ruleIdentity(value)
-                        + "\nThay đổi chính sách mong muốn. Kiểm tra thiết bị sau đồng bộ và rút/cắm lại.",
-                "Thu hồi").ifPresent(reason -> change(() -> client.revoke(value.endpointId(), value.id(), reason)));
+        run(() -> client.endpoint(value.endpointId()), endpoint ->
+                policyReason("Thu hồi quyền cho phép", ruleIdentity(value)
+                                + "\nRevision hiện tại: " + endpoint.policyVersion()
+                                + "\nKhi Agent nhận và thực thi, USB đang cắm bị chặn trực tiếp. "
+                                + "Thao tác đang đọc hoặc ghi có thể gián đoạn và mất dữ liệu. "
+                                + (demo ? "Xem kết quả trong Sự kiện USB hoặc Nhật ký quản trị."
+                                        : "Xem trạng thái thực thi trong chi tiết Nhật ký quản trị."),
+                        "Thu hồi").ifPresent(reason -> {
+                    UUID operation = UUID.randomUUID();
+                    change(() -> client.revoke(value.endpointId(), value.id(), reason, endpoint.policyVersion(), operation));
+                }), true);
     }
 
     private Optional<String> policyReason(String title, String description, String action) {
@@ -412,24 +778,24 @@ final class DesktopController implements AutoCloseable {
     }
 
     static String deviceIdentity(Device device) {
-        return lines("Thiết bị", device.name(), "Endpoint", device.endpointId(),
+        return lines("USB", device.name(), "ID máy trạm", device.endpointId(),
                 "USB ID", device.usbDeviceId(), "HASH", device.hash()).stripTrailing();
     }
 
     static String ruleIdentity(Rule rule) {
-        return lines("Thiết bị", rule.name(), "Endpoint", rule.endpointId(),
+        return lines("USB", rule.name(), "ID máy trạm", rule.endpointId(),
                 "Rule ID", rule.id(), "HASH", rule.fingerprintValue()).stripTrailing();
     }
 
     private void revokeCredential(Endpoint value) {
-        if (confirm("Thu hồi credential Agent", value.endpointId()
+        if (confirm("Thu hồi thông tin xác thực Agent", value.endpointId()
                 + "\nAgent sẽ cần vé mới để kết nối lại. Quy tắc USBGuard trên máy vẫn có hiệu lực cục bộ.")) {
             change(() -> client.revokeCredential(value.endpointId()));
         }
     }
 
     private void change(CheckedAction command) {
-        run(() -> { command.run(); return null; }, ignored -> reload(pageIndex), false);
+        run(() -> { command.run(); return null; }, ignored -> reloadCurrent(pageIndex, currentPageFilters()), false);
     }
 
     private void changeCredentials(CredentialChange change) {
@@ -443,7 +809,7 @@ final class DesktopController implements AutoCloseable {
     }
 
     private void showCredentialFailure(Throwable error) {
-        if (error instanceof CentralClient.RequestFailure response && response.status() < 500) {
+        if (error instanceof DesktopBackend.RequestFailure response && response.status() < 500) {
             switch (response.status()) {
                 case 400 -> message("Kiểm tra tên mới và yêu cầu mật khẩu. Mật khẩu mới phải khác mật khẩu hiện tại.", true);
                 case 409 -> message("Tên đăng nhập này không khả dụng.", true);
@@ -462,7 +828,14 @@ final class DesktopController implements AutoCloseable {
         installation.setPromptText("Installation UUID đã xác minh");
         var name = new TextField();
         name.setPromptText("Tên máy trạm");
-        var form = new VBox(9, new Label("Installation UUID"), installation, new Label("Tên máy trạm"), name);
+        var instructions = new Label("Agent Ubuntu tạo ID cài đặt. Dán ID lệnh triển khai hiển thị, "
+                + "hoặc lấy từ /var/lib/usbshield-agent/installation-id.json trên đúng máy trạm.");
+        instructions.setWrapText(true);
+        var installationLabel = new Label("ID cài đặt (Installation ID)");
+        installationLabel.setLabelFor(installation);
+        var nameLabel = new Label("Tên máy trạm");
+        nameLabel.setLabelFor(name);
+        var form = new VBox(9, instructions, installationLabel, installation, nameLabel, name);
         var dialog = dialog("Tạo slot đăng ký");
         dialog.getDialogPane().setContent(form);
         dialog.getDialogPane().getButtonTypes().setAll(ButtonType.OK, ButtonType.CANCEL);
@@ -475,7 +848,7 @@ final class DesktopController implements AutoCloseable {
                 throw new IllegalArgumentException();
             }
             run(() -> client.allocateSlot(id, hostname), slot -> {
-                navigate(View.ENDPOINTS, "");
+                navigate(View.ENDPOINTS);
                 detail("Slot đã tạo", slot.endpointId() + "\nChọn máy trạm và dùng Cấp vé để đăng ký.");
             }, false);
         } catch (IllegalArgumentException invalid) {
@@ -489,7 +862,7 @@ final class DesktopController implements AutoCloseable {
             var value = new TextField(ticket.enrollmentToken());
             value.setEditable(false);
             var dialog = dialog("Vé đăng ký Agent");
-            dialog.getDialogPane().setContent(new VBox(9, new Label("Hết hạn: " + ticket.expiresAt()),
+            dialog.getDialogPane().setContent(new VBox(9, new Label("Hết hạn: " + time(ticket.expiresAt())),
                     new Label("Chuyển vé qua kênh IT được bảo vệ."), value));
             dialog.getDialogPane().getButtonTypes().setAll(ButtonType.CLOSE);
             dialog.showAndWait();
@@ -517,13 +890,17 @@ final class DesktopController implements AutoCloseable {
     }
 
     private void detail(String heading, String content) {
+        detailDialog(heading, content).showAndWait();
+    }
+
+    private Dialog<ButtonType> detailDialog(String heading, String content) {
         var field = new TextArea(content);
         field.setWrapText(true);
         field.setEditable(false);
         var dialog = dialog(heading);
         dialog.getDialogPane().setContent(field);
         dialog.getDialogPane().getButtonTypes().setAll(ButtonType.CLOSE);
-        dialog.showAndWait();
+        return dialog;
     }
 
     private <T> void run(Callable<T> request, Consumer<T> success, boolean cancellable) {
@@ -535,20 +912,38 @@ final class DesktopController implements AutoCloseable {
         var task = new Task<T>() {
             @Override protected T call() throws Exception { return request.call(); }
         };
-        task.setOnSucceeded(ignored -> { finish(); success.accept(task.getValue()); });
-        task.setOnFailed(ignored -> { finish(); failure.accept(task.getException()); });
-        task.setOnCancelled(ignored -> { finish(); message("Đã hủy tải dữ liệu.", false); });
+        task.setOnSucceeded(ignored -> {
+            if (activeLoadFilters != null) appliedFilters = activeLoadFilters;
+            finish();
+            success.accept(task.getValue());
+        });
+        task.setOnFailed(ignored -> {
+            boolean load = activeLoadFilters != null;
+            finish();
+            failure.accept(task.getException());
+            if (load && workspace.isVisible()) {
+                table.setPlaceholder(new Label("Không tải được dữ liệu. Dùng Tải lại để thử lại."));
+                if (!table.getItems().isEmpty()) message(notice.getText() + " Đang giữ kết quả đã tải trước đó.", true);
+            }
+        });
+        task.setOnCancelled(ignored -> {
+            boolean load = activeLoadFilters != null;
+            finish();
+            if (load && table.getItems().isEmpty()) table.setPlaceholder(new Label("Đã hủy tải dữ liệu."));
+            message("Đã hủy tải dữ liệu.", false);
+        });
         active = task;
         login.setDisable(true);
         workspace.setDisable(true);
         show(progress, true);
         show(cancel, cancellable);
-        message("Đang kết nối Central…", false);
+        message(client instanceof DemoBackend ? "Đang tải dữ liệu demo…" : "Đang kết nối Central…", false);
         worker.execute(task);
     }
 
     private void finish() {
         active = null;
+        activeLoadFilters = null;
         login.setDisable(false);
         workspace.setDisable(false);
         show(progress, false);
@@ -556,8 +951,16 @@ final class DesktopController implements AutoCloseable {
         message("", false);
     }
 
+    private void showFileMonitoringFailure(Throwable error) {
+        if (error instanceof DesktopBackend.RequestFailure response && response.status() == 404) {
+            message("Theo dõi tệp chưa khả dụng. Kiểm tra pilot đã được bật trên Central.", true);
+            return;
+        }
+        showFailure(error);
+    }
+
     private void showFailure(Throwable error) {
-        if (error instanceof CentralClient.RequestFailure rejection) {
+        if (error instanceof DesktopBackend.RequestFailure rejection) {
             if (rejection.status() == 401 && workspace.isVisible()) {
                 showLogin();
                 message("Phiên đã hết hiệu lực. Hãy đăng nhập lại.", true);
@@ -592,12 +995,18 @@ final class DesktopController implements AutoCloseable {
         number.getStyleClass().add("metric-number");
         var card = new VBox(13, heading, number);
         card.getStyleClass().add("metric");
-        card.setMinWidth(185);
+        card.setPrefWidth(170);
+        card.setMinWidth(170);
         card.setPadding(new Insets(19));
         return card;
     }
 
-    private static String health(Endpoint e) { return text(e.usbGuardStatus()) + (e.usbGuardStale() ? " · cũ" : ""); }
+    private String health(Endpoint e) {
+        if (demo) {
+            return DemoBackend.usbGuardAvailable(e) ? "Hoạt động" : "Không khả dụng";
+        }
+        return !e.usbGuardStale() && "HEALTHY".equals(e.usbGuardStatus()) ? "Hoạt động" : "Không khả dụng";
+    }
     private static List<String> cells(Object... values) { return Arrays.stream(values).map(DesktopController::text).toList(); }
     private static String text(Object value) { return value == null || value.toString().isBlank() ? "—" : value.toString(); }
 

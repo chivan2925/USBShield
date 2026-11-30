@@ -95,13 +95,17 @@ public class EventSenderService {
             throw new IllegalStateException("CRITICAL: USB event could not be durably queued");
         }
         if (registration != null && registration.getEndpointId() != null) {
-            transportWorker.execute(() -> {
-                EndpointRegistration live = endpointManager.getCurrentRegistration();
-                if (live != null && live.getEndpointId() != null) {
-                    outboxSpoolService.drainOutbox(live.getEndpointId(), live.getAgentToken(), adminServerClient);
-                }
-            });
+            requestOutboxDrain();
         }
+    }
+
+    public void requestOutboxDrain() {
+        transportWorker.execute(() -> {
+            EndpointRegistration live = endpointManager.getCurrentRegistration();
+            if (live != null && live.getEndpointId() != null) {
+                outboxSpoolService.drainOutbox(live.getEndpointId(), live.getAgentToken(), adminServerClient);
+            }
+        });
     }
 
     @PreDestroy

@@ -29,7 +29,7 @@
   <g>
     <rect x="40" y="56" width="420" height="64" rx="6" fill="#ffffff" stroke="#8ba5ab" />
     <text x="56" y="80" font-size="18" font-weight="700" fill="#142f39">Central · Admin Allow hoặc Revoke</text>
-    <text x="56" y="102" font-size="15" fill="#274b58">Chọn endpoint, thiết bị và nhập lý do.</text>
+    <text x="56" y="102" font-size="15" fill="#274b58">Chọn máy trạm, USB và nhập lý do.</text>
   </g>
   <g>
     <rect x="40" y="144" width="420" height="64" rx="6" fill="#ffffff" stroke="#8ba5ab" />
@@ -79,13 +79,13 @@
   <g>
     <rect x="552" y="520" width="328" height="76" rx="6" fill="#e5f1f2" stroke="#397680" />
     <text x="568" y="544" font-size="18" font-weight="700" fill="#142f39">Agent · Helper và lưu kết quả</text>
-    <text x="568" y="566" font-size="15" fill="#274b58">Lab · Unix socket đến helper USBGuard.</text>
-    <text x="568" y="586" font-size="15" fill="#274b58">Lưu trước khi gửi, thử lại sau pull.</text>
+    <text x="568" y="566" font-size="15" fill="#274b58">Gửi HASH qua Unix socket đến helper.</text>
+    <text x="568" y="586" font-size="15" fill="#274b58">Xác minh kernel, lưu rồi gửi lại khi cần.</text>
   </g>
   <g>
     <rect x="552" y="620" width="328" height="76" rx="6" fill="#ffffff" stroke="#8ba5ab" />
     <text x="568" y="644" font-size="18" font-weight="700" fill="#142f39">Central · Nhận kết quả Revoke</text>
     <text x="568" y="666" font-size="15" fill="#274b58">Kiểm credential, revision và deadline.</text>
-    <text x="568" y="686" font-size="15" fill="#274b58">Receipt trùng giữ hạn cũ.</text>
+    <text x="568" y="686" font-size="15" fill="#274b58">Bằng chứng hết hạn → chờ kết quả mới.</text>
   </g>
 </svg>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<?import javafx.geometry.Insets?>
+<?import javafx.scene.control.*?>
+<?import javafx.scene.layout.*?>
+
+<VBox xmlns="http://javafx.com/javafx/21" xmlns:fx="http://javafx.com/fxml/1"
+      alignment="CENTER" styleClass="login-backdrop">
+    <VBox maxWidth="435" spacing="16" styleClass="login-card">
+        <padding><Insets top="34" right="36" bottom="34" left="36"/></padding>
+        <Label text="USBShield" styleClass="brand"/>
+        <Label text="Tạo tài khoản" styleClass="page-heading"/>
+        <VBox fx:id="fields" spacing="16">
+            <VBox spacing="6">
+                <Label text="Tên tài khoản"/>
+                <TextField fx:id="username" promptText="Tài khoản Central" accessibleText="Tên tài khoản"/>
+            </VBox>
+            <VBox spacing="6">
+                <Label text="Mật khẩu"/>
+                <PasswordField fx:id="password" accessibleText="Mật khẩu"/>
+            </VBox>
+            <VBox spacing="6">
+                <Label text="Nhập lại mật khẩu"/>
+                <PasswordField fx:id="confirmation" accessibleText="Nhập lại mật khẩu"/>
+            </VBox>
+        </VBox>
+        <Button fx:id="submit" text="Tạo tài khoản" maxWidth="Infinity" onAction="#create" defaultButton="true" styleClass="primary"/>
+        <Button fx:id="back" text="Quay lại đăng nhập" maxWidth="Infinity" onAction="#back" cancelButton="true"/>
+        <Label fx:id="status" text="Tài khoản mới có workspace riêng." wrapText="true" styleClass="muted"/>
+    </VBox>
+</VBox>

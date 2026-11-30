@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 432" width="1040" height="432" role="img" aria-labelledby="title desc">
+  <title id="title">Triển khai USBShield qua LAN</title>
+  <desc id="desc">JavaFX kết nối Nginx qua loopback. Agent Ubuntu kết nối listener LAN riêng. Backend và PostgreSQL chỉ dùng loopback.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="9" markerHeight="9" refX="8" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M 0 0 L 8 4.5 L 0 9 Z" fill="#526b75"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: 'Segoe UI', Arial, sans-serif; fill: #142f39; }
+    .title { font-size: 23px; font-weight: 700; }
+    .heading { font-size: 18px; font-weight: 700; }
+    .label { font-size: 15px; fill: #274b58; }
+    .card { fill: #fff; stroke: #8ba5ab; }
+    .listener { fill: #e5f1f2; stroke: #397680; }
+    .link { fill: none; stroke: #526b75; stroke-width: 1.8; marker-end: url(#arrow); }
+  </style>
+  <rect width="1040" height="432" fill="#f3f7f7"/>
+  <text class="title" x="30" y="39">Triển khai USBShield qua LAN</text>
+
+  <rect x="30" y="60" width="604" height="317" rx="8" fill="#f9fcfc" stroke="#8ba5ab"/>
+  <text class="heading" x="54" y="90">Windows 11 · Central</text>
+  <rect x="767" y="60" width="243" height="317" rx="8" fill="#f9fcfc" stroke="#8ba5ab"/>
+  <text class="heading" x="784" y="90">Ubuntu 24.04 · Máy trạm</text>
+
+  <g class="link">
+    <path d="M 278 135 H 332"/>
+    <path d="M 347 172 V 180 H 305 V 303 H 332"/>
+    <path d="M 456 253 V 289"/>
+    <path d="M 332 316 H 278"/>
+    <path d="M 784 216 H 580"/>
+    <path d="M 897 253 V 289"/>
+  </g>
+  <text class="label" x="682" y="182" text-anchor="middle">HTTPS qua LAN</text>
+  <text class="label" x="682" y="202" text-anchor="middle">usbshield.lab:443</text>
+
+  <rect class="card" x="54" y="108" width="224" height="64" rx="6"/>
+  <text class="heading" x="69" y="133">Central Admin Desktop</text>
+  <text class="label" x="69" y="155">JavaFX · HTTPS qua loopback</text>
+  <rect class="listener" x="332" y="108" width="248" height="64" rx="6"/>
+  <text class="heading" x="347" y="133">Nginx · 127.0.0.1:443</text>
+  <text class="label" x="347" y="155">Admin API và xác thực</text>
+
+  <rect class="listener" x="332" y="189" width="248" height="64" rx="6"/>
+  <text class="heading" x="347" y="214">Nginx · IP LAN:443</text>
+  <text class="label" x="347" y="236">Agent API · CIDR đã cấp</text>
+  <rect class="card" x="784" y="189" width="209" height="64" rx="6"/>
+  <text class="heading" x="799" y="214">USBShield Agent</text>
+  <text class="label" x="799" y="236">CA và credential của máy</text>
+
+  <rect class="card" x="332" y="289" width="248" height="64" rx="6"/>
+  <text class="heading" x="347" y="314">Spring Boot</text>
+  <text class="label" x="347" y="336">HTTP 127.0.0.1:18080</text>
+  <rect class="card" x="54" y="289" width="224" height="64" rx="6"/>
+  <text class="heading" x="69" y="314">PostgreSQL</text>
+  <text class="label" x="69" y="336">TCP 127.0.0.1:15432</text>
+  <rect class="card" x="784" y="289" width="209" height="64" rx="6"/>
+  <text class="heading" x="799" y="314">USBGuard</text>
+  <text class="label" x="799" y="336">Thực thi theo rules local</text>
+
+  <text class="label" x="30" y="408">Cổng theo bộ cài R1. Sau khi cài và đăng ký, hai máy trao đổi qua LAN khi mất Internet.</text>
+</svg>

@@ -26,6 +26,8 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static com.group.usbshield.agent.sync.AdminServerClient.EnforcementDelivery.*;
 import static com.group.usbshield.agent.usbguard.AttachedStorageRevoke.*;
@@ -140,6 +142,7 @@ class PolicyEnforcementRecoveryTest {
         when(server.reportEnforcement(eq(ENDPOINT), eq(TOKEN), any())).thenAnswer(call -> {
             EnforcementReport report = call.getArgument(2);
             if (!seenWindows.add(report.observationWindowId())) return WINDOW_EXPIRED;
+            if (accepted.isEmpty()) verify(backend, times(obligations.size())).observe();
             accepted.add(report.obligationId());
             return ACCEPTED;
         });
@@ -152,6 +155,42 @@ class PolicyEnforcementRecoveryTest {
         assertEquals(ids, accepted);
         verify(backend, times(9)).observe();
         verify(server, times(6)).reportEnforcement(eq(ENDPOINT), eq(TOKEN), any());
+    }
+
+    @Test void largeBatchCanSendADurableReceiptWhileStillCheckingLocalUsb() throws Exception {
+        var hashes = List.of("AAAA", "BBBB", "CCCC", "DDDD", "EEEE");
+        var ids = hashes.stream().map(hash -> UUID.randomUUID()).toList();
+        var obligations = java.util.stream.IntStream.range(0, hashes.size())
+                .mapToObj(i -> new RevokeObligation(ids.get(i).toString(), hashes.get(i), 3L)).toList();
+        var policy = snapshot(3, WINDOW, 2, true);
+        policy.setRevokeObligations(obligations);
+        when(server.fetchPolicy(ENDPOINT, TOKEN)).thenReturn(Optional.of(policy));
+
+        var helper = mock(AttachedStorageRevoke.class);
+        var unavailable = new Result(Outcome.FAILED, 0, 0, Failure.BACKEND_UNAVAILABLE);
+        var firstSendStarted = new CountDownLatch(1);
+        var lastCheckEntered = new CountDownLatch(1);
+        when(helper.block(anyString())).thenReturn(unavailable);
+        when(helper.block("EEEE")).thenAnswer(call -> {
+            lastCheckEntered.countDown();
+            assertTrue(firstSendStarted.await(5, TimeUnit.SECONDS), "first receipt must start before the last native check ends");
+            return unavailable;
+        });
+        when(server.reportEnforcement(eq(ENDPOINT), eq(TOKEN), any())).thenAnswer(call -> {
+            EnforcementReport report = call.getArgument(2);
+            if (!ids.getFirst().equals(report.obligationId())) return WINDOW_EXPIRED;
+            assertTrue(lastCheckEntered.await(5, TimeUnit.SECONDS), "local checks must continue before HTTPS responds");
+            var saved = json.readValue(data.resolve("endpoint.json").toFile(), EndpointRegistration.class);
+            assertTrue(saved.getRevokeDelivery().pending().contains(report));
+            firstSendStarted.countDown();
+            return ACCEPTED;
+        });
+
+        sync(manager(), helper);
+
+        verify(helper).block("EEEE");
+        var durable = manager().getCurrentRegistration().getRevokeDelivery().pending();
+        assertEquals(ids.subList(1, ids.size()), durable.stream().map(EnforcementReport::obligationId).toList());
     }
 
     @Test void springWiresTheHelperAndReportsUnavailableWhenThereIsNoNativeBackend() throws Exception {

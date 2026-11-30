@@ -1,11 +1,17 @@
 package com.group.usbshield.server.auth;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.function.Supplier;
 
 @Component
 @RequiredArgsConstructor
+@Slf4j
 public class WorkspaceAudit {
     private final JdbcTemplate jdbc;
 
@@ -34,5 +40,32 @@ public class WorkspaceAudit {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, statement_timestamp())
             """, identity.workspaceId(), identity.adminUserId(), identity.username(), action.name(),
                 Long.toString(entryId), endpointId, hash, revision, reason);
+    }
+
+    /** Call from a controller after the mutation's transaction has rolled back on a known rejection. */
+    public <T> T trackRejection(AdminIdentity admin, String action, Supplier<T> command) {
+        try {
+            return command.get();
+        } catch (ResponseStatusException rejection) {
+            int status = rejection.getStatusCode().value();
+            if (status >= 400 && status < 500 && status != 401 && status != 403) recordRejection(admin, action);
+            throw rejection;
+        }
+    }
+
+    public void trackRejection(AdminIdentity admin, String action, Runnable command) {
+        trackRejection(admin, action, () -> { command.run(); return null; });
+    }
+
+    public void recordRejection(AdminIdentity admin, String action) {
+        // Capture the authenticated actor and operation, never unchecked target IDs or submitted secrets.
+        try {
+            jdbc.update("""
+                INSERT INTO admin_audit (workspace_id, actor_admin_id, actor_username, action, target_id, occurred_at, outcome)
+                VALUES (?, ?, ?, ?, '—', statement_timestamp(), 'FAILED')
+                """, admin.workspaceId(), admin.adminUserId(), admin.username(), action);
+        } catch (DataAccessException failure) {
+            log.warn("Could not persist rejected admin action of type {}", action);
+        }
     }
 }

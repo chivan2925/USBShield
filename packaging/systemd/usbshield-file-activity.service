@@ -1,0 +1,24 @@
+[Unit]
+Description=USBShield scoped Linux Audit collector
+After=auditd.service usbguard.service usbshield-agent.service
+Requires=auditd.service usbguard.service usbshield-agent.service
+PartOf=usbshield-agent.service
+ConditionPathExists=/etc/usbshield-agent/file-monitor.json
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -B /opt/usbshield-agent/file-monitor.py
+ExecStopPost=/usr/bin/python3 -B /opt/usbshield-agent/file-monitor.py --cleanup
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=full
+CapabilityBoundingSet=CAP_AUDIT_CONTROL CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+UMask=0077
+TasksMax=16
+MemoryMax=192M
+
+[Install]
+WantedBy=usbshield-agent.service

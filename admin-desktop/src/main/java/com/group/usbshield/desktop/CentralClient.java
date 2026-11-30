@@ -19,13 +19,14 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static com.group.usbshield.desktop.CentralData.*;
 
 /** Synchronous transport. The desktop calls it through a single background executor. */
-final class CentralClient implements AutoCloseable {
+final class CentralClient implements DesktopBackend {
     private final URI origin;
     private final CookieManager cookies = new CookieManager(null, CookiePolicy.ACCEPT_ORIGINAL_SERVER);
     private final ObjectMapper json = new ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
@@ -40,7 +41,7 @@ final class CentralClient implements AutoCloseable {
                 .connectTimeout(Duration.ofSeconds(4)).build();
     }
 
-    Session login(String username, String password) throws IOException, InterruptedException {
+    @Override public Session login(String username, String password) throws IOException, InterruptedException {
         discardSession();
         try {
             mutate("POST", "/api/auth/login", Map.of("username", username, "password", password), Session.class);
@@ -51,7 +52,7 @@ final class CentralClient implements AutoCloseable {
         }
     }
 
-    void logout() throws IOException, InterruptedException {
+    @Override public void logout() throws IOException, InterruptedException {
         try {
             mutate("POST", "/api/auth/logout", null, Void.class);
         } finally {
@@ -59,12 +60,12 @@ final class CentralClient implements AutoCloseable {
         }
     }
 
-    void changeCredentials(CredentialChange change) throws IOException, InterruptedException {
+    @Override public void changeCredentials(CredentialChange change) throws IOException, InterruptedException {
         mutate("POST", "/api/admin/account/credentials", change, Void.class);
         discardSession();
     }
 
-    void discardSession() {
+    @Override public void discardSession() {
         cookies.getCookieStore().removeAll();
     }
 
@@ -72,65 +73,92 @@ final class CentralClient implements AutoCloseable {
         csrf();
     }
 
-    Dashboard dashboard(Instant from, Instant to) throws IOException, InterruptedException {
+    @Override public Dashboard dashboard(Instant from, Instant to) throws IOException, InterruptedException {
         var summary = get(query("/api/admin/dashboard/summary",
                 Map.of("from", from.toString(), "to", to.toString())), Summary.class);
         var counts = get("/api/admin/endpoints/page?page=0&size=1", EndpointCounts.class);
-        var recent = events(0, Map.of(), 5);
+        var recent = events(0, Map.of());
         return new Dashboard(summary, counts, recent.content());
     }
 
-    Page<Endpoint> endpoints(int page, String search, String status) throws IOException, InterruptedException {
-        return page("/api/admin/endpoints/page", page, Map.of("q", search, "status", status), Endpoint.class);
+    @Override public Page<Endpoint> endpoints(int page, String search, String status, DateRange dates)
+            throws IOException, InterruptedException {
+        return page("/api/admin/endpoints/page", page, withDates(Map.of("q", search, "status", status), dates), Endpoint.class);
     }
 
-    Endpoint endpoint(String id) throws IOException, InterruptedException {
+    @Override public Endpoint endpoint(String id) throws IOException, InterruptedException {
         return get(endpointPath(id), Endpoint.class);
     }
 
-    Page<Device> devices(int page, String search, String endpoint, String status) throws IOException, InterruptedException {
-        return page("/api/admin/device-states", page,
-                Map.of("q", search, "endpointId", endpoint, "status", status), Device.class);
+    @Override public EndpointDetail endpointDetail(String id) throws IOException, InterruptedException {
+        var endpoint = endpoint(id);
+        var type = json.getTypeFactory().constructCollectionType(List.class, Enforcement.class);
+        List<Enforcement> enforcement = send("GET", endpointPath(id) + "/policy-enforcement", null, type, null);
+        return new EndpointDetail(endpoint, enforcement);
     }
 
-    Page<Rule> whitelist(int page, String search, String endpoint) throws IOException, InterruptedException {
-        return page("/api/admin/whitelist/page", page, Map.of("q", search, "endpointId", endpoint), Rule.class);
+    @Override public Page<Device> devices(int page, String search, String endpoint, String status, Long deviceId, DateRange dates)
+            throws IOException, InterruptedException {
+        return page("/api/admin/device-states", page, withDates(Map.of("q", search, "endpointId", endpoint,
+                "status", status, "deviceId", deviceId == null ? "" : deviceId.toString()), dates), Device.class);
     }
 
-    Page<Event> events(int page, Map<String, String> filters) throws IOException, InterruptedException {
+    @Override public Page<Rule> whitelist(int page, String search, String endpoint, String hash, DateRange dates)
+            throws IOException, InterruptedException {
+        return page("/api/admin/whitelist/page", page,
+                withDates(Map.of("q", search, "endpointId", endpoint, "hash", hash), dates), Rule.class);
+    }
+
+    private static Map<String, String> withDates(Map<String, String> filters, DateRange dates) {
+        var extended = new LinkedHashMap<>(filters);
+        if (dates.from() != null) extended.put("from", dates.from().toString());
+        if (dates.before() != null) extended.put("before", dates.before().toString());
+        return extended;
+    }
+
+    @Override public Page<Event> events(int page, Map<String, String> filters) throws IOException, InterruptedException {
         return page("/api/admin/events", page, filters, Event.class);
     }
 
-    private Page<Event> events(int page, Map<String, String> filters, int size) throws IOException, InterruptedException {
-        return page("/api/admin/events", page, size, filters, Event.class);
-    }
-
-    Event event(long id) throws IOException, InterruptedException {
+    @Override public Event event(long id) throws IOException, InterruptedException {
         return get("/api/admin/events/" + id, Event.class);
     }
 
-    Page<Audit> audit(int page) throws IOException, InterruptedException {
+    @Override public Page<Audit> audit(int page) throws IOException, InterruptedException {
         return page("/api/admin/audit", page, Map.of(), Audit.class);
     }
 
-    void allow(String endpoint, long device, String reason) throws IOException, InterruptedException {
-        mutate("POST", endpointPath(endpoint) + "/whitelist", Map.of("usbDeviceId", device, "reason", reason), Void.class);
+    @Override public ActivityPage fileActivity(int page, Map<String, String> filters) throws IOException, InterruptedException {
+        var parameters = new LinkedHashMap<>(filters);
+        parameters.put("page", Integer.toString(page));
+        parameters.put("size", Integer.toString(PAGE_SIZE));
+        return get(query("/api/admin/file-activity", parameters), ActivityPage.class);
     }
 
-    void revoke(String endpoint, long rule, String reason) throws IOException, InterruptedException {
-        mutate("DELETE", endpointPath(endpoint) + "/whitelist/" + rule, Map.of("reason", reason), Void.class);
+    @Override public FileMonitor fileMonitor(String endpointId) throws IOException, InterruptedException {
+        return get(query("/api/admin/file-monitor-state", Map.of("endpointId", endpointId)), FileMonitor.class);
     }
 
-    Slot allocateSlot(UUID installation, String hostname) throws IOException, InterruptedException {
+    @Override public void allow(String endpoint, long device, String reason, long revision, UUID operation) throws IOException, InterruptedException {
+        mutate("POST", endpointPath(endpoint) + "/whitelist", Map.of("usbDeviceId", device, "reason", reason,
+                "expectedRevision", revision, "operationId", operation), Void.class);
+    }
+
+    @Override public void revoke(String endpoint, long rule, String reason, long revision, UUID operation) throws IOException, InterruptedException {
+        mutate("DELETE", endpointPath(endpoint) + "/whitelist/" + rule, Map.of("reason", reason,
+                "expectedRevision", revision, "operationId", operation), Void.class);
+    }
+
+    @Override public Slot allocateSlot(UUID installation, String hostname) throws IOException, InterruptedException {
         return mutate("POST", "/api/admin/enrollment/slots",
                 Map.of("installationId", installation.toString(), "hostname", hostname), Slot.class);
     }
 
-    Ticket issueTicket(String endpoint) throws IOException, InterruptedException {
+    @Override public Ticket issueTicket(String endpoint) throws IOException, InterruptedException {
         return mutate("POST", enrollmentPath(endpoint) + "/ticket", null, Ticket.class);
     }
 
-    void revokeCredential(String endpoint) throws IOException, InterruptedException {
+    @Override public void revokeCredential(String endpoint) throws IOException, InterruptedException {
         mutate("DELETE", enrollmentPath(endpoint) + "/credential", null, Void.class);
     }
 
@@ -140,14 +168,9 @@ final class CentralClient implements AutoCloseable {
 
     private <T> Page<T> page(String path, int index, Map<String, String> filters, Class<T> item)
             throws IOException, InterruptedException {
-        return page(path, index, 20, filters, item);
-    }
-
-    private <T> Page<T> page(String path, int index, int size, Map<String, String> filters, Class<T> item)
-            throws IOException, InterruptedException {
         var parameters = new LinkedHashMap<>(filters);
         parameters.put("page", Integer.toString(index));
-        parameters.put("size", Integer.toString(size));
+        parameters.put("size", Integer.toString(PAGE_SIZE));
         var type = json.getTypeFactory().constructParametricType(Page.class, item);
         return send("GET", query(path, parameters), null, type, null);
     }
@@ -204,14 +227,4 @@ final class CentralClient implements AutoCloseable {
 
     private record Csrf(String headerName, String token) {}
 
-    static final class RequestFailure extends IOException {
-        private final int status;
-
-        RequestFailure(int status) {
-            super("HTTP " + status);
-            this.status = status;
-        }
-
-        int status() { return status; }
-    }
 }

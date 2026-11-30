@@ -3,7 +3,16 @@ set -e
 
 ACTION="${1:-remove}"
 
+boot_policy=/usr/libexec/usbshield/usbshield-boot-policy
+if [ "$ACTION" = "remove" ] && ! "$boot_policy" --check-no-allowed-storage; then
+    echo 'ERROR: Detach allowed USB storage before removal and ensure USBGuard is available.' >&2
+    exit 1
+fi
+
 # Stop active service during both remove and upgrade
+if systemctl is-active --quiet usbshield-file-activity.service 2>/dev/null; then
+    systemctl stop usbshield-file-activity.service
+fi
 if systemctl is-active --quiet usbshield-agent.service 2>/dev/null; then
     systemctl stop usbshield-agent.service || true
 fi
@@ -46,13 +55,32 @@ if [ "$ACTION" = "remove" ]; then
         echo 'ERROR: Persisted managed grants remain in rules.conf; inspect manually.' >&2
         cleanup_failed=1
     fi
+    if ! "$boot_policy" --check-no-allowed-storage; then
+        echo 'ERROR: An allowed USB storage device is still attached. Detach it and retry removal.' >&2
+        cleanup_failed=1
+    fi
     if [ "$cleanup_failed" -ne 0 ]; then
         echo 'ERROR: Agent removal paused; fix USBGuard and retry (managed grants may remain).' >&2
         systemctl start usbshield-agent.service || true
         exit 1
     fi
     systemctl disable usbshield-agent.service || true
-    rm -f /etc/sudoers.d/usbshield
+    systemctl disable usbshield-file-activity.service 2>/dev/null || true
+    systemctl disable --now usbshield-revoke.socket
+    helper_acl=/etc/usbguard/IPCAccessControl.d/usbshield-revoke
+    if [ -f "$helper_acl" ] && [ ! -L "$helper_acl" ] &&
+            [ "$(stat -c '%u:%a' "$helper_acl")" = '0:600' ] &&
+            cmp -s "$helper_acl" /usr/libexec/usbshield/usbshield-revoke.acl; then
+        rm -f -- "$helper_acl"
+    fi
+    legacy_sudoers=/etc/sudoers.d/usbshield
+    if [ -f "$legacy_sudoers" ] && [ ! -L "$legacy_sudoers" ] &&
+            [ "$(stat -c '%u:%a' "$legacy_sudoers")" = '0:440' ] &&
+            printf '%s\n' 'usbshield ALL=(ALL) NOPASSWD: /usr/bin/notify-send' | cmp -s - "$legacy_sudoers"; then
+        rm -f -- "$legacy_sudoers"
+    elif [ -e "$legacy_sudoers" ] || [ -L "$legacy_sudoers" ]; then
+        echo 'WARNING: Customized USBShield sudoers file retained for administrator review.' >&2
+    fi
     ipc_acl=/etc/usbguard/IPCAccessControl.d/usbshield
     expected_acl="$(printf 'Devices=list,listen\nPolicy=list,modify\nParameters=list\nExceptions=listen\n')"
     if [ -f "$ipc_acl" ] && [ ! -L "$ipc_acl" ] && \

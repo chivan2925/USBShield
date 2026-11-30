@@ -9,6 +9,12 @@ if ! getent passwd usbshield >/dev/null; then
     useradd --system --gid usbshield --home-dir /var/lib/usbshield-agent --no-create-home \
             --shell /usr/sbin/nologin usbshield
 fi
+if ! getent group usbshield-revoke >/dev/null; then
+    groupadd --system usbshield-revoke
+fi
+if ! getent passwd usbshield-revoke >/dev/null; then
+    useradd --system --gid usbshield-revoke --no-create-home --shell /usr/sbin/nologin usbshield-revoke
+fi
 
 mkdir -p /opt/usbshield-agent
 mkdir -p /etc/usbshield-agent
@@ -53,8 +59,13 @@ if [ ! -s /opt/usbshield-agent/usbshield-agent.jar ]; then
     exit 1
 fi
 
-if [ -f /etc/sudoers.d/usbshield ]; then
-    rm -f /etc/sudoers.d/usbshield
+legacy_sudoers=/etc/sudoers.d/usbshield
+if [ -f "$legacy_sudoers" ] && [ ! -L "$legacy_sudoers" ] &&
+        [ "$(stat -c '%u:%a' "$legacy_sudoers")" = '0:440' ] &&
+        printf '%s\n' 'usbshield ALL=(ALL) NOPASSWD: /usr/bin/notify-send' | cmp -s - "$legacy_sudoers"; then
+    rm -f -- "$legacy_sudoers"
+elif [ -e "$legacy_sudoers" ] || [ -L "$legacy_sudoers" ]; then
+    echo 'WARNING: Customized USBShield sudoers file retained for administrator review.' >&2
 fi
 
 if [ -f /opt/usbshield-agent/usbshield-notifier-launcher.sh ]; then
@@ -155,6 +166,35 @@ if (( (16#$acl_dir_mode & 8#0022) != 0 )); then
     exit 1
 fi
 
+# Reject separately configured mutation access rather than silently changing another administrator's ACL.
+for acl in "$ipc_acl_dir"/*; do
+    [ -e "$acl" ] || [ -L "$acl" ] || continue
+    case "${acl##*/}" in usbshield|usbshield-revoke) continue ;; esac
+    if [ -L "$acl" ] || [ ! -f "$acl" ] || [ "$(stat -c '%u' "$acl")" != 0 ]; then
+        echo "ERROR: USBGuard ACL ${acl##*/} is unsafe." >&2
+        exit 1
+    fi
+    acl_mode="$(stat -c '%f' "$acl")"
+    if (( (16#$acl_mode & 8#0022) != 0 )) || ! awk '
+        { sub(/#.*/, ""); gsub(/[[:space:]]/, ""); if ($0 == "") next }
+        $0 !~ /^(Devices|Policy|Parameters|Exceptions|ALL)=(list|listen)(,(list|listen))*$/ { exit 1 }
+    ' "$acl"; then
+        echo "ERROR: USBGuard ACL ${acl##*/} can grant mutation access or is unsafe. Review it before installing USBShield." >&2
+        exit 1
+    fi
+done
+if ! awk -F= '
+    /^[[:space:]]*IPCAllowed(Users|Groups)[[:space:]]*=/ {
+        value=$2
+        sub(/#.*/, "", value)
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
+        if (value != "" && value != "root") exit 1
+    }
+' "$USBGUARD_CONF"; then
+    echo 'ERROR: Review legacy broad USBGuard IPCAllowedUsers/Groups before installation.' >&2
+    exit 1
+fi
+
 expected_acl="$(printf 'Devices=list,listen\nPolicy=list,modify\nParameters=list\nExceptions=listen\n')"
 usbguard_acl_updated=0
 if [ -L "$ipc_acl_file" ]; then
@@ -177,17 +217,40 @@ else
     usbguard_acl_updated=1
 fi
 
+helper_acl="$ipc_acl_dir/usbshield-revoke"
+helper_acl_source=/usr/libexec/usbshield/usbshield-revoke.acl
+if [ -e "$helper_acl" ] || [ -L "$helper_acl" ]; then
+    if [ -L "$helper_acl" ] || [ ! -f "$helper_acl" ] ||
+            [ "$(stat -c '%u:%a' "$helper_acl")" != '0:600' ] || ! cmp -s "$helper_acl" "$helper_acl_source"; then
+        echo 'ERROR: Existing Revoke helper IPC ACL requires administrator review.' >&2
+        exit 1
+    fi
+else
+    install -o root -g root -m 0600 "$helper_acl_source" "$helper_acl"
+    usbguard_acl_updated=1
+fi
+
 # Remove the old, potentially broader group-based grant left by earlier
 # USBShield installers. This does not remove group permissions for other users.
 if getent group usbguard >/dev/null && id -nG usbshield | tr ' ' '\n' | grep -qx usbguard; then
     gpasswd -d usbshield usbguard >/dev/null
 fi
 
+if ! /usr/libexec/usbshield/usbshield-boot-policy --check; then
+    echo 'ERROR: USBGuard boot policy does not match the supported base rules and configuration.' >&2
+    exit 1
+fi
 systemctl daemon-reload
 if systemctl is-enabled usbguard.service >/dev/null 2>&1 || systemctl enable usbguard.service; then
-    if [ "$usbguard_conf_updated" -eq 1 ] || [ "$usbguard_acl_updated" -eq 1 ]; then
+    if [ "$usbguard_conf_updated" -eq 1 ] || [ "$usbguard_acl_updated" -eq 1 ] ||
+            { systemctl is-active --quiet usbguard.service && ! /usr/libexec/usbshield/usbshield-revoke-check; }; then
+        if systemctl is-active --quiet usbguard.service &&
+                ! /usr/libexec/usbshield/usbshield-boot-policy --check-no-allowed-storage; then
+            echo 'ERROR: USBGuard needs a restart. Safely detach allowed USB storage, then retry with dpkg --configure usbshield-agent.' >&2
+            exit 1
+        fi
         if ! systemctl restart usbguard.service; then
-            echo "ERROR: USBGuard could not restart after fail-closed configuration change." >&2
+            echo "ERROR: USBGuard could not restart with the required USBShield configuration." >&2
             exit 1
         fi
     else
@@ -211,13 +274,38 @@ if ! runuser -u usbshield -- usbguard get-parameter ImplicitPolicyTarget >/dev/n
     exit 1
 fi
 
-systemctl enable usbshield-agent.service
-if systemctl restart usbshield-agent.service; then
-    echo "USBShield Agent installed and started successfully."
-else
-    echo "ERROR: usbshield-agent.service failed to restart; refusing successful postinst exit." >&2
-    echo "Inspect systemctl status usbshield-agent.service and journalctl -u usbshield-agent.service." >&2
+if ! /usr/libexec/usbshield/usbshield-revoke-check; then
+    echo 'ERROR: Revoke helper requires the verified Ubuntu 24.04 amd64 USBGuard backend. See the setup guide.' >&2
     exit 1
+fi
+systemctl enable --now usbshield-revoke.socket
+
+if [ ! -f /etc/usbshield-agent/agent.env ]; then
+    echo 'USBShield Agent installed. Configure the Central URL and TLS before starting the Agent.'
+    exit 0
+fi
+
+systemctl enable usbshield-agent.service
+systemctl restart usbshield-agent.service
+ready=0
+for ((attempt=0; attempt<45; attempt++)); do
+    if systemctl is-active --quiet usbshield-agent.service && [ -f /run/usbshield-agent/ready ]; then
+        ready=1
+        break
+    fi
+    sleep 1
+done
+if [ "$ready" -ne 1 ]; then
+    echo 'ERROR: Agent did not complete startup. Inspect journalctl -u usbshield-agent.service.' >&2
+    exit 1
+fi
+echo 'USBShield Agent is running. Central enrollment is checked separately.'
+
+if [ -f /etc/usbshield-agent/file-monitor.json ] &&
+        systemctl is-enabled --quiet usbshield-file-activity.service 2>/dev/null; then
+    if ! systemctl start usbshield-file-activity.service; then
+        echo "WARNING: optional USBShield file monitoring could not start; inspect its service status." >&2
+    fi
 fi
 
 exit 0

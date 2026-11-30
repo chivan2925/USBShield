@@ -2,13 +2,13 @@
 
 **Owner đã giao quyền chọn contract và hướng helper để triển khai P3.** Phạm vi D03 và D05. Server authoritative, Allow cần cắm lại và Revoke đang cắm đã được chốt trong [blueprint](../../BLUEPRINT.md).
 
-Đã triển khai pull v1, checkpoint, helper HASH-only, cửa sổ quan sát và receipt bền vững. Adapter C++ dùng libusbguard Ubuntu Noble qua một kết nối IPC, với Unix socket riêng để Agent gửi HASH. Adapter thực nghiệm chỉ được bật bằng quy trình lab. Nghiệm thu quyền runtime, cùng instance và I/O trên thiết bị thật thuộc gate Ubuntu.
+Đã triển khai pull v1, checkpoint, helper HASH-only, cửa sổ quan sát và receipt bền vững. Adapter C++ dùng libusbguard Ubuntu Noble qua một kết nối IPC, với Unix socket riêng để Agent gửi HASH. Gói R1 cài adapter cho phiên bản Ubuntu Noble được hỗ trợ. Ma trận trên thiết bị thật gồm cả quyền runtime, đúng instance và I/O.
 
 ## Bối cảnh
 
 Server khóa endpoint khi thay whitelist, có desired/applied revision. Agent validate snapshot, reconcile rules, lưu applied version/pending ACK rồi gửi ACK. ACK chứng minh revision rules theo contract baseline. Agent dùng outbox giới hạn quota và notifier qua IPC riêng. Package cấp `Devices=list,listen`, `Policy=list,modify` cho USBGuard, nên quyền hiện tại cần được đánh giá lại khi có device control. [Policy service](../../admin-server/src/main/java/com/group/usbshield/server/policy/EndpointPolicyService.java) · [Agent sync](../../client-agent/src/main/java/com/group/usbshield/agent/sync/PolicySyncService.java) · [Agent state](../../client-agent/src/main/java/com/group/usbshield/agent/endpoint/EndpointManager.java) · [IPC ACL](../../packaging/agent-deb/DEBIAN/postinst)
 
-## Contract đề xuất
+## Contract policy và báo kết quả
 
 | Bước | Invariant |
 | --- | --- |
@@ -53,6 +53,10 @@ Nếu phương án cùng kết nối không đạt, chỉ cân nhắc thao tác 
 
 ## Gate P3
 
+Candidate R1 bổ sung bước lọc rule do USBShield quản lý trước khi daemon USBGuard khởi động. Daemon bắt đầu với rule nền và mặc định chặn storage. Agent dùng checkpoint đã xác minh để khôi phục quyền còn hiệu lực khi mất LAN. Gate E19 kiểm mất điện và truy cập thiết bị thật trong khoảng giữa hai service. [Bước chuẩn bị boot](../../packaging/usbguard/prepare-boot-policy.sh)
+
+Gói R1 dùng USBGuard foreground dưới systemd và chờ IPC listener thuộc `MainPID`. Cách khởi động này giữ PID tạo socket trùng với PID đang chạy mà helper xác thực qua `SO_PEERCRED`. Sau nâng cấp từ unit fork, gói khởi động lại daemon để cấu hình có hiệu lực. [Drop-in USBGuard](../../packaging/usbguard/40-usbshield-boot-policy.conf)
+
 Dùng test baseline [policy ACK recovery](../../client-agent/src/test/java/com/group/usbshield/agent/sync/PolicyAckRecoveryTest.java), [reconcile rules](../../client-agent/src/test/java/com/group/usbshield/agent/usbguard/UsbGuardPolicySynchronizerTest.java) và [outbox reliability](../../client-agent/src/test/java/com/group/usbshield/agent/outbox/OutboxReliabilityRegressionTest.java). Bổ sung contract test cho desired/applied/actual độc lập, replay sau mất response, same-revision pull sau report, Allow supersession, snapshot lỗi, mất ACK và crash/reboot offline trước hoặc sau mutation/persist. Native gate trên Ubuntu/USB lab có dữ liệu có thể mất kiểm idle, active I/O, nhiều partition và cùng HASH, USB rút giữa chừng, daemon drift và reconnect, kiểm rằng thiết bị khác và HID-only tiếp tục hoạt động. Liên quan E01–E02, E05–E10, E18–E20.
 
-Cần thêm test freshness/replay, đổi generation và bỏ retry Revoke khi đã nhận Allow mới. Quyền runtime của helper có thể cấp trong cấu hình thử nghiệm riêng khi có Ubuntu lab. Gói phát hành chỉ bật cơ chế và quyền sau khi có bằng chứng từ source đúng package/backend Ubuntu cùng test native có kiểm soát. Cần kiểm rút/cắm, reload hoặc restart daemon giữa chọn và block, mất reply sau khi block, thiết bị thay vào còn hoạt động, từng instance cùng HASH, và khoảng boot trước Agent recovery. Đối chiếu đúng instance trước và sau block, kernel authorization, block device và I/O trên USB scratch. Ca `--revoke direct` trong [hướng dẫn lab](../LAB_ACCEPTANCE_GUIDE.md) lấy mẫu một instance giữ nguyên kết nối. Có thể thử riêng các tình huống race/boot ngay khi có lab. Nghiệm thu đầy đủ vẫn nằm trong đợt lab cuối.
+Kiểm freshness/replay, đổi generation và việc bỏ retry Revoke khi đã nhận Allow mới. Giữ phạm vi package/backend Ubuntu tương thích nêu trong hướng dẫn lab. Cần kiểm rút/cắm, reload hoặc restart daemon giữa chọn và block, mất reply sau khi block, thiết bị thay vào còn hoạt động, từng instance cùng HASH, và khoảng boot trước Agent recovery. Đối chiếu đúng instance trước và sau block, kernel authorization, block device và I/O trên USB scratch. Ca `--revoke direct` trong [hướng dẫn lab](../LAB_ACCEPTANCE_GUIDE.md) lấy mẫu một instance giữ nguyên kết nối. Có thể thử riêng các tình huống race/boot ngay khi có lab. Nghiệm thu đầy đủ vẫn nằm trong đợt lab cuối.

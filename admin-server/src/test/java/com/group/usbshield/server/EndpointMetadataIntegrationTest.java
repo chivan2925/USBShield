@@ -75,9 +75,9 @@ class EndpointMetadataIntegrationTest {
 
         events.save(UsbEvent.builder().workspaceId(workspace.workspaceId()).endpointId(endpointA).usbDeviceId(usb.getId())
                 .eventType("CONNECTED").decision("BLOCKED").occurredAt(Instant.now()).build());
-        var allowed = policies.allow(workspace.admin(), endpointA, new EndpointPolicyService.AllowRequest(usb.getId(), "Synthetic routine check"));
+        var allowed = policies.allow(workspace.admin(), endpointA, new EndpointPolicyService.AllowRequest(usb.getId(), "Synthetic routine check", 1L, java.util.UUID.randomUUID()));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
-                () -> policies.allow(workspace.admin(), endpointB, new EndpointPolicyService.AllowRequest(usb.getId(), "Synthetic routine check")));
+                () -> policies.allow(workspace.admin(), endpointB, new EndpointPolicyService.AllowRequest(usb.getId(), "Synthetic routine check", 1L, java.util.UUID.randomUUID())));
         assertEquals("DataTraveler 2.0", allowed.name());
         assertEquals("0951", allowed.vendorId());
         assertEquals("1665", allowed.productId());

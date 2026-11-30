@@ -2,6 +2,7 @@ package com.group.usbshield.agent.sync;
 
 import com.group.usbshield.agent.endpoint.PolicyCheckpoint;
 import com.group.usbshield.agent.sync.dto.PolicyResponse;
+import com.group.usbshield.agent.sync.dto.WhitelistedDeviceDto;
 import com.group.usbshield.agent.usbguard.UsbGuardHash;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -49,8 +50,20 @@ record PolicySnapshot(PolicyCheckpoint checkpoint, List<String> hashes,
             }
             observation = new Observation(canonicalId(window.id()), window.credentialGeneration());
         }
-        return new PolicySnapshot(new PolicyCheckpoint(version, digest(canonical), revokeDigest), ordered,
+        return new PolicySnapshot(new PolicyCheckpoint(version, digest(canonical), revokeDigest, ordered, obligations), ordered,
                 obligations == null ? List.of() : obligations, observation);
+    }
+
+    static PolicySnapshot restore(String endpointId, PolicyCheckpoint saved, long appliedVersion) {
+        if (saved.hashes() == null) throw new IllegalArgumentException("Legacy checkpoint lacks recovery data");
+        var response = PolicyResponse.builder().policyVersion(saved.version())
+                .whitelistedDevices(saved.hashes().stream()
+                        .map(hash -> WhitelistedDeviceDto.builder().deviceHash(hash).build()).toList())
+                .revokeContract(saved.obligations() == null ? null : 1)
+                .revokeObligations(saved.obligations()).build();
+        var snapshot = read(endpointId, response, appliedVersion);
+        if (!saved.equals(snapshot.checkpoint())) throw new IllegalArgumentException("Invalid durable policy recovery data");
+        return snapshot;
     }
 
     private static List<PolicyResponse.RevokeObligation> readObligations(PolicyResponse response, long version,

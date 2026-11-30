@@ -1,5 +1,5 @@
 [Unit]
-Description=USBShield opt-in lab Revoke request
+Description=USBShield Revoke request
 BindsTo=usbguard.service
 After=usbguard.service
 
@@ -7,8 +7,8 @@ After=usbguard.service
 Type=simple
 User=usbshield-revoke
 Group=usbshield-revoke
-ExecCondition=+/usr/local/libexec/usbshield-revoke-check --attest
-ExecStart=/usr/local/libexec/usbshield-revoke-helper
+ExecCondition=+/usr/libexec/usbshield/usbshield-revoke-check --attest
+ExecStart=/usr/libexec/usbshield/usbshield-revoke-helper
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal

@@ -3,6 +3,7 @@ package com.group.usbshield.server;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -18,10 +19,20 @@ class FlywaySchemaIntegrationTest {
     }
 
     @Autowired JdbcTemplate jdbc;
+    @Autowired ApplicationContext context;
+
+    @Test void fileActivityCleanupRemainsAvailableWithTheHttpFeatureDisabled() {
+        assertThat(context.containsBean("fileActivityEndpoints")).isFalse();
+        assertThat(context.containsBean("fileActivityRetention")).isTrue();
+    }
     @Test void freshSchemaMigratesAndValidatesWithoutWritingApplicationDatabase() {
         assertThat(jdbc.queryForObject("select current_database()", String.class)).isEqualTo("usbshield_test");
         assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success", Long.class))
-                .isEqualTo(6L);
+                .isEqualTo(9L);
+        assertThat(jdbc.queryForObject("""
+                select column_default from information_schema.columns
+                where table_schema=current_schema() and table_name='admin_audit' and column_name='outcome'
+                """, String.class)).contains("SUCCEEDED");
         assertThat(jdbc.queryForObject("select count(*) from information_schema.columns "
                 + "where table_schema=current_schema() and table_name='endpoints' "
                 + "and column_name in ('usbguard_reported_status','usbguard_checked_at')", Long.class))

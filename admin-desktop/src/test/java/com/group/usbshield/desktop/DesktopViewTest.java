@@ -50,6 +50,45 @@ class DesktopViewTest {
 
     @AfterAll static void stopToolkit() { Platform.exit(); }
 
+    @Test void accountCreationConfirmsPasswordBeforeCallingTheWindowsAdapter() throws Exception {
+        var calls = new CopyOnWriteArrayList<java.util.List<String>>();
+        var stage = fx(Stage::new);
+        try {
+            var view = fx(() -> {
+                var loader = new FXMLLoader(DesktopApplication.class.getResource("admin-create.fxml"));
+                loader.setController(new AccountCreationController(stage,
+                        (username, password) -> calls.add(java.util.List.of(username, password))));
+                Parent root = loader.load();
+                stage.setScene(new Scene(root, 630, 610));
+                stage.show();
+                return root;
+            });
+            fx(() -> {
+                ((TextField) view.lookup("#username")).setText("  admin-test  ");
+                ((TextField) view.lookup("#password")).setText("Synthetic-Use-01");
+                ((TextField) view.lookup("#confirmation")).setText("Synthetic-Use-02");
+                button(view, "Tạo tài khoản").fire();
+                assertTrue(((Label) view.lookup("#status")).getText().contains("chưa trùng"));
+                assertTrue(calls.isEmpty());
+                ((TextField) view.lookup("#confirmation")).setText("Synthetic-Use-01");
+                button(view, "Tạo tài khoản").fire();
+                assertTrue(((TextField) view.lookup("#password")).getText().isEmpty());
+                assertTrue(((TextField) view.lookup("#confirmation")).getText().isEmpty());
+                return null;
+            });
+            await(() -> ((Label) view.lookup("#status")).getText().startsWith("Đã tạo tài khoản"));
+            assertEquals(java.util.List.of(java.util.List.of("admin-test", "Synthetic-Use-01")), calls);
+            fx(() -> {
+                assertTrue(button(view, "Tạo tài khoản").isDisabled());
+                button(view, "Quay lại đăng nhập").fire();
+                assertFalse(stage.isShowing());
+                return null;
+            });
+        } finally {
+            fx(() -> { stage.close(); return null; });
+        }
+    }
+
     @Test void actualFxmlSupportsLoginDashboardNavigationAndLogout() throws Exception {
         try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
              var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
@@ -61,6 +100,15 @@ class DesktopViewTest {
             assertTrue(fx(() -> view.lookup("#dashboard").isVisible()));
             fx(() -> { button(view, "Máy trạm").fire(); return null; });
             await(() -> !view.lookup("#workspace").isDisabled());
+            fx(() -> {
+                var selectedPage = javafx.css.PseudoClass.getPseudoClass("current-page");
+                assertTrue(view.lookup("#endpointsNav").getPseudoClassStates().contains(selectedPage));
+                assertFalse(view.lookup("#dashboardNav").getPseudoClassStates().contains(selectedPage));
+                assertEquals("Tất cả", ((ComboBox<?>) view.lookup("#stateFilter")).getValue());
+                var headings = ((TableView<?>) view.lookup("#table")).getColumns().stream().map(c -> c.getText()).toList();
+                assertTrue(headings.containsAll(java.util.List.of("Chi tiết", "Máy trạm", "IP", "USBGuard", "Policy/ACK")), headings.toString());
+                return null;
+            });
             assertEquals(1, fx(() -> ((TableView<?>) view.lookup("#table")).getItems().size()));
             assertFalse(fx(() -> view.lookup("#next").isDisabled()));
             fx(() -> { button(view, "Trang sau").fire(); return null; });
@@ -73,20 +121,38 @@ class DesktopViewTest {
             });
             await(() -> !view.lookup("#workspace").isDisabled());
             assertTrue(fx(() -> ((Label) view.lookup("#pageLabel")).getText().startsWith("Trang 1")));
-            fx(() -> { button(view, "Sự kiện USB").fire(); return null; });
-            await(() -> !view.lookup("#workspace").isDisabled());
-            assertEquals("Sự kiện USB", fx(() -> ((Label) view.lookup("#title")).getText()));
-            assertEquals(java.util.List.of("Tất cả", "ALLOWED", "BLOCKED"),
-                    fx(() -> ((ComboBox<?>) view.lookup("#stateFilter")).getItems()));
-            assertEquals(1, fx(() -> ((TableView<?>) view.lookup("#table")).getItems().size()));
             var day = LocalDate.of(2026, 10, 16);
             var zone = ZoneId.systemDefault();
             var expectedFrom = day.atStartOfDay(zone).toInstant();
+            var expectedBefore = day.plusDays(1).atStartOfDay(zone).toInstant();
+            for (var target : java.util.Map.of("Máy trạm", "/api/admin/endpoints/page?", "USB", "/api/admin/device-states?",
+                    "Danh sách cho phép", "/api/admin/whitelist/page?").entrySet()) {
+                fx(() -> { button(view, target.getKey()).fire(); return null; });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    assertTrue(view.lookup("#fromDate").isVisible());
+                    assertTrue(view.lookup("#toDate").isVisible());
+                    ((DatePicker) view.lookup("#fromDate")).setValue(day);
+                    ((DatePicker) view.lookup("#toDate")).setValue(day);
+                    button(view, "Tìm").fire();
+                    return null;
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                assertTrue(requests.stream().filter(request -> request.startsWith("GET " + target.getValue()))
+                        .map(request -> URI.create(request.substring(4)).getQuery())
+                        .anyMatch(query -> query.contains("from=" + expectedFrom) && query.contains("before=" + expectedBefore)));
+            }
+            fx(() -> { button(view, "Sự kiện USB").fire(); return null; });
+            await(() -> !view.lookup("#workspace").isDisabled());
+            assertEquals("Sự kiện USB", fx(() -> ((Label) view.lookup("#title")).getText()));
+            assertEquals(java.util.List.of("Tất cả", "ALLOWED", "BLOCKED", "SUCCEEDED"),
+                    fx(() -> ((ComboBox<?>) view.lookup("#stateFilter")).getItems()));
+            assertEquals(1, fx(() -> ((TableView<?>) view.lookup("#table")).getItems().size()));
             var expectedTo = day.plusDays(1).atStartOfDay(zone).toInstant().minusNanos(1_000);
             fx(() -> {
                 ((DatePicker) view.lookup("#fromDate")).setValue(day);
                 ((DatePicker) view.lookup("#toDate")).setValue(day);
-                button(view, "Áp dụng").fire();
+                button(view, "Tìm").fire();
                 return null;
             });
             await(() -> !view.lookup("#workspace").isDisabled());
@@ -98,7 +164,305 @@ class DesktopViewTest {
             fx(() -> { button(view, "Đăng xuất").fire(); return null; });
             await(() -> view.lookup("#login").isVisible() && !view.lookup("#login").isDisabled());
             assertFalse(fx(() -> view.lookup("#workspace").isVisible()));
+            assertTrue(fx(() -> view.lookup("#createAccountButton").isVisible()));
+            assertFalse(fx(() -> view.lookup("#demoLogin").isVisible()));
             assertEquals(0, fx(() -> ((TableView<?>) view.lookup("#table")).getItems().size()));
+        }
+    }
+
+    @Test void usbCatalogShowsDisconnectedStatusDespiteThePreviousDecision() throws Exception {
+        try (var controller = new DesktopController(new DemoBackend())) {
+            var view = signIn(controller, 970, 650, "demo-admin", DemoBackend.PASSWORD);
+            fx(() -> { button(view, "USB").fire(); return null; });
+            await(() -> !view.lookup("#workspace").isDisabled());
+            fx(() -> {
+                ((ComboBox<?>) view.lookup("#stateFilter")).getSelectionModel().selectLast();
+                button(view, "Tìm").fire();
+                return null;
+            });
+            await(() -> !view.lookup("#workspace").isDisabled());
+            fx(() -> {
+                var table = (TableView<?>) view.lookup("#table");
+                var state = table.getColumns().stream().filter(c -> c.getText().equals("Trạng thái"))
+                        .findFirst().orElseThrow();
+                assertEquals(2, table.getItems().size());
+                for (int row = 0; row < table.getItems().size(); row++) {
+                    assertEquals("Đã rút", state.getCellData(row));
+                }
+                return null;
+            });
+        }
+    }
+
+    @Test void demoUsbRowsHaveActionsWithoutNavigationAndAuditShowsAdminOutcome() throws Exception {
+        try (var controller = new DesktopController(new DemoBackend())) {
+            var view = signIn(controller, 970, 650, "demo-admin", DemoBackend.PASSWORD);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                button(view, "Máy trạm").fire();
+                return window;
+            });
+            try {
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    var table = (TableView<?>) view.lookup("#table");
+                    assertTrue(table.getColumns().stream().anyMatch(c -> c.getText().equals("Policy/ACK")));
+                    assertTrue(view.lookup("#fromDate").isVisible());
+                    openFirstRow(view);
+                    return null;
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    var table = (TableView<?>) view.lookup("#table");
+                    assertTrue(view.lookup("#scopeHeader").isVisible());
+                    assertTrue(((Label) view.lookup("#scopeSummary")).getText().contains("EP-DEMO-A-1"));
+                    assertEquals(4, table.getItems().size());
+                    assertTrue(view.lookup("#fromDate").isVisible());
+                    assertTrue(table.getColumns().stream().noneMatch(c -> c.getText().equals("Chi tiết")));
+                    assertNull(view.lookup("#usbRowHint"));
+                    var row = firstRow(view);
+                    assertTrue(hasButton(row, "Thu hồi"));
+                    assertFalse(hasButton(row, "Cắm lại"));
+                    table.getSelectionModel().selectFirst();
+                    javafx.event.Event.fireEvent(table, new javafx.scene.input.KeyEvent(
+                            javafx.scene.input.KeyEvent.KEY_PRESSED, "", "", javafx.scene.input.KeyCode.ENTER,
+                            false, false, false, false));
+                    javafx.event.Event.fireEvent(row, new javafx.scene.input.MouseEvent(
+                            javafx.scene.input.MouseEvent.MOUSE_CLICKED, 0, 0, 0, 0,
+                            javafx.scene.input.MouseButton.PRIMARY, 2, false, false, false, false,
+                            true, false, false, true, false, true, null));
+                    assertEquals("ubuntu-a-1 · USB", ((Label) view.lookup("#title")).getText());
+                    assertFalse(view.lookup("#workspace").isDisabled());
+                    button(view, "Quyền cho phép").fire();
+                    return null;
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    assertTrue(view.lookup("#fromDate").isVisible());
+                    assertTrue(view.lookup("#toDate").isVisible());
+                    assertFalse(((TableView<?>) view.lookup("#table")).getColumns().stream()
+                            .anyMatch(c -> c.getText().equals("Fingerprint")));
+                    button(view, "Nhật ký quản trị").fire();
+                    return null;
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    var table = (TableView<?>) view.lookup("#table");
+                    var outcomes = table.getColumns().stream().filter(c -> c.getText().equals("Kết quả")).findFirst().orElseThrow();
+                    var reasons = table.getColumns().stream().filter(c -> c.getText().equals("Lý do")).findFirst().orElseThrow();
+                    assertEquals("Ví dụ kiểm tra trạng thái áp dụng", reasons.getCellData(0));
+                    assertEquals(15, table.getItems().size());
+                    assertEquals(java.util.Set.of("Thành công", "Thất bại"), java.util.stream.IntStream
+                            .range(0, table.getItems().size()).mapToObj(outcomes::getCellData)
+                            .collect(java.util.stream.Collectors.toSet()));
+                    return null;
+                });
+            } finally {
+                fx(() -> { stage.close(); return null; });
+            }
+        }
+    }
+
+    @Test void demoSearchAppliesDatesAndRefreshClearsAllUserFilters() throws Exception {
+        try (var controller = new DesktopController(new DemoBackend())) {
+            var view = signIn(controller, 970, 650, "demo-admin", DemoBackend.PASSWORD);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                button(view, "Sự kiện USB").fire();
+                return window;
+            });
+            try {
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    var search = (Parent) view.lookup("#searchBar");
+                    assertEquals(1, search.lookupAll(".text-field").stream()
+                            .filter(node -> node instanceof TextField field && field.getParent() == search && field.isVisible()).count());
+                    assertFalse(hasButton(view, "Áp dụng"));
+                    assertFalse(hasButton(view, "Xóa ngày"));
+                    assertTrue(view.lookup("#fromDate").isVisible());
+                    assertTrue(view.lookup("#findButton").isVisible());
+                    var table = (TableView<?>) view.lookup("#table");
+                    assertTrue(table.getColumns().stream().anyMatch(c -> c.getText().equals("Quyết định / Kết quả")));
+                    table.getSelectionModel().selectFirst();
+                    assertNull(view.lookup("#actions"));
+                    field(view, "query").setText("lab-user");
+                    ((DatePicker) view.lookup("#toDate")).setValue(LocalDate.now().minusDays(7));
+                    ((ComboBox<?>) view.lookup("#stateFilter")).getSelectionModel().selectLast();
+                    button(view, "Trang sau").fire();
+                    return null;
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    assertTrue(((Label) view.lookup("#pageLabel")).getText().startsWith("Trang 2"));
+                    assertEquals(15, ((TableView<?>) view.lookup("#table")).getItems().size());
+                    button(view, "Tìm").fire();
+                    return null;
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    assertEquals(0, ((TableView<?>) view.lookup("#table")).getItems().size());
+                    button(view, "Tải lại").fire();
+                    return null;
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    assertEquals("", field(view, "query").getText());
+                    assertNull(((DatePicker) view.lookup("#toDate")).getValue());
+                    assertEquals("Tất cả", ((ComboBox<?>) view.lookup("#stateFilter")).getValue());
+                    assertEquals("Tất cả", ((ComboBox<?>) view.lookup("#eventType")).getValue());
+                    assertEquals(15, ((TableView<?>) view.lookup("#table")).getItems().size());
+                    var eventResult = ((TableView<?>) view.lookup("#table")).getColumns().stream()
+                            .filter(c -> c.getText().equals("Quyết định / Kết quả")).findFirst().orElseThrow();
+                    assertEquals("Thành công", eventResult.getCellData(0));
+                    button(view, "Hoạt động tệp").fire();
+                    return null;
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    field(view, "query").setText("/mau/nguon-8.bin");
+                    button(view, "Tìm").fire();
+                    return null;
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    view.applyCss();
+                    view.layout();
+                    var table = (TableView<?>) view.lookup("#table");
+                    assertEquals(1, table.getItems().size());
+                    var path = table.getColumns().stream().filter(c -> c.getText().equals("Nguồn → Đích")).findFirst().orElseThrow();
+                    String value = (String) path.getCellData(0);
+                    assertEquals("Ubuntu: /mau/nguon-8.bin → USB: /mau/dich-8.bin", value);
+                    assertTrue(table.lookupAll(".table-cell").stream().filter(javafx.scene.control.TableCell.class::isInstance)
+                            .map(javafx.scene.control.TableCell.class::cast).anyMatch(cell ->
+                                    value.equals(cell.getText()) && cell.getTooltip() != null && value.equals(cell.getTooltip().getText())));
+                    return null;
+                });
+            } finally {
+                fx(() -> { stage.close(); return null; });
+            }
+        }
+    }
+
+    private static boolean hasButton(Parent view, String text) {
+        return view.lookupAll(".button").stream().filter(Button.class::isInstance).map(Button.class::cast)
+                .anyMatch(button -> text.equals(button.getText()));
+    }
+
+    @Test void reopeningRevokeResultsFetchesNewEvidenceFromAuditDetail() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/endpoints/EP-TEST/policy-enforcement", exchange -> {
+                var now = java.time.Instant.now();
+                String evidence = reads.incrementAndGet() == 1 ? """
+                        [{"hash":"hash-synthetic","revokeRevision":3,"status":"PENDING"}]
+                        """ : """
+                        [{"hash":"hash-synthetic","revokeRevision":3,"status":"CONFIRMED",
+                          "verified":1,"receivedAt":"%s","validUntil":"%s"}]
+                        """.formatted(now, now.plusSeconds(120));
+                LocalHttpsFixture.respond(exchange, 200, evidence);
+            });
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                button(view, "Nhật ký quản trị").fire();
+                return window;
+            });
+            try {
+                await(() -> !view.lookup("#workspace").isDisabled());
+                assertEquals(0, reads.get());
+                assertTrue(readRevokeResult(view, stage).contains("Đang chờ bằng chứng"));
+                assertTrue(readRevokeResult(view, stage).contains("Đã xác minh chặn"));
+                assertEquals(2, reads.get());
+            } finally {
+                fx(() -> {
+                    var dialog = activeDialog(stage);
+                    if (dialog != null) dialog.hide();
+                    stage.close();
+                    return null;
+                });
+            }
+        }
+    }
+
+    private static String readRevokeResult(Parent view, Stage stage) throws Exception {
+        Platform.runLater(() -> openFirstRow(view));
+        await(() -> activeDialog(stage) != null);
+        fx(() -> {
+            button(activeDialog(stage).getScene().getRoot(), "Trạng thái thực thi Revoke").fire();
+            return null;
+        });
+        await(() -> {
+            var dialog = activeDialog(stage);
+            return dialog != null && ((javafx.scene.control.DialogPane) dialog.getScene().getRoot())
+                    .getHeaderText().startsWith("Kết quả Revoke");
+        });
+        return fx(() -> {
+            var pane = (javafx.scene.control.DialogPane) activeDialog(stage).getScene().getRoot();
+            String content = ((javafx.scene.control.TextArea) pane.getContent()).getText();
+            ((Button) pane.lookupButton(javafx.scene.control.ButtonType.CLOSE)).fire();
+            return content;
+        });
+    }
+
+    @Test void expiredEnforcementIsLabeledSeparatelyFromAnActiveReceipt() {
+        var old = new CentralData.Enforcement("old-hash", 1, "CONFIRMED", "2026-11-28T00:00:00Z",
+                "2026-11-28T00:02:00Z", 1, 1, null);
+        var fresh = new CentralData.Enforcement("live-hash", 2, "CONFIRMED", "2026-11-28T00:01:00Z",
+                "2026-11-28T00:03:00Z", 1, 1, null);
+        var snapshot = new CentralData.EndpointDetail(null, java.util.List.of(old, fresh));
+        var at = java.time.Instant.parse("2026-11-28T00:02:00Z");
+        var expired = DesktopController.enforcementText(snapshot, "old-hash", at);
+        assertTrue(expired.contains("Bằng chứng đã hết hạn"));
+        assertFalse(expired.contains("Đã xác minh chặn"));
+        var active = DesktopController.enforcementText(snapshot, "live-hash", at);
+        assertTrue(active.contains("Đã xác minh chặn"));
+        assertFalse(active.contains("old-hash"));
+    }
+
+    private static void openFirstRow(Parent view) {
+        view.applyCss();
+        view.layout();
+        button(firstRow(view), "Xem chi tiết").fire();
+    }
+
+    private static Parent firstRow(Parent view) {
+        view.applyCss();
+        view.layout();
+        return view.lookupAll(".table-row-cell").stream().filter(javafx.scene.control.TableRow.class::isInstance)
+                .map(javafx.scene.control.TableRow.class::cast).filter(r -> r.getIndex() == 0).findFirst().orElseThrow();
+    }
+
+    @Test void fileActivityRendersUnknownResultAndPagesAtTheMinimumWindowSize() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            fx(() -> { button(view, "Hoạt động tệp").fire(); return null; });
+            await(() -> !view.lookup("#workspace").isDisabled());
+            fx(() -> {
+                var table = (TableView<?>) view.lookup("#table");
+                assertEquals("Kết quả", view.lookup("#stateFilter").getAccessibleText());
+                assertEquals(1, table.getItems().size());
+                assertEquals("Chưa xác định kết quả", table.getColumns().getLast().getCellData(0));
+                assertFalse(view.lookup("#next").isDisabled());
+                button(view, "Trang sau").fire();
+                return null;
+            });
+            await(() -> !view.lookup("#workspace").isDisabled());
+            assertTrue(requests.stream().anyMatch(request -> request.startsWith("GET /api/admin/file-activity?")
+                    && request.contains("page=1") && request.contains("size=15")));
         }
     }
 
@@ -230,8 +594,16 @@ class DesktopViewTest {
     }
 
     private static void openRevokeDialog(Parent view, Stage stage) throws Exception {
-        Platform.runLater(() -> button(view, "Thu hồi quyền cho phép").fire());
+        Platform.runLater(() -> openFirstRow(view));
         await(() -> activeDialog(stage) != null);
+        fx(() -> {
+            button(activeDialog(stage).getScene().getRoot(), "Thu hồi quyền USB").fire();
+            return null;
+        });
+        await(() -> {
+            var dialog = activeDialog(stage);
+            return dialog != null && hasButton(dialog.getScene().getRoot(), "Thu hồi");
+        });
     }
 
     private static Window activeDialog(Stage owner) {
@@ -240,6 +612,11 @@ class DesktopViewTest {
     }
 
     private static Parent signIn(DesktopController controller, int width, int height) throws Exception {
+        return signIn(controller, width, height, "test-admin", "fixture-password");
+    }
+
+    private static Parent signIn(DesktopController controller, int width, int height, String username, String password)
+            throws Exception {
         var view = fx(() -> {
             var loader = new FXMLLoader(DesktopApplication.class.getResource("desktop.fxml"));
             loader.setController(controller);
@@ -247,8 +624,8 @@ class DesktopViewTest {
             var scene = new Scene(root, width, height);
             scene.getStylesheets().add(DesktopApplication.class.getResource("desktop.css").toExternalForm());
             assertTrue(root.lookup("#login").isVisible());
-            field(root, "username").setText("test-admin");
-            field(root, "password").setText("fixture-password");
+            field(root, "username").setText(username);
+            field(root, "password").setText(password);
             button(root, "Đăng nhập").fire();
             assertTrue(field(root, "password").getText().isEmpty());
             return root;

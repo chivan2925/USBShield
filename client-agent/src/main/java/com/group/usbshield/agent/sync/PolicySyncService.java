@@ -2,6 +2,7 @@ package com.group.usbshield.agent.sync;
 
 import com.group.usbshield.agent.endpoint.EndpointManager;
 import com.group.usbshield.agent.endpoint.EndpointRegistration;
+import com.group.usbshield.agent.endpoint.PolicyCheckpoint;
 import com.group.usbshield.agent.sync.dto.PolicyAckRequest;
 import com.group.usbshield.agent.sync.dto.PolicyResponse;
 import com.group.usbshield.agent.usbguard.UsbGuardGateway;
@@ -19,6 +20,8 @@ public class PolicySyncService {
     private final EndpointManager endpointManager;
     private final UsbGuardHealthProbe healthProbe;
     private final RevokeSync revokeSync;
+    private EndpointRegistration recoveredRegistration;
+    private PolicyCheckpoint recoveredCheckpoint;
 
     @org.springframework.beans.factory.annotation.Autowired
     PolicySyncService(AdminServerClient adminServerClient,
@@ -58,6 +61,7 @@ public class PolicySyncService {
         Optional<PolicyResponse> policyOpt = adminServerClient.fetchPolicy(endpointId, agentToken);
         if (policyOpt.isEmpty()) {
             log.warn("Could not retrieve desired policy from Admin Server");
+            recoverOffline(registration);
             return false;
         }
 
@@ -94,6 +98,7 @@ public class PolicySyncService {
         boolean persisted = endpointManager.updateAppliedPolicyVersion(newVersion);
         if (!persisted) {
             log.error("Failed to persist applied policy version {} to disk. Aborting acknowledgment to maintain fail-safe state.", newVersion);
+            if (revokeSync != null) revokeSync.recoverLocally(registration, snapshot);
             return false;
         }
 
@@ -126,5 +131,31 @@ public class PolicySyncService {
         }
 
         return true;
+    }
+
+    synchronized void recoverOffline(EndpointRegistration registration) {
+        var saved = registration.getPolicyCheckpoint();
+        if (saved == null || saved.hashes() == null) return;
+        if (registration == recoveredRegistration && saved.equals(recoveredCheckpoint)
+                && (healthProbe == null || "HEALTHY".equals(healthProbe.measure(true)))) return;
+        long applied = registration.getCurrentPolicyVersion() == null ? 0 : registration.getCurrentPolicyVersion();
+        try {
+            var snapshot = PolicySnapshot.restore(registration.getEndpointId(), saved, applied);
+            if (!endpointManager.preparePolicy(registration, saved)) return;
+            if (!usbGuardGateway.applyWhitelist(snapshot.hashes())) {
+                if (revokeSync != null) revokeSync.recoverLocally(registration, snapshot);
+                return;
+            }
+            boolean blocked = revokeSync == null ? snapshot.obligations().isEmpty()
+                    : revokeSync.recoverLocally(registration, snapshot);
+            if (applied < saved.version() && !endpointManager.updateAppliedPolicyVersion(saved.version())) return;
+            if (healthProbe != null) healthProbe.recordAppliedHashes(snapshot.hashes());
+            if (blocked) {
+                recoveredRegistration = registration;
+                recoveredCheckpoint = saved;
+            }
+        } catch (RuntimeException failure) {
+            log.warn("Offline policy recovery is pending ({})", failure.getClass().getSimpleName());
+        }
     }
 }

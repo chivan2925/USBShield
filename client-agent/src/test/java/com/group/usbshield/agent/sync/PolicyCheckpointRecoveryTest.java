@@ -64,6 +64,36 @@ class PolicyCheckpointRecoveryTest {
     }
 
     @Test
+    void recoversPersistedRevokeAfterRestartWhileCentralIsUnavailable() throws Exception {
+        Files.writeString(data.resolve("endpoint.json"), """
+                {"endpointId":"EP-1","agentToken":"fixture-token","currentPolicyVersion":1}
+                """);
+        var policy = snapshot(2);
+        policy.setRevokeContract(1);
+        policy.setRevokeObligations(List.of(new PolicyResponse.RevokeObligation(
+                "00000000-0000-4000-8000-000000000001", "RevokedUsb", 2L)));
+        var initial = manager();
+        when(server.fetchPolicy("EP-1", "fixture-token")).thenReturn(Optional.of(policy), Optional.empty());
+        when(usbGuard.applyWhitelist(List.of())).thenReturn(false, true);
+        assertFalse(new PolicySyncService(server, usbGuard, initial).syncPolicy(initial.getCurrentRegistration()));
+
+        var restored = manager();
+        var helper = mock(com.group.usbshield.agent.usbguard.AttachedStorageRevoke.class);
+        when(helper.block("RevokedUsb")).thenReturn(new com.group.usbshield.agent.usbguard.AttachedStorageRevoke.Result(
+                com.group.usbshield.agent.usbguard.AttachedStorageRevoke.Outcome.CONFIRMED, 1, 1, null));
+        var service = new PolicySyncService(server, usbGuard, restored, null, new RevokeSync(helper, restored, server));
+        var registration = restored.getCurrentRegistration();
+        assertFalse(service.syncPolicy(registration)); // No reply from Central.
+        assertEquals(2L, registration.getCurrentPolicyVersion());
+        assertEquals(2L, registration.getPendingAckVersion());
+        service.recoverOffline(registration);
+        verify(usbGuard, times(2)).applyWhitelist(List.of());
+        verify(helper).block("RevokedUsb");
+        verify(server, never()).acknowledgePolicy(any(), any(), any());
+        verify(server, never()).reportEnforcement(any(), any(), any());
+    }
+
+    @Test
     void acceptsContractUpgradeAtSameRulesRevisionThenRejectsDowngradeAndConflictsAfterRestart() throws Exception {
         Files.writeString(data.resolve("endpoint.json"), """
                 {"endpointId":"EP-1","agentToken":"fixture-token","currentPolicyVersion":3,

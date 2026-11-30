@@ -4,7 +4,8 @@ Section: admin
 Priority: optional
 Architecture: amd64
 Maintainer: USBShield Engineering Team
-Depends: openjdk-21-jre-headless, usbguard, libnotify-bin, acl
+Depends: openjdk-21-jre-headless, usbguard (= 1.1.2+ds-6build2), libusbguard1 (= 1.1.2+ds-6build2), libqb100 (= 2.0.8-1ubuntu2), libnotify-bin, acl
+Suggests: auditd, python3
 Description: USBShield Client Protection Agent for Ubuntu
  USBShield Agent runs as a persistent system service to enforce per-endpoint
  USB whitelist policies, capture active user attribution, and forward events to

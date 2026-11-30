@@ -47,7 +47,7 @@ class PolicyAuditMigrationTest {
                 values (20, 10, 'ENDPOINT_SLOT_CREATED', 'ep-v5', now())
                 """);
 
-        assertThat(TestPostgresSchemas.flywayFor(getClass()).load().migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(TestPostgresSchemas.flywayFor(getClass()).target("6").load().migrate().migrationsExecuted).isEqualTo(1);
         assertThat(db.queryForObject("select enabled from endpoint_whitelist_entries", Boolean.class)).isFalse();
         assertThat(db.queryForObject("select outcome from policy_enforcement_receipts", String.class)).isEqualTo("CONFIRMED");
         assertThat(db.queryForObject("select actor_username from admin_audit", String.class)).isNull();

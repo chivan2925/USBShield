@@ -13,6 +13,8 @@ WorkingDirectory=/opt/usbshield-agent
 # Root-owned 0600 file: systemd reads it before dropping privileges to usbshield.
 # Set the HTTPS URL on deployed hosts. Supply a per-endpoint ticket for enrollment.
 EnvironmentFile=-/etc/usbshield-agent/agent.env
+RuntimeDirectory=usbshield-agent
+RuntimeDirectoryMode=0700
 ExecStart=/usr/bin/java -jar /opt/usbshield-agent/usbshield-agent.jar --spring.profiles.active=live --spring.config.additional-location=file:/etc/usbshield-agent/application.yml
 Restart=on-failure
 RestartSec=2

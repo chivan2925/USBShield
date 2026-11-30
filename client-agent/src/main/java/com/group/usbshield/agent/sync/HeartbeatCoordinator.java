@@ -6,7 +6,7 @@ import com.group.usbshield.agent.session.ActiveUserResolver;
 import com.group.usbshield.agent.session.ActiveUserInfo;
 import com.group.usbshield.agent.system.SystemInfoProvider;
 import org.springframework.beans.factory.annotation.Autowired;
-import com.group.usbshield.agent.outbox.OutboxSpoolService;
+import com.group.usbshield.agent.event.EventSenderService;
 import com.group.usbshield.agent.sync.dto.HeartbeatRequest;
 import com.group.usbshield.agent.sync.dto.HeartbeatResponse;
 import lombok.extern.slf4j.Slf4j;
@@ -23,7 +23,7 @@ public class HeartbeatCoordinator {
     private final EndpointManager endpointManager;
     private final AdminServerClient adminServerClient;
     private final PolicySyncService policySyncService;
-    private final OutboxSpoolService outboxSpoolService;
+    private final EventSenderService eventSenderService;
     private final ActiveUserResolver activeUserResolver;
     private final SystemInfoProvider systemInfoProvider;
     private final UsbGuardHealthProbe healthProbe;
@@ -39,22 +39,22 @@ public class HeartbeatCoordinator {
     public HeartbeatCoordinator(EndpointManager endpointManager,
                                 AdminServerClient adminServerClient,
                                 PolicySyncService policySyncService,
-                                OutboxSpoolService outboxSpoolService,
+                                EventSenderService eventSenderService,
                                 ActiveUserResolver activeUserResolver,
                                 SystemInfoProvider systemInfoProvider,
                                 UsbGuardHealthProbe healthProbe) {
-        this(endpointManager, adminServerClient, policySyncService, outboxSpoolService, activeUserResolver,
+        this(endpointManager, adminServerClient, policySyncService, eventSenderService, activeUserResolver,
                 systemInfoProvider, healthProbe, System::nanoTime);
     }
 
     HeartbeatCoordinator(EndpointManager endpointManager, AdminServerClient adminServerClient,
-                         PolicySyncService policySyncService, OutboxSpoolService outboxSpoolService,
+                         PolicySyncService policySyncService, EventSenderService eventSenderService,
                          ActiveUserResolver activeUserResolver, SystemInfoProvider systemInfoProvider,
                          UsbGuardHealthProbe healthProbe, LongSupplier monotonicTime) {
         this.endpointManager = endpointManager;
         this.adminServerClient = adminServerClient;
         this.policySyncService = policySyncService;
-        this.outboxSpoolService = outboxSpoolService;
+        this.eventSenderService = eventSenderService;
         this.activeUserResolver = activeUserResolver;
         this.systemInfoProvider = systemInfoProvider;
         this.healthProbe = healthProbe;
@@ -65,10 +65,10 @@ public class HeartbeatCoordinator {
     public HeartbeatCoordinator(EndpointManager endpointManager,
                                 AdminServerClient adminServerClient,
                                 PolicySyncService policySyncService,
-                                OutboxSpoolService outboxSpoolService,
+                                EventSenderService eventSenderService,
                                 ActiveUserResolver activeUserResolver,
                                 SystemInfoProvider systemInfoProvider) {
-        this(endpointManager, adminServerClient, policySyncService, outboxSpoolService,
+        this(endpointManager, adminServerClient, policySyncService, eventSenderService,
                 activeUserResolver, systemInfoProvider, null);
     }
 
@@ -76,8 +76,8 @@ public class HeartbeatCoordinator {
     public HeartbeatCoordinator(EndpointManager endpointManager,
                                 AdminServerClient adminServerClient,
                                 PolicySyncService policySyncService,
-                                OutboxSpoolService outboxSpoolService) {
-        this(endpointManager, adminServerClient, policySyncService, outboxSpoolService, null, null);
+                                EventSenderService eventSenderService) {
+        this(endpointManager, adminServerClient, policySyncService, eventSenderService, null, null);
     }
 
     @Scheduled(fixedDelayString = "${usbshield.agent.heartbeat-interval-ms:5000}")
@@ -125,10 +125,18 @@ public class HeartbeatCoordinator {
         Optional<HeartbeatResponse> responseOpt = adminServerClient.sendHeartbeat(request, agentToken);
         if (responseOpt.isEmpty()) {
             log.debug("Heartbeat response empty (Server unreachable).");
+            policySyncService.recoverOffline(registration);
             return;
         }
 
         HeartbeatResponse response = responseOpt.get();
+        if ("OK".equals(response.getStatus())) {
+            try {
+                com.group.usbshield.agent.config.LiveReadiness.heartbeat(endpointId);
+            } catch (java.io.IOException unavailable) {
+                log.warn("Could not write local online marker");
+            }
+        }
         log.debug("Heartbeat ACK from server: status={}, serverPolicyVersion={}",
                 response.getStatus(), response.getServerPolicyVersion());
 
@@ -157,7 +165,7 @@ public class HeartbeatCoordinator {
         }
 
         // 5. Nếu Server đang ONLINE, gửi bù các sự kiện cũ trong hàng đợi spool ngoại tuyến
-        outboxSpoolService.drainOutbox(endpointId, agentToken, adminServerClient);
+        eventSenderService.requestOutboxDrain();
     }
 
 }

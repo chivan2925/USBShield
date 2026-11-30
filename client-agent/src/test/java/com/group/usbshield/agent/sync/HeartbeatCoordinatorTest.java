@@ -2,6 +2,7 @@ package com.group.usbshield.agent.sync;
 
 import com.group.usbshield.agent.endpoint.EndpointManager;
 import com.group.usbshield.agent.endpoint.EndpointRegistration;
+import com.group.usbshield.agent.event.EventSenderService;
 import com.group.usbshield.agent.outbox.OutboxSpoolService;
 import com.group.usbshield.agent.sync.dto.HeartbeatRequest;
 import com.group.usbshield.agent.sync.dto.HeartbeatResponse;
@@ -11,6 +12,9 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -21,7 +25,7 @@ class HeartbeatCoordinatorTest {
     private EndpointManager endpointManager;
     private AdminServerClient adminServerClient;
     private PolicySyncService policySyncService;
-    private OutboxSpoolService outboxSpoolService;
+    private EventSenderService eventSenderService;
     private HeartbeatCoordinator coordinator;
 
     @BeforeEach
@@ -29,14 +33,14 @@ class HeartbeatCoordinatorTest {
         endpointManager = mock(EndpointManager.class);
         adminServerClient = mock(AdminServerClient.class);
         policySyncService = mock(PolicySyncService.class);
-        outboxSpoolService = mock(OutboxSpoolService.class);
+        eventSenderService = mock(EventSenderService.class);
         when(policySyncService.syncPolicy(any(), anyLong())).thenReturn(true);
 
         coordinator = new HeartbeatCoordinator(
                 endpointManager,
                 adminServerClient,
                 policySyncService,
-                outboxSpoolService
+                eventSenderService
         );
     }
 
@@ -49,7 +53,7 @@ class HeartbeatCoordinatorTest {
 
         verify(adminServerClient, never()).sendHeartbeat(any(), any());
         verify(policySyncService, never()).syncPolicy(any(), anyLong());
-        verify(outboxSpoolService, never()).drainOutbox(any(), any(), any());
+        verify(eventSenderService, never()).requestOutboxDrain();
     }
 
     @Test
@@ -74,7 +78,40 @@ class HeartbeatCoordinatorTest {
         coordinator.performHeartbeatCycle();
 
         verify(policySyncService, times(1)).syncPolicy(reg, 2L);
-        verify(outboxSpoolService, times(1)).drainOutbox("EP-01", "tok-01", adminServerClient);
+        verify(eventSenderService, times(1)).requestOutboxDrain();
+    }
+
+    @Test
+    void policyPullContinuesWhileTheEventBacklogIsSending() throws Exception {
+        var registration = EndpointRegistration.builder().endpointId("EP-01").agentToken("fixture-token")
+                .currentPolicyVersion(1L).build();
+        when(endpointManager.ensureEnrolled()).thenReturn(true);
+        when(endpointManager.getCurrentRegistration()).thenReturn(registration);
+        when(adminServerClient.sendHeartbeat(any(), eq("fixture-token"))).thenReturn(
+                Optional.of(HeartbeatResponse.builder().status("ONLINE").serverPolicyVersion(2L).build()),
+                Optional.of(HeartbeatResponse.builder().status("ONLINE").serverPolicyVersion(3L).build()));
+        var spool = mock(OutboxSpoolService.class);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            release.await();
+            return null;
+        }).when(spool).drainOutbox("EP-01", "fixture-token", adminServerClient);
+        var events = new EventSenderService(endpointManager, null, null, adminServerClient, spool);
+        var heartbeat = new HeartbeatCoordinator(endpointManager, adminServerClient, policySyncService, events);
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            try {
+                executor.submit(heartbeat::performHeartbeatCycle).get(3, TimeUnit.SECONDS);
+                assertTrue(entered.await(3, TimeUnit.SECONDS));
+                executor.submit(heartbeat::performHeartbeatCycle).get(3, TimeUnit.SECONDS);
+                verify(policySyncService).syncPolicy(registration, 3L);
+            } finally {
+                release.countDown();
+                events.stopTransportWorker();
+            }
+        }
     }
 
     @Test
@@ -101,14 +138,14 @@ class HeartbeatCoordinatorTest {
         verify(policySyncService).syncPolicy(reg, 3L);
         coordinator.performHeartbeatCycle();
         verify(policySyncService, times(1)).syncPolicy(reg, 3L);
-        verify(outboxSpoolService, times(2)).drainOutbox("EP-01", "tok-01", adminServerClient);
+        verify(eventSenderService, times(2)).requestOutboxDrain();
     }
 
     @Test
     void pendingAckRetriesOnlyThroughFreshReconciliationAfterBackoff() {
         var clock = new java.util.concurrent.atomic.AtomicLong(1);
         coordinator = new HeartbeatCoordinator(endpointManager, adminServerClient, policySyncService,
-                outboxSpoolService, null, null, null, clock::get);
+                eventSenderService, null, null, null, clock::get);
         var reg = EndpointRegistration.builder().endpointId("EP-01").agentToken("tok-01")
                 .currentPolicyVersion(4L).pendingAckVersion(4L).build();
         when(endpointManager.ensureEnrolled()).thenReturn(true);
@@ -124,14 +161,14 @@ class HeartbeatCoordinatorTest {
 
         verify(policySyncService, times(2)).syncPolicy(reg, 4L);
         verify(adminServerClient, never()).acknowledgePolicy(any(), any(), any());
-        verify(outboxSpoolService, times(3)).drainOutbox("EP-01", "tok-01", adminServerClient);
+        verify(eventSenderService, times(3)).requestOutboxDrain();
     }
 
     @Test
     void aNewDesiredRevisionCanBeTriedDuringBackoffForThePreviousRevision() {
         var clock = new java.util.concurrent.atomic.AtomicLong(1);
         coordinator = new HeartbeatCoordinator(endpointManager, adminServerClient, policySyncService,
-                outboxSpoolService, null, null, null, clock::get);
+                eventSenderService, null, null, null, clock::get);
         var reg = EndpointRegistration.builder().endpointId("EP-01").agentToken("tok-01")
                 .currentPolicyVersion(4L).build();
         when(endpointManager.ensureEnrolled()).thenReturn(true);
@@ -154,7 +191,7 @@ class HeartbeatCoordinatorTest {
     void olderHeartbeatAfterFailedPullCannotApplyAnIntermediateRevision() {
         var clock = new java.util.concurrent.atomic.AtomicLong(1);
         coordinator = new HeartbeatCoordinator(endpointManager, adminServerClient, policySyncService,
-                outboxSpoolService, null, null, null, clock::get);
+                eventSenderService, null, null, null, clock::get);
         var reg = EndpointRegistration.builder().endpointId("EP-01").agentToken("tok-01")
                 .currentPolicyVersion(4L).build();
         when(endpointManager.ensureEnrolled()).thenReturn(true);
@@ -171,7 +208,7 @@ class HeartbeatCoordinatorTest {
 
         verify(policySyncService, never()).syncPolicy(reg, 5L);
         verify(policySyncService, times(2)).syncPolicy(reg, 6L);
-        verify(outboxSpoolService, times(3)).drainOutbox("EP-01", "tok-01", adminServerClient);
+        verify(eventSenderService, times(3)).requestOutboxDrain();
     }
 
     @Test
@@ -207,7 +244,7 @@ class HeartbeatCoordinatorTest {
         assertDoesNotThrow(() -> coordinator.performHeartbeatCycle());
 
         verify(policySyncService, never()).syncPolicy(any(), anyLong());
-        verify(outboxSpoolService, never()).drainOutbox(any(), any(), any());
+        verify(eventSenderService, never()).requestOutboxDrain();
     }
     @Test
     void heartbeatIncludesLiveHealthEvidenceWithoutConflatingPolicyAck() {
@@ -215,7 +252,7 @@ class HeartbeatCoordinatorTest {
         when(health.measure(false)).thenReturn("DEGRADED");
         when(health.measure(true)).thenReturn("HEALTHY");
         coordinator = new HeartbeatCoordinator(endpointManager, adminServerClient,
-                policySyncService, outboxSpoolService, null, null, health);
+                policySyncService, eventSenderService, null, null, health);
         var reg = EndpointRegistration.builder().endpointId("EP-H").agentToken("tok-H")
                 .currentPolicyVersion(2L).build();
         when(endpointManager.ensureEnrolled()).thenReturn(true);

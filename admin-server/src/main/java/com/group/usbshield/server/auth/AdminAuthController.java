@@ -22,6 +22,9 @@ public class AdminAuthController {
     @GetMapping("/csrf") public Map<String,String> csrf(CsrfToken token){return Map.of("token",token.getToken(),"headerName",token.getHeaderName());}
     @PostMapping("/login") @org.springframework.transaction.annotation.Transactional
     public Map<String,String> login(@Valid @RequestBody Login body,HttpServletRequest request,HttpServletResponse response){
+        if (!AdminPasswordPolicy.withinEncoderLimit(body.password())) {
+            throw new ResponseStatusException(UNAUTHORIZED, "Invalid credentials");
+        }
         // Coordinate login with password rotation so old credentials cannot race a reset.
         AdminUser user = adminUsers.lockByUsername(body.username())
                 .orElseThrow(() -> new ResponseStatusException(UNAUTHORIZED,"Invalid credentials"));

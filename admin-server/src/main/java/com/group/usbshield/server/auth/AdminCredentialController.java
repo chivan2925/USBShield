@@ -25,6 +25,7 @@ public class AdminCredentialController {
     private static final int MAX_PAYLOAD_BYTES = 4_096;
     private final AdminCredentialService credentials;
     private final ObjectMapper json;
+    private final WorkspaceAudit audit;
 
     private record Change(String currentPassword, String newUsername, String newPassword) {
         @Override public String toString() { return "Change[redacted]"; }
@@ -39,6 +40,9 @@ public class AdminCredentialController {
         try {
             credentials.change(identity, version, body.currentPassword(), body.newUsername(), body.newPassword());
         } catch (AdminCredentialService.Rejected rejected) {
+            if (rejected.reason() != AdminCredentialService.Rejection.STALE_SESSION) {
+                audit.recordRejection(identity, "ADMIN_CREDENTIAL_CHANGED");
+            }
             throw switch (rejected.reason()) {
                 case STALE_SESSION -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please sign in again");
                 case WRONG_PASSWORD -> new ResponseStatusException(HttpStatus.UNPROCESSABLE_ENTITY, "Current password did not match");

@@ -27,7 +27,7 @@ class UsbGuardHealthProjectionTest {
         var api=controller(repo);
         var admin = new com.group.usbshield.server.auth.AdminIdentity(1L, 2L, "qa");
         // Primary paginated Admin API and bounded legacy endpoint list must agree.
-        assertEquals("HEALTHY",api.page(admin, 0, 20, null, null).content().get(0).usbGuardStatus());
+        assertEquals("HEALTHY",api.page(admin, 0, 20, null, null, null, null).content().get(0).usbGuardStatus());
         assertEquals("HEALTHY",api.list(admin).get(0).usbGuardStatus());
         e.setAppliedPolicyVersion(1L);
         assertEquals("DEGRADED",api.list(admin).get(0).usbGuardStatus());

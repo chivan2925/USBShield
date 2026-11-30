@@ -1,5 +1,5 @@
 [Unit]
-Description=USBShield opt-in lab Revoke socket
+Description=USBShield Revoke socket
 Requires=usbguard.service
 After=usbguard.service
 PartOf=usbguard.service

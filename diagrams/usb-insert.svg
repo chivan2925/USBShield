@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 610" width="920" height="610" role="img" aria-labelledby="usb-insert-title usb-insert-desc" id="usb-insert-root">
   <title id="usb-insert-title">USB insert và ghi sự kiện</title>
-  <desc id="usb-insert-desc">Baseline từ USBGuard đến Agent, Admin Web và thông báo desktop.</desc>
+  <desc id="usb-insert-desc">Luồng hiện hành từ USBGuard đến Agent, Central Admin Desktop và thông báo Ubuntu.</desc>
   <defs>
     <marker id="usb-insert-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M 0 1 L 8 5 L 0 9 Z" fill="#526b75" />
@@ -48,7 +48,7 @@
     <rect x="40" y="488" width="390" height="80" rx="6" fill="#ffffff" stroke="#8ba5ab" />
     <text x="56" y="512" font-size="18" font-weight="700" fill="#142f39">Central · Hiển thị sự kiện</text>
     <text x="56" y="534" font-size="15" fill="#274b58">Server kiểm endpoint và eventId.</text>
-    <text x="56" y="554" font-size="15" fill="#274b58">Lưu PostgreSQL, hiện trong Admin Web.</text>
+    <text x="56" y="554" font-size="15" fill="#274b58">Lưu PostgreSQL, hiển thị trong JavaFX.</text>
   </g>
   <g>
     <rect x="524" y="380" width="356" height="76" rx="6" fill="#ffffff" stroke="#8ba5ab" />

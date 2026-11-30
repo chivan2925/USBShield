@@ -98,7 +98,7 @@ class UsbGuardFinalDecisionIntegrationTest {
         insert(99, "block");
         listener.resetWatchState(); // watch died before a verified final decision
         applied(99, "block");
-        verify(sender, times(1)).enqueuePayload(any());
+        verifyNoInteractions(sender);
         verify(notifier, never()).notifyBlockedUsb(any(), any());
     }
 
@@ -122,15 +122,31 @@ class UsbGuardFinalDecisionIntegrationTest {
         verify(notifier, times(2)).notifyBlockedUsb(any(), any());
     }
 
+    @Test void removalReportsTheSessionAtRemovalAndClearsTheOriginalNotification() {
+        insert(15, "block");
+        applied(15, "block");
+        when(resolver.resolveCurrentActiveUser()).thenReturn(
+                ActiveUserInfo.resolved("student01", 1001L, "5", "wayland", "seat0"));
+        for (String line : List.of("[device] PresenceChanged: id=15", "event=Remove",
+                "target=block", "device_rule=block " + DEVICE)) listener.processWatchLine(line);
+
+        ArgumentCaptor<UsbEventPayload> payloads = ArgumentCaptor.forClass(UsbEventPayload.class);
+        verify(sender, times(2)).enqueuePayload(payloads.capture());
+        assertEquals("usbdev", payloads.getAllValues().getFirst().getLinuxUsername());
+        assertEquals("DISCONNECTED", payloads.getValue().getEventType());
+        assertEquals("student01", payloads.getValue().getLinuxUsername());
+        verify(notifier).onUsbRemoved(argThat(user -> "usbdev".equals(user.username())), any());
+    }
+
     @Test void lostPolicyAppliedUsesVerifiedLiveStateNotInitialTransientBlock() {
         insert(16, "block");
         when(gateway.listDevices()).thenReturn(List.of(new UsbDeviceInfo(16, "allow", "0951", "1665",
                 "S1", "DataTraveler", "KingstonHash=", List.of("08:06:50"), true, DEVICE)));
         listener.recoverPending(true); // the watch disconnected before PolicyApplied arrived
         ArgumentCaptor<UsbEventPayload> payloads = ArgumentCaptor.forClass(UsbEventPayload.class);
-        verify(sender, times(2)).enqueuePayload(payloads.capture());
-        assertEquals("POLICY_APPLIED", payloads.getAllValues().get(1).getEventType());
-        assertEquals("ALLOWED", payloads.getAllValues().get(1).getDecision());
+        verify(sender).enqueuePayload(payloads.capture());
+        assertEquals("CONNECTED", payloads.getValue().getEventType());
+        assertEquals("ALLOWED", payloads.getValue().getDecision());
         verify(notifier, never()).notifyBlockedUsb(any(), any());
     }
 
@@ -149,6 +165,55 @@ class UsbGuardFinalDecisionIntegrationTest {
                 "S1", "Another USB", "DIFFERENT-HASH", List.of("08:06:50"), true, DEVICE)));
         listener.recoverPending(true);
         verify(notifier, never()).notifyBlockedUsb(any(), any());
-        verify(sender, times(1)).enqueuePayload(any());
+        assertUnknownInsertionAndRemoval();
+    }
+
+    @Test void disappearedBeforeFinalDecisionStillRecordsTheObservedInsertion() {
+        insert(19, "block");
+        when(gateway.listDevices()).thenReturn(List.of());
+        listener.recoverPending(true);
+        assertUnknownInsertionAndRemoval();
+    }
+
+    @Test void timedRecoveryRecordsMissedRemovalAndDoesNotCloseAnUnresolvedPresentDevice() {
+        insert(21, "block");
+        long expired = System.currentTimeMillis() + 10_000;
+        when(gateway.listDevices()).thenReturn(List.of(live(21, "unknown"))).thenReturn(List.of());
+        listener.recoverPending(false, expired);
+        verifyNoInteractions(sender);
+        listener.recoverPending(false, expired);
+        assertUnknownInsertionAndRemoval();
+    }
+
+    @Test void reusedRuntimeIdDoesNotDiscardThePriorUnresolvedInsertion() {
+        insert(20, "block");
+        for (String line : List.of("[device] PresenceChanged: id=20", "event=Insert", "target=block",
+                "device_rule=block " + DEVICE.replace("KingstonHash=", "ReplacementUsbHash="))) {
+            listener.processWatchLine(line);
+        }
+        assertUnknownInsertionAndRemoval();
+    }
+
+    @Test void reusedRuntimeIdByNonStorageStillClosesThePriorUnresolvedInsertion() {
+        insert(22, "block");
+        for (String line : List.of("[device] PresenceChanged: id=22", "event=Insert", "target=allow",
+                "device_rule=allow id 046d:c077 hash \"KeyboardHash=\" with-interface 03:01:01")) {
+            listener.processWatchLine(line);
+        }
+        ArgumentCaptor<UsbEventPayload> captured = ArgumentCaptor.forClass(UsbEventPayload.class);
+        verify(sender, times(3)).enqueuePayload(captured.capture());
+        assertEquals(List.of("CONNECTED", "DISCONNECTED", "CONNECTED"),
+                captured.getAllValues().stream().map(UsbEventPayload::getEventType).toList());
+        assertEquals(List.of("DETECTED", "BLOCKED", "ALLOWED"),
+                captured.getAllValues().stream().map(UsbEventPayload::getDecision).toList());
+    }
+
+    private void assertUnknownInsertionAndRemoval() {
+        ArgumentCaptor<UsbEventPayload> captured = ArgumentCaptor.forClass(UsbEventPayload.class);
+        verify(sender, times(2)).enqueuePayload(captured.capture());
+        assertEquals(List.of("CONNECTED", "DISCONNECTED"),
+                captured.getAllValues().stream().map(UsbEventPayload::getEventType).toList());
+        assertEquals("DETECTED", captured.getAllValues().getFirst().getDecision());
+        assertTrue(captured.getAllValues().stream().allMatch(event -> "KingstonHash=".equals(event.getDevice().get("hash"))));
     }
 }

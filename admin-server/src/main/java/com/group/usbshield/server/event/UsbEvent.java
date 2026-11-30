@@ -2,6 +2,7 @@ package com.group.usbshield.server.event;
 
 import jakarta.persistence.*;
 import lombok.*;
+import org.hibernate.annotations.Formula;
 
 import java.time.Instant;
 
@@ -19,6 +20,10 @@ import java.time.Instant;
 @AllArgsConstructor
 @Builder
 public class UsbEvent {
+
+    public static final String POLICY_APPLIED = "POLICY_APPLIED";
+    public static final String POLICY_ALLOW_APPLIED = "POLICY_ALLOW_APPLIED";
+    public static final String POLICY_REVOKE_APPLIED = "POLICY_REVOKE_APPLIED";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -49,6 +54,19 @@ public class UsbEvent {
     @Column(nullable = false, length = 100)
     @Builder.Default
     private String linuxUsername = "UNKNOWN";
+
+    @Setter(AccessLevel.NONE)
+    @Formula("""
+        (SELECT audit.actor_username
+           FROM policy_revoke_obligations obligation
+           JOIN admin_audit audit ON audit.workspace_id = obligation.workspace_id
+               AND audit.endpoint_id = obligation.endpoint_id AND audit.device_hash = obligation.device_hash
+               AND audit.policy_version = obligation.revoke_revision AND audit.action = 'POLICY_REVOKE'
+               AND audit.outcome = 'SUCCEEDED'
+          WHERE obligation.id = revoke_obligation_id AND obligation.workspace_id = workspace_id
+               AND obligation.endpoint_id = endpoint_id AND event_type = 'POLICY_REVOKE_APPLIED')
+        """)
+    private String revokeRequestedBy;
 
     private Long linuxUid;
 

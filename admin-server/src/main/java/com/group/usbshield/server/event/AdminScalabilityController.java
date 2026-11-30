@@ -61,7 +61,7 @@ public class AdminScalabilityController {
           FROM usb_events e
           JOIN usb_devices d ON d.workspace_id = e.workspace_id AND d.id = e.usb_device_id
           LEFT JOIN endpoints ep ON ep.workspace_id = e.workspace_id AND ep.endpoint_id = e.endpoint_id
-          WHERE e.workspace_id = :workspaceId
+          WHERE e.workspace_id = :workspaceId AND e.event_type NOT IN ('POLICY_REVOKE_APPLIED', 'POLICY_ALLOW_APPLIED')
         ), current_devices AS (
           SELECT *, CASE WHEN event_type = 'DISCONNECTED' THEN 'disconnected'
                          WHEN decision = 'BLOCKED' THEN 'blocked'
@@ -191,6 +191,6 @@ public class AdminScalabilityController {
                 return new long[] { rs.getLong("total_devices"), rs.getLong("blocked_devices"),
                     rs.getLong("allowed_devices"), rs.getLong("blocked_today") };
             });
-        return new Summary(totals[0], totals[1], totals[2], events.countByWorkspaceId(admin.workspaceId()), totals[3]);
+        return new Summary(totals[0], totals[1], totals[2], events.count(UsbEventRepository.visibleToAdmins(admin.workspaceId())), totals[3]);
     }
 }

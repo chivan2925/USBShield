@@ -190,7 +190,7 @@ class PolicySyncServiceTest {
                 PolicyResponse.builder().policyVersion(3L).whitelistedDevices(List.of(
                         WhitelistedDeviceDto.builder().fingerprintType("SERIAL").deviceHash("ValidHash123").build())).build())) {
             when(adminServerClient.fetchPolicy("EP-001", "token-123")).thenReturn(Optional.of(snapshot));
-            assertFalse(policySyncService.syncPolicy(registration, 3L));
+            assertFalse(policySyncService.syncPolicy(registration, 3L, null));
         }
         verify(endpointManager, never()).preparePolicy(any(), any());
         verifyNoInteractions(usbGuardGateway);

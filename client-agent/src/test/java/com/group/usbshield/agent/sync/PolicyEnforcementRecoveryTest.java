@@ -15,6 +15,8 @@ import com.group.usbshield.agent.usbguard.UsbGuardGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
@@ -57,6 +59,29 @@ class PolicyEnforcementRecoveryTest {
         when(backend.observe()).thenReturn(List.of(before), List.of(after));
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void ruleFailureStillBlocksAttachedRevokedUsbWithoutAck(boolean throwsDuringReconcile) throws Exception {
+        when(server.fetchPolicy(ENDPOINT, TOKEN)).thenReturn(Optional.of(snapshot(3, WINDOW, 2, true)));
+        if (throwsDuringReconcile) {
+            when(rules.applyWhitelist(List.of())).thenThrow(new IllegalStateException("rules unavailable"));
+        } else {
+            when(rules.applyWhitelist(List.of())).thenReturn(false);
+        }
+        var manager = manager();
+        var registration = manager.getCurrentRegistration();
+        long previous = registration.getCurrentPolicyVersion();
+        var helper = new AttachedStorageRevoke(() -> backend);
+        var service = new PolicySyncService(server, rules, manager, null, new RevokeSync(helper, manager, server));
+
+        assertFalse(service.syncPolicy(registration));
+
+        verify(backend).block(before);
+        verify(server, never()).acknowledgePolicy(any(), any(), any());
+        verify(server, never()).reportEnforcement(any(), any(), any());
+        assertEquals(previous, registration.getCurrentPolicyVersion());
+    }
+
     @Test void persistsResultBeforeSendingAndReplaysExactReportAfterRestart() throws Exception {
         when(server.fetchPolicy(ENDPOINT, TOKEN)).thenReturn(Optional.of(snapshot(3, WINDOW, 2, true)));
         var outbound = ArgumentCaptor.forClass(EnforcementReport.class);
@@ -68,8 +93,13 @@ class PolicyEnforcementRecoveryTest {
             return outbound.getAllValues().size() == 1 ? RETRY : ACCEPTED;
         });
 
-        sync(manager(), new AttachedStorageRevoke(() -> backend));
+        var initial = manager();
+        var helper = new AttachedStorageRevoke(() -> backend);
+        var service = new PolicySyncService(server, rules, initial, null, new RevokeSync(helper, initial, server));
+        assertTrue(service.syncPolicy(initial.getCurrentRegistration(), 3, "usbdev"));
         assertEquals(Outcome.CONFIRMED, outbound.getValue().outcome());
+        assertEquals("usbdev", outbound.getValue().linuxUsername());
+        verify(server).acknowledgePolicy(eq(ENDPOINT), eq(TOKEN), argThat(ack -> "usbdev".equals(ack.getLinuxUsername())));
         var restored = manager();
         assertEquals(1, restored.getCurrentRegistration().getRevokeDelivery().pending().size());
         sync(restored, new AttachedStorageRevoke(() -> backend));
@@ -207,7 +237,7 @@ class PolicyEnforcementRecoveryTest {
             assertTrue(context.getBean(PolicySyncService.class).syncPolicy(manager.getCurrentRegistration()));
         }
         verify(server).reportEnforcement(eq(ENDPOINT), eq(TOKEN),
-                eq(new EnforcementReport(OBLIGATION, 3, WINDOW, 1, Outcome.FAILED, 0, 0, Failure.BACKEND_UNAVAILABLE)));
+                eq(new EnforcementReport(OBLIGATION, 3, WINDOW, 1, Outcome.FAILED, 0, 0, Failure.BACKEND_UNAVAILABLE, null)));
     }
 
     private void sync(EndpointManager manager, AttachedStorageRevoke helper) {

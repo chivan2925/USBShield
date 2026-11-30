@@ -41,7 +41,7 @@ class RevokeSync {
         return complete;
     }
 
-    void reconcile(EndpointRegistration registration, PolicySnapshot policy) {
+    void reconcile(EndpointRegistration registration, PolicySnapshot policy, String linuxUsername) {
         var window = policy.observation();
         if (window == null || endpoints.getCurrentRegistration() != registration) return;
         var stored = registration.getRevokeDelivery();
@@ -72,7 +72,8 @@ class RevokeSync {
                 var report = pending.get(id);
                 if (!sameEvidence(report, result, window, version)) {
                     report = new EnforcementReport(id, version, window.id(), ++sequence,
-                            result.outcome(), result.matched(), result.verified(), result.failure());
+                            result.outcome(), result.matched(), result.verified(), result.failure(),
+                            result.outcome() == AttachedStorageRevoke.Outcome.CONFIRMED ? linuxUsername : null);
                 }
                 pending.put(id, report);
                 if (++observed == NATIVE_CHECKS_BEFORE_EARLY_REPORT && order.size() > observed

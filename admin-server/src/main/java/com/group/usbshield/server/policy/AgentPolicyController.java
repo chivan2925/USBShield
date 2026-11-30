@@ -6,6 +6,7 @@ import com.group.usbshield.server.policy.dto.AgentPolicyResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -23,7 +24,8 @@ public class AgentPolicyController {
     private final AgentCredentialService credentials;
     private final PolicyEnforcementReports enforcement;
 
-    public record Ack(@NotNull @Min(0) Long appliedPolicyVersion, Instant appliedAt, @Min(0) Integer ruleCount) {}
+    public record Ack(@NotNull @Min(0) Long appliedPolicyVersion, Instant appliedAt, @Min(0) Integer ruleCount,
+                      @Size(max = 100) String linuxUsername) {}
 
     @GetMapping
     public AgentPolicyResponse policy(@AuthenticationPrincipal AgentIdentity agent,
@@ -42,7 +44,7 @@ public class AgentPolicyController {
     @PostMapping("/ack")
     public Map<String, Object> ack(@AuthenticationPrincipal AgentIdentity agent, @Valid @RequestBody Ack body) {
         credentials.lockCurrent(agent);
-        return service.ack(agent.workspaceId(), agent.endpointId(), body.appliedPolicyVersion());
+        return service.ack(agent.workspaceId(), agent.endpointId(), body.appliedPolicyVersion(), body.linuxUsername());
     }
 
     @PostMapping("/enforcement")

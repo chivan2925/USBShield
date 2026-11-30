@@ -272,44 +272,6 @@ public class AdminServerClient {
         }
     }
 
-    public enum FileDelivery { ACKNOWLEDGED, RETRY, REJECTED }
-
-    public java.util.OptionalLong fileActivityCheckpoint(String endpointId, String token) {
-        try {
-            var result = restClient.get().uri("/api/agent/file-activity/checkpoint")
-                    .header(PROTOCOL_HEADER, PROTOCOL_VERSION).header("X-Endpoint-Id", endpointId)
-                    .header("X-Agent-Token", token).retrieve().body(com.fasterxml.jackson.databind.JsonNode.class);
-            var sequence = result == null ? null : result.path("sequence");
-            if (sequence != null && sequence.isIntegralNumber() && sequence.canConvertToLong()
-                    && sequence.asLong() >= 0 && sequence.asLong() < Long.MAX_VALUE - 1) {
-                return java.util.OptionalLong.of(sequence.asLong());
-            }
-        } catch (RuntimeException unavailable) {
-            // Without the authenticated watermark, a new collector must wait.
-        }
-        return java.util.OptionalLong.empty();
-    }
-
-    public FileDelivery sendFileObservation(String endpointId, String token, long sequence,
-                                            com.fasterxml.jackson.databind.JsonNode payload, boolean inventory) {
-        try {
-            return restClient.post().uri(inventory ? "/api/agent/file-monitor-state" : "/api/agent/file-activity")
-                    .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
-                    .header("X-Endpoint-Id", endpointId)
-                    .header("X-Agent-Token", token)
-                    .header("X-File-Activity-Sequence", Long.toString(sequence))
-                    .contentType(MediaType.APPLICATION_JSON)
-                    .body(payload)
-                    .exchange((request, response) -> switch (response.getStatusCode().value()) {
-                        case 204 -> FileDelivery.ACKNOWLEDGED;
-                        case 400, 409, 413, 422 -> FileDelivery.REJECTED;
-                        default -> FileDelivery.RETRY;
-                    });
-        } catch (RuntimeException unavailable) {
-            return FileDelivery.RETRY;
-        }
-    }
-
     /**
      * Gửi sự kiện cắm/rút USB (POST /api/agent/events)
      */

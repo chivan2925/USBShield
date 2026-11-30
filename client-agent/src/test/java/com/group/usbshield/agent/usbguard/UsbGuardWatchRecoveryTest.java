@@ -100,7 +100,7 @@ class UsbGuardWatchRecoveryTest {
         listener.processWatchLine("event=Insert");
         listener.processWatchLine("target=block");
         listener.processWatchLine("device_rule=block id 0951:1665 hash \"test-hash\" with-interface 08:06:50");
-        verify(sender, times(1)).enqueuePayload(any());
+        verifyNoInteractions(sender);
         verify(notifier, never()).notifyBlockedUsb(any(), any());
     }
 

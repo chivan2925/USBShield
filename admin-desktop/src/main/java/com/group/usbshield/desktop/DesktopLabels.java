@@ -32,7 +32,8 @@ final class DesktopLabels {
             case "DETECTED" -> "Đã phát hiện";
             case "CONNECTED" -> "Đã cắm";
             case "DISCONNECTED" -> "Đã rút";
-            case "POLICY_APPLIED" -> "Áp dụng policy";
+            case "POLICY_APPLIED", "POLICY_ALLOW_APPLIED" -> "Áp dụng Allow";
+            case "POLICY_REVOKE_APPLIED" -> "Áp dụng Revoke";
             case "READY", "HEALTHY", "OK" -> "Hoạt động";
             case "DEGRADED" -> "Suy giảm";
             case "UNAVAILABLE" -> "Không khả dụng";
@@ -63,54 +64,40 @@ final class DesktopLabels {
     }
 
     static String eventType(Event event) {
-        if (event.demoPolicy() == null) return status(event.eventType());
-        return switch (event.demoPolicy().action()) {
-            case ALLOW -> "Áp dụng Allow";
-            case REVOKE -> "Áp dụng Revoke";
-        };
+        if (event.demoPolicy() != null) {
+            return switch (event.demoPolicy().action()) {
+                case ALLOW -> "Áp dụng Allow";
+                case REVOKE -> "Áp dụng Revoke";
+            };
+        }
+        if ("POLICY_APPLIED".equals(event.eventType()) && !"ALLOWED".equals(event.decision())) {
+            return "Đổi trạng thái USB";
+        }
+        return status(event.eventType());
+    }
+
+    static boolean isRevokeConfirmation(Event event) {
+        return "POLICY_REVOKE_APPLIED".equals(event.eventType());
+    }
+
+    static String eventUser(Event event) {
+        String user = event.linuxUsername();
+        return "UNKNOWN".equals(user) ? "Chưa xác định" : user;
     }
 
     static String eventResult(Event event) {
         if ("DISCONNECTED".equals(event.eventType())) return "—";
-        if ("POLICY_APPLIED".equals(event.eventType()) && event.demoPolicy() == null) return "Thành công";
-        return event.demoPolicy() == null ? status(event.decision())
-                : event.demoPolicy().succeeded() ? "Thành công" : "Thất bại";
+        if (event.demoPolicy() != null) return event.demoPolicy().succeeded() ? "Thành công" : "Thất bại";
+        return isPolicyApplication(event) ? "Thành công" : status(event.decision());
+    }
+
+    static boolean isPolicyApplication(Event event) {
+        return "POLICY_APPLIED".equals(event.eventType()) || "POLICY_ALLOW_APPLIED".equals(event.eventType())
+                || isRevokeConfirmation(event);
     }
 
     static String adminOutcome(String outcome) {
         return "FAILED".equals(outcome) ? "Thất bại" : "Thành công";
-    }
-
-    static String fileOperation(String value) {
-        return switch (value) {
-            case "OPEN_READ" -> "Mở để đọc";
-            case "OPEN_WRITE" -> "Mở để ghi";
-            case "CREATE" -> "Tạo";
-            case "DELETE" -> "Xóa";
-            case "RENAME" -> "Đổi tên";
-            case "MODIFY" -> "Sửa";
-            case "COPY" -> "Chép";
-            case "MOVE" -> "Di chuyển";
-            default -> "Chưa xác định";
-        };
-    }
-
-    static String fileDirection(String value) {
-        return switch (value) {
-            case "HOST_TO_USB" -> "Ubuntu → USB";
-            case "USB_TO_HOST" -> "USB → Ubuntu";
-            case "NOT_APPLICABLE" -> "Không áp dụng";
-            default -> "Chưa xác định";
-        };
-    }
-
-    static String filePath(FilePath path) {
-        return path == null ? "Chưa ghi nhận"
-                : ("USB".equals(path.side()) ? "USB: /" : "Ubuntu: /") + path.relativePath();
-    }
-
-    static String fileTransfer(FileEvent event) {
-        return filePath(event.source()) + " → " + filePath(event.destination());
     }
 
     static String usbModel(String vendor, String product) {

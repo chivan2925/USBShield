@@ -145,7 +145,7 @@ class DesktopViewTest {
             fx(() -> { button(view, "Sự kiện USB").fire(); return null; });
             await(() -> !view.lookup("#workspace").isDisabled());
             assertEquals("Sự kiện USB", fx(() -> ((Label) view.lookup("#title")).getText()));
-            assertEquals(java.util.List.of("Tất cả", "ALLOWED", "BLOCKED", "SUCCEEDED"),
+            assertEquals(java.util.List.of("Tất cả", "ALLOWED", "BLOCKED", "DETECTED", "SUCCEEDED"),
                     fx(() -> ((ComboBox<?>) view.lookup("#stateFilter")).getItems()));
             assertEquals(1, fx(() -> ((TableView<?>) view.lookup("#table")).getItems().size()));
             var expectedTo = day.plusDays(1).atStartOfDay(zone).toInstant().minusNanos(1_000);
@@ -318,27 +318,7 @@ class DesktopViewTest {
                     var eventResult = ((TableView<?>) view.lookup("#table")).getColumns().stream()
                             .filter(c -> c.getText().equals("Quyết định / Kết quả")).findFirst().orElseThrow();
                     assertEquals("Thành công", eventResult.getCellData(0));
-                    button(view, "Hoạt động tệp").fire();
-                    return null;
-                });
-                await(() -> !view.lookup("#workspace").isDisabled());
-                fx(() -> {
-                    field(view, "query").setText("/mau/nguon-8.bin");
-                    button(view, "Tìm").fire();
-                    return null;
-                });
-                await(() -> !view.lookup("#workspace").isDisabled());
-                fx(() -> {
-                    view.applyCss();
-                    view.layout();
-                    var table = (TableView<?>) view.lookup("#table");
-                    assertEquals(1, table.getItems().size());
-                    var path = table.getColumns().stream().filter(c -> c.getText().equals("Nguồn → Đích")).findFirst().orElseThrow();
-                    String value = (String) path.getCellData(0);
-                    assertEquals("Ubuntu: /mau/nguon-8.bin → USB: /mau/dich-8.bin", value);
-                    assertTrue(table.lookupAll(".table-cell").stream().filter(javafx.scene.control.TableCell.class::isInstance)
-                            .map(javafx.scene.control.TableCell.class::cast).anyMatch(cell ->
-                                    value.equals(cell.getText()) && cell.getTooltip() != null && value.equals(cell.getTooltip().getText())));
+                    assertFalse(hasButton(view, "Hoạt động tệp"));
                     return null;
                 });
             } finally {
@@ -442,27 +422,63 @@ class DesktopViewTest {
                 .map(javafx.scene.control.TableRow.class::cast).filter(r -> r.getIndex() == 0).findFirst().orElseThrow();
     }
 
-    @Test void fileActivityRendersUnknownResultAndPagesAtTheMinimumWindowSize() throws Exception {
+    @Test void liveUsbEventsShowVerifiedRevokeAndItsRequesterWithinAWorkstation() throws Exception {
         try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
              var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
             var requests = new CopyOnWriteArrayList<String>();
             fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/events", exchange -> {
+                requests.add("GET " + exchange.getRequestURI());
+                LocalHttpsFixture.respond(exchange, 200, """
+                        {"content":[
+                          {"id":4,"endpointId":"EP-TEST","eventType":"POLICY_REVOKE_APPLIED","decision":"BLOCKED","linuxUsername":"usbdev","revokeRequestedBy":"test-admin"},
+                          {"id":3,"endpointId":"EP-TEST","eventType":"POLICY_REVOKE_APPLIED","decision":"BLOCKED","linuxUsername":"UNKNOWN","revokeRequestedBy":"test-admin"},
+                          {"id":2,"endpointId":"EP-TEST","eventType":"POLICY_ALLOW_APPLIED","decision":"ALLOWED","linuxUsername":"usbdev"},
+                          {"id":1,"endpointId":"EP-TEST","eventType":"DISCONNECTED","decision":"BLOCKED"}
+                        ],"page":0,"size":15,"totalElements":4,"totalPages":1}
+                        """);
+            });
             fixture.server.start();
             var view = signIn(controller, 970, 650);
-            fx(() -> { button(view, "Hoạt động tệp").fire(); return null; });
-            await(() -> !view.lookup("#workspace").isDisabled());
             fx(() -> {
-                var table = (TableView<?>) view.lookup("#table");
-                assertEquals("Kết quả", view.lookup("#stateFilter").getAccessibleText());
-                assertEquals(1, table.getItems().size());
-                assertEquals("Chưa xác định kết quả", table.getColumns().getLast().getCellData(0));
-                assertFalse(view.lookup("#next").isDisabled());
-                button(view, "Trang sau").fire();
+                assertFalse(hasButton(view, "Hoạt động tệp"));
+                button(view, "Máy trạm").fire();
                 return null;
             });
             await(() -> !view.lookup("#workspace").isDisabled());
-            assertTrue(requests.stream().anyMatch(request -> request.startsWith("GET /api/admin/file-activity?")
-                    && request.contains("page=1") && request.contains("size=15")));
+            fx(() -> { openFirstRow(view); return null; });
+            await(() -> !view.lookup("#workspace").isDisabled() && view.lookup("#scopeHeader").isVisible());
+            fx(() -> {
+                var scope = (Parent) view.lookup("#scopeHeader");
+                assertFalse(hasButton(scope, "Hoạt động tệp"));
+                button(scope, "Sự kiện USB").fire();
+                return null;
+            });
+            await(() -> !view.lookup("#workspace").isDisabled());
+            fx(() -> {
+                var table = (TableView<?>) view.lookup("#table");
+                var kind = table.getColumns().stream().filter(c -> c.getText().equals("Sự kiện")).findFirst().orElseThrow();
+                var result = table.getColumns().stream().filter(c -> c.getText().equals("Quyết định / Kết quả"))
+                        .findFirst().orElseThrow();
+                var actor = table.getColumns().stream().filter(c -> c.getText().equals("Người dùng")).findFirst().orElseThrow();
+                assertEquals(4, table.getItems().size());
+                assertEquals("Áp dụng Revoke", kind.getCellData(0));
+                assertEquals("Áp dụng Revoke", kind.getCellData(1));
+                assertEquals("Áp dụng Allow", kind.getCellData(2));
+                assertEquals("usbdev", actor.getCellData(0));
+                assertEquals("Chưa xác định", actor.getCellData(1));
+                assertEquals("usbdev", actor.getCellData(2));
+                for (int row = 0; row < 3; row++) assertEquals("Thành công", result.getCellData(row));
+                assertEquals("—", result.getCellData(3));
+                var filter = (ComboBox<?>) view.lookup("#eventType");
+                assertTrue(filter.getItems().contains("POLICY_ALLOW_APPLIED"));
+                filter.getSelectionModel().select(filter.getItems().indexOf("POLICY_REVOKE_APPLIED"));
+                button(view, "Tìm").fire();
+                return null;
+            });
+            await(() -> !view.lookup("#workspace").isDisabled());
+            assertTrue(requests.stream().anyMatch(request -> request.startsWith("GET /api/admin/events?")
+                    && request.contains("endpointId=EP-TEST") && request.contains("eventType=POLICY_REVOKE_APPLIED")));
         }
     }
 

@@ -1,6 +1,43 @@
 #!/bin/bash
 set -e
 
+safe_service_identity() {
+    local name="$1" account group accounts groups credentials
+    local uid primary_gid shell gid members password min_uid min_gid
+    account="$(getent passwd "$name")" || [ "$?" -eq 2 ] || return 1
+    group="$(getent group "$name")" || [ "$?" -eq 2 ] || return 1
+    if [ -z "$group" ]; then
+        [ -z "$account" ]
+        return
+    fi
+
+    min_uid="$(awk '$1 == "UID_MIN" {value=$2} END {print value ? value : 1000}' /etc/login.defs)" || return 1
+    min_gid="$(awk '$1 == "GID_MIN" {value=$2} END {print value ? value : 1000}' /etc/login.defs)" || return 1
+    IFS=: read -r _ _ gid members <<< "$group"
+    [[ "$gid" =~ ^[1-9][0-9]*$ && "$min_gid" =~ ^[1-9][0-9]*$ && "$gid" -lt "$min_gid" ]] || return 1
+    [[ -z "$members" || "$members" == "$name" ]] || return 1
+    accounts="$(getent passwd)" || return 1
+    groups="$(getent group)" || return 1
+    awk -F: -v name="$name" -v gid="$gid" '$1 != name && $3 == gid {exit 1}' <<< "$groups" || return 1
+    awk -F: -v name="$name" -v gid="$gid" '$1 != name && $4 == gid {exit 1}' <<< "$accounts" || return 1
+    [ -n "$account" ] || return 0
+
+    IFS=: read -r _ _ uid primary_gid _ _ shell <<< "$account"
+    [[ "$uid" =~ ^[1-9][0-9]*$ && "$min_uid" =~ ^[1-9][0-9]*$ && "$uid" -lt "$min_uid"
+        && "$primary_gid" == "$gid" && "$shell" == /usr/sbin/nologin ]] || return 1
+    awk -F: -v name="$name" -v uid="$uid" '$1 != name && $3 == uid {exit 1}' <<< "$accounts" || return 1
+    credentials="$(getent shadow "$name")" || return 1
+    IFS=: read -r _ password _ <<< "$credentials"
+    [[ "$password" == '!'* || "$password" == '*'* ]]
+}
+
+for service_identity in usbshield usbshield-revoke; do
+    if ! safe_service_identity "$service_identity"; then
+        echo "ERROR: Reserved USBShield service identity '$service_identity' is unsafe or conflicts with an existing account or group." >&2
+        exit 1
+    fi
+done
+
 if ! getent group usbshield >/dev/null; then
     groupadd --system usbshield
 fi
@@ -166,10 +203,32 @@ if (( (16#$acl_dir_mode & 8#0022) != 0 )); then
     exit 1
 fi
 
+# A stock Noble USBGuard install can create one broad legacy group ACL.
+# Accept only those exact bytes and archive them before the daemon restarts.
+stock_plugdev() {
+    [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -c '%u:%a:%h' "$1")" = '0:600:1' ] &&
+        cmp -s "$1" <(printf 'Devices=list,modify,listen\nPolicy=list\nExceptions=listen\n')
+}
+
+legacy_acl="$ipc_acl_dir/:plugdev"
+legacy_pending=/etc/usbguard/.usbshield-plugdev.pending
+legacy_backup=/etc/usbguard/.usbshield-plugdev.retired
+migrate_plugdev=0
+if [ -e "$legacy_pending" ] || [ -L "$legacy_pending" ]; then
+    if ! stock_plugdev "$legacy_pending" || [ -e "$legacy_acl" ] || [ -L "$legacy_acl" ]; then
+        echo 'ERROR: Conflicting legacy USBGuard ACL retirement state; inspect manually.' >&2
+        exit 1
+    fi
+    migrate_plugdev=1
+elif stock_plugdev "$legacy_acl"; then
+    migrate_plugdev=1
+fi
+
 # Reject separately configured mutation access rather than silently changing another administrator's ACL.
 for acl in "$ipc_acl_dir"/*; do
     [ -e "$acl" ] || [ -L "$acl" ] || continue
     case "${acl##*/}" in usbshield|usbshield-revoke) continue ;; esac
+    if [ "$acl" = "$legacy_acl" ] && [ "$migrate_plugdev" -eq 1 ]; then continue; fi
     if [ -L "$acl" ] || [ ! -f "$acl" ] || [ "$(stat -c '%u' "$acl")" != 0 ]; then
         echo "ERROR: USBGuard ACL ${acl##*/} is unsafe." >&2
         exit 1
@@ -183,13 +242,16 @@ for acl in "$ipc_acl_dir"/*; do
         exit 1
     fi
 done
-if ! awk -F= '
+if ! awk -F= -v migrate="$migrate_plugdev" '
     /^[[:space:]]*IPCAllowed(Users|Groups)[[:space:]]*=/ {
+        if ($1 ~ /IPCAllowedGroups/) groups++
+        if ($0 == "IPCAllowedGroups=root plugdev" && migrate == 1) { stock++; next }
         value=$2
         sub(/#.*/, "", value)
         gsub(/^[[:space:]]+|[[:space:]]+$/, "", value)
-        if (value != "" && value != "root") exit 1
+        if (value != "" && value != "root") bad=1
     }
+    END { exit (bad || (stock && groups != 1)) }
 ' "$USBGUARD_CONF"; then
     echo 'ERROR: Review legacy broad USBGuard IPCAllowedUsers/Groups before installation.' >&2
     exit 1
@@ -240,6 +302,53 @@ if ! /usr/libexec/usbshield/usbshield-boot-policy --check; then
     echo 'ERROR: USBGuard boot policy does not match the supported base rules and configuration.' >&2
     exit 1
 fi
+if [ "$migrate_plugdev" -eq 1 ]; then
+    conf_dir="${USBGUARD_CONF%/*}"
+    if [ -L "$conf_dir" ] || [ "$(stat -c '%u' "$conf_dir")" != 0 ] ||
+            (( (16#$(stat -c '%f' "$conf_dir") & 8#0022) != 0 )) ||
+            [ -e "$legacy_backup" ] || [ -L "$legacy_backup" ]; then
+        echo 'ERROR: Cannot safely archive the stock USBGuard ACL; inspect manually.' >&2
+        exit 1
+    fi
+    if systemctl is-active --quiet usbguard.service &&
+            ! /usr/libexec/usbshield/usbshield-boot-policy --check-no-allowed-storage; then
+        echo 'ERROR: Safely detach allowed USB storage before retiring the stock USBGuard ACL, then retry deployment.' >&2
+        exit 1
+    fi
+    if [ ! -e "$legacy_pending" ]; then
+        mv -T -- "$legacy_acl" "$legacy_pending"
+    fi
+    if grep -qx 'IPCAllowedGroups=root plugdev' "$USBGUARD_CONF"; then
+        conf_backup="$conf_dir/.usbshield-plugdev-daemon.conf"
+        if [ -L "$USBGUARD_CONF" ] || [ "$(stat -c '%u:%h' "$USBGUARD_CONF")" != '0:1' ] ||
+                (( (16#$(stat -c '%f' "$USBGUARD_CONF") & 8#0022) != 0 )); then
+            echo 'ERROR: Unsafe USBGuard daemon configuration; inspect manually.' >&2
+            exit 1
+        fi
+        if [ -e "$conf_backup" ] || [ -L "$conf_backup" ]; then
+            if [ -L "$conf_backup" ] || [ ! -f "$conf_backup" ] ||
+                    [ "$(stat -c '%u:%a:%h' "$conf_backup")" != '0:600:1' ] ||
+                    ! cmp -s "$USBGUARD_CONF" "$conf_backup"; then
+                echo 'ERROR: Conflicting USBGuard daemon configuration backup; inspect manually.' >&2
+                exit 1
+            fi
+        else
+            install -o root -g root -m 0600 "$USBGUARD_CONF" "$conf_backup"
+        fi
+        sed -i 's/^IPCAllowedGroups=root plugdev$/IPCAllowedGroups=root/' "$USBGUARD_CONF"
+    fi
+    usbguard_acl_updated=1
+fi
+# An older package's prerm stops its collector before unpack. Clear the old
+# enable link once its vendor unit is gone, and leave local overrides alone.
+if [ "${1:-}" = configure ] && [ -n "${2:-}" ]; then
+    retired_monitor=/etc/systemd/system/usbshield-agent.service.wants/usbshield-file-activity.service
+    case "$(readlink -- "$retired_monitor" 2>/dev/null || true)" in
+        /usr/lib/systemd/system/usbshield-file-activity.service|/lib/systemd/system/usbshield-file-activity.service)
+            rm -f -- "$retired_monitor"
+            ;;
+    esac
+fi
 systemctl daemon-reload
 if systemctl is-enabled usbguard.service >/dev/null 2>&1 || systemctl enable usbguard.service; then
     if [ "$usbguard_conf_updated" -eq 1 ] || [ "$usbguard_acl_updated" -eq 1 ] ||
@@ -278,6 +387,10 @@ if ! /usr/libexec/usbshield/usbshield-revoke-check; then
     echo 'ERROR: Revoke helper requires the verified Ubuntu 24.04 amd64 USBGuard backend. See the setup guide.' >&2
     exit 1
 fi
+if [ "$migrate_plugdev" -eq 1 ]; then
+    mv -T -- "$legacy_pending" "$legacy_backup"
+    echo 'Retired the stock Ubuntu :plugdev USBGuard ACL.'
+fi
 systemctl enable --now usbshield-revoke.socket
 
 if [ ! -f /etc/usbshield-agent/agent.env ]; then
@@ -300,12 +413,5 @@ if [ "$ready" -ne 1 ]; then
     exit 1
 fi
 echo 'USBShield Agent is running. Central enrollment is checked separately.'
-
-if [ -f /etc/usbshield-agent/file-monitor.json ] &&
-        systemctl is-enabled --quiet usbshield-file-activity.service 2>/dev/null; then
-    if ! systemctl start usbshield-file-activity.service; then
-        echo "WARNING: optional USBShield file monitoring could not start; inspect its service status." >&2
-    fi
-fi
 
 exit 0

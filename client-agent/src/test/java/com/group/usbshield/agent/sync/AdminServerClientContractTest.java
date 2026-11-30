@@ -30,26 +30,8 @@ class AdminServerClientContractTest {
     private MockRestServiceServer mockServer;
     private ObjectMapper objectMapper;
 
-    @Test void fileActivityRetainsTheSequenceAcrossRetryAndUsesTheInventoryRoute() throws Exception {
-        var event = objectMapper.createObjectNode().put("operation", "OPEN_READ");
-        for (var status : List.of(HttpStatus.SERVICE_UNAVAILABLE, HttpStatus.CONFLICT, HttpStatus.NO_CONTENT)) {
-            mockServer.expect(requestTo("http://localhost:8080/api/agent/file-activity"))
-                    .andExpect(method(HttpMethod.POST)).andExpect(header("X-USBShield-Protocol", "2"))
-                    .andExpect(header("X-Endpoint-Id", "EP-TEST-001")).andExpect(header("X-Agent-Token", "fixture-token"))
-                    .andExpect(header("X-File-Activity-Sequence", "27"))
-                    .andExpect(content().json(event.toString())).andRespond(withStatus(status));
-        }
-        mockServer.expect(requestTo("http://localhost:8080/api/agent/file-monitor-state"))
-                .andExpect(method(HttpMethod.POST)).andRespond(withStatus(HttpStatus.NO_CONTENT));
-        assertEquals(AdminServerClient.FileDelivery.RETRY, client.sendFileObservation("EP-TEST-001", "fixture-token", 27, event, false));
-        assertEquals(AdminServerClient.FileDelivery.REJECTED, client.sendFileObservation("EP-TEST-001", "fixture-token", 27, event, false));
-        assertEquals(AdminServerClient.FileDelivery.ACKNOWLEDGED, client.sendFileObservation("EP-TEST-001", "fixture-token", 27, event, false));
-        assertEquals(AdminServerClient.FileDelivery.ACKNOWLEDGED, client.sendFileObservation("EP-TEST-001", "fixture-token", 28, event, true));
-        mockServer.verify();
-    }
-
     @Test void reportEnforcementPostsExactReceiptAndKeepsRetryableFailures() throws Exception {
-        var report = new EnforcementReport(UUID.randomUUID(), 13, UUID.randomUUID(), 4, CONFIRMED, 2, 2, null);
+        var report = new EnforcementReport(UUID.randomUUID(), 13, UUID.randomUUID(), 4, CONFIRMED, 2, 2, null, "usbdev");
         var results = List.of(HttpStatus.NO_CONTENT, HttpStatus.CONFLICT, HttpStatus.GONE, HttpStatus.SERVICE_UNAVAILABLE);
         for (var result : results) {
             mockServer.expect(requestTo("http://localhost:8080/api/agent/policy/enforcement"))

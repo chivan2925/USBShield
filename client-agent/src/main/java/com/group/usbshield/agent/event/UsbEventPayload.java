@@ -24,6 +24,6 @@ public class UsbEventPayload {
     private String seat;
     private Map<String, Object> device;
     private String eventType; // CONNECTED, DISCONNECTED
-    private String decision;  // ALLOWED, BLOCKED
+    private String decision;  // ALLOWED, BLOCKED, or DETECTED for an unresolved insertion
     private Instant occurredAt;
 }

@@ -134,6 +134,7 @@ class UsbGuardWatchResilienceTest {
         listener.processWatchLine("device_rule=block id 0951:1665 hash \"hash-14\" with-interface 08:06:50");
         verifyNoInteractions(sender);
         presence(14, "Insert");
+        applied(14);
         verify(sender).enqueuePayload(any());
     }
 
@@ -141,6 +142,7 @@ class UsbGuardWatchResilienceTest {
     void boundedDedupStateUnderLargeNumberOfDifferentDevices() {
         for (int i = 0; i < 1100; i++) {
             presence(1000 + i, "Insert");
+            applied(1000 + i);
         }
         verify(sender, times(1100)).enqueuePayload(any());
         assertTrue(listener.trackedRecentEventCount() <= 1024);

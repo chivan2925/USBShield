@@ -4,11 +4,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
+import java.io.DataInputStream;
 import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
+import java.nio.channels.Channels;
 import java.nio.channels.ServerSocketChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Linux inode/peer probes; no root, privileged ACL, or GUI session required. */
@@ -44,5 +48,24 @@ class NotifierStaleSocketRecoveryTest {
         Files.createSymbolicLink(link, regular);
         assertThrows(Exception.class, () -> DesktopNotificationClient.recoverStaleSocket(link, uid()));
         assertTrue(Files.isSymbolicLink(link));
+    }
+
+    @Test void boundedPublisherKeepsFrameCompatibleWithTheUnixListener() throws Exception {
+        Path socket = dir.resolve("notice.sock");
+        long target = uid();
+        String owner = Files.getOwner(dir).getName();
+        var notice = new UsbBlockNotification(target, owner, "fixture-usb", "USB bị chặn", "Thiết bị thử", Instant.EPOCH);
+        try (var listener = ServerSocketChannel.open(StandardProtocolFamily.UNIX)) {
+            listener.bind(UnixDomainSocketAddress.of(socket));
+            assertTimeoutPreemptively(Duration.ofSeconds(3), () -> {
+                assertEquals(ClientNotificationPublisher.Delivery.DELIVERED,
+                        UnixSocketNotificationPublisher.send(socket, owner, notice));
+                try (var channel = listener.accept(); var input = new DataInputStream(Channels.newInputStream(channel))) {
+                    assertEquals(target, input.readLong());
+                    assertEquals(notice.title(), input.readUTF());
+                    assertEquals(notice.body(), input.readUTF());
+                }
+            });
+        }
     }
 }

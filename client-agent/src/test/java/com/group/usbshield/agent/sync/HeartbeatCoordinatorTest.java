@@ -34,7 +34,7 @@ class HeartbeatCoordinatorTest {
         adminServerClient = mock(AdminServerClient.class);
         policySyncService = mock(PolicySyncService.class);
         eventSenderService = mock(EventSenderService.class);
-        when(policySyncService.syncPolicy(any(), anyLong())).thenReturn(true);
+        when(policySyncService.syncPolicy(any(), anyLong(), nullable(String.class))).thenReturn(true);
 
         coordinator = new HeartbeatCoordinator(
                 endpointManager,
@@ -52,13 +52,15 @@ class HeartbeatCoordinatorTest {
         coordinator.performHeartbeatCycle();
 
         verify(adminServerClient, never()).sendHeartbeat(any(), any());
-        verify(policySyncService, never()).syncPolicy(any(), anyLong());
+        verify(policySyncService, never()).syncPolicy(any(), anyLong(), nullable(String.class));
         verify(eventSenderService, never()).requestOutboxDrain();
     }
 
     @Test
     @DisplayName("performHeartbeatCycle triggers policy sync when server policy version is newer")
     void triggerSyncOnNewerServerVersion() {
+        coordinator = new HeartbeatCoordinator(endpointManager, adminServerClient, policySyncService, eventSenderService,
+                () -> com.group.usbshield.agent.session.ActiveUserInfo.resolved("usbdev", 1000L, "4", "wayland", "seat0"), null);
         EndpointRegistration reg = EndpointRegistration.builder()
                 .endpointId("EP-01")
                 .agentToken("tok-01")
@@ -77,7 +79,7 @@ class HeartbeatCoordinatorTest {
 
         coordinator.performHeartbeatCycle();
 
-        verify(policySyncService, times(1)).syncPolicy(reg, 2L);
+        verify(policySyncService, times(1)).syncPolicy(reg, 2L, "usbdev");
         verify(eventSenderService, times(1)).requestOutboxDrain();
     }
 
@@ -106,7 +108,7 @@ class HeartbeatCoordinatorTest {
                 executor.submit(heartbeat::performHeartbeatCycle).get(3, TimeUnit.SECONDS);
                 assertTrue(entered.await(3, TimeUnit.SECONDS));
                 executor.submit(heartbeat::performHeartbeatCycle).get(3, TimeUnit.SECONDS);
-                verify(policySyncService).syncPolicy(registration, 3L);
+                verify(policySyncService).syncPolicy(registration, 3L, null);
             } finally {
                 release.countDown();
                 events.stopTransportWorker();
@@ -135,9 +137,9 @@ class HeartbeatCoordinatorTest {
 
         coordinator.performHeartbeatCycle();
 
-        verify(policySyncService).syncPolicy(reg, 3L);
+        verify(policySyncService).syncPolicy(reg, 3L, null);
         coordinator.performHeartbeatCycle();
-        verify(policySyncService, times(1)).syncPolicy(reg, 3L);
+        verify(policySyncService, times(1)).syncPolicy(reg, 3L, null);
         verify(eventSenderService, times(2)).requestOutboxDrain();
     }
 
@@ -155,11 +157,11 @@ class HeartbeatCoordinatorTest {
 
         coordinator.performHeartbeatCycle();
         coordinator.performHeartbeatCycle();
-        verify(policySyncService, times(1)).syncPolicy(reg, 4L);
+        verify(policySyncService, times(1)).syncPolicy(reg, 4L, null);
         clock.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(15));
         coordinator.performHeartbeatCycle();
 
-        verify(policySyncService, times(2)).syncPolicy(reg, 4L);
+        verify(policySyncService, times(2)).syncPolicy(reg, 4L, null);
         verify(adminServerClient, never()).acknowledgePolicy(any(), any(), any());
         verify(eventSenderService, times(3)).requestOutboxDrain();
     }
@@ -176,14 +178,14 @@ class HeartbeatCoordinatorTest {
         var first = Optional.of(HeartbeatResponse.builder().serverPolicyVersion(5L).build());
         var second = Optional.of(HeartbeatResponse.builder().serverPolicyVersion(6L).build());
         when(adminServerClient.sendHeartbeat(any(), eq("tok-01"))).thenReturn(first, first, second);
-        when(policySyncService.syncPolicy(reg, 5L)).thenReturn(false);
+        when(policySyncService.syncPolicy(reg, 5L, null)).thenReturn(false);
 
         coordinator.performHeartbeatCycle();
         coordinator.performHeartbeatCycle();
         coordinator.performHeartbeatCycle();
 
-        verify(policySyncService).syncPolicy(reg, 5L);
-        verify(policySyncService).syncPolicy(reg, 6L);
+        verify(policySyncService).syncPolicy(reg, 5L, null);
+        verify(policySyncService).syncPolicy(reg, 6L, null);
         verify(adminServerClient, never()).acknowledgePolicy(any(), any(), any());
     }
 
@@ -199,15 +201,15 @@ class HeartbeatCoordinatorTest {
         var newest = Optional.of(HeartbeatResponse.builder().serverPolicyVersion(6L).build());
         var stale = Optional.of(HeartbeatResponse.builder().serverPolicyVersion(5L).build());
         when(adminServerClient.sendHeartbeat(any(), eq("tok-01"))).thenReturn(newest, stale, newest);
-        when(policySyncService.syncPolicy(reg, 6L)).thenReturn(false, true);
+        when(policySyncService.syncPolicy(reg, 6L, null)).thenReturn(false, true);
 
         coordinator.performHeartbeatCycle();
         clock.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(15));
         coordinator.performHeartbeatCycle();
         coordinator.performHeartbeatCycle();
 
-        verify(policySyncService, never()).syncPolicy(reg, 5L);
-        verify(policySyncService, times(2)).syncPolicy(reg, 6L);
+        verify(policySyncService, never()).syncPolicy(reg, 5L, null);
+        verify(policySyncService, times(2)).syncPolicy(reg, 6L, null);
         verify(eventSenderService, times(3)).requestOutboxDrain();
     }
 
@@ -220,7 +222,7 @@ class HeartbeatCoordinatorTest {
         when(endpointManager.getCurrentRegistration()).thenReturn(reg);
         when(adminServerClient.sendHeartbeat(any(), eq("tok-01"))).thenReturn(Optional.of(
                 HeartbeatResponse.builder().serverPolicyVersion(4L).build()));
-        when(policySyncService.syncPolicy(reg, 4L)).thenReturn(false);
+        when(policySyncService.syncPolicy(reg, 4L, null)).thenReturn(false);
 
         coordinator.performHeartbeatCycle();
 
@@ -243,7 +245,7 @@ class HeartbeatCoordinatorTest {
 
         assertDoesNotThrow(() -> coordinator.performHeartbeatCycle());
 
-        verify(policySyncService, never()).syncPolicy(any(), anyLong());
+        verify(policySyncService, never()).syncPolicy(any(), anyLong(), nullable(String.class));
         verify(eventSenderService, never()).requestOutboxDrain();
     }
     @Test

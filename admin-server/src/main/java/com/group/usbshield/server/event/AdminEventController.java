@@ -17,12 +17,15 @@ import org.springframework.web.server.ResponseStatusException;
 import java.time.Instant;
 import java.util.*;
 import static org.springframework.http.HttpStatus.*;
+import static com.group.usbshield.server.event.UsbEvent.POLICY_APPLIED;
+import static com.group.usbshield.server.event.UsbEvent.POLICY_ALLOW_APPLIED;
+import static com.group.usbshield.server.event.UsbEvent.POLICY_REVOKE_APPLIED;
 @RestController @RequestMapping("/api/admin/events") @RequiredArgsConstructor
 public class AdminEventController {
     private final UsbEventRepository events;
     private final UsbDeviceRepository devices;
     private final EndpointRepository endpoints;
-    public record EventResponse(Long id,String endpointId,String hostname,String linuxUsername,Long linuxUid,String sessionId,String sessionType,String seat,Long usbDeviceId,AgentUsbDeviceDto device,String eventType,String decision,String decisionReason,Instant occurredAt,Instant receivedAt){}
+    public record EventResponse(Long id,String endpointId,String hostname,String linuxUsername,Long linuxUid,String sessionId,String sessionType,String seat,Long usbDeviceId,AgentUsbDeviceDto device,String eventType,String decision,String decisionReason,Instant occurredAt,Instant receivedAt,String revokeRequestedBy){}
     public record EventPage(List<EventResponse> content,int page,int size,long totalElements,int totalPages){}
     private static AgentUsbDeviceDto deviceDto(UsbDevice d) {
         return AgentUsbDeviceDto.builder().vendorId(d.getVendorId()).productId(d.getProductId())
@@ -38,7 +41,7 @@ public class AdminEventController {
             e.getLinuxUid(), e.getSessionId(), e.getSessionType(), e.getSeat(),
             e.getUsbDeviceId(), d == null ? null : deviceDto(d), e.getEventType(),
             e.getDecision(), "BLOCKED".equals(e.getDecision()) ? "USB_POLICY_BLOCKED" : null,
-            e.getOccurredAt(), e.getReceivedAt());
+            e.getOccurredAt(), e.getReceivedAt(), e.getRevokeRequestedBy());
     }
 
     // Batch metadata on one page: O(1) extra queries, not one lookup per event.
@@ -68,24 +71,24 @@ public class AdminEventController {
         @RequestParam(required=false) String outcome){
         if (page < 0 || page > 100_000 || size < 1 || size > 100 ||
                 (from != null && to != null && from.isAfter(to)) ||
-                (decision != null && !Set.of("ALLOWED", "BLOCKED").contains(decision)) ||
-                (outcome != null && !Set.of("ALLOWED", "BLOCKED", "SUCCEEDED").contains(outcome)) ||
-                (eventType != null && !Set.of("CONNECTED", "DISCONNECTED", "POLICY_APPLIED").contains(eventType)) ||
+                (decision != null && !Set.of("ALLOWED", "BLOCKED", "DETECTED").contains(decision)) ||
+                (outcome != null && !Set.of("ALLOWED", "BLOCKED", "DETECTED", "SUCCEEDED").contains(outcome)) ||
+                (eventType != null && !Set.of("CONNECTED", "DISCONNECTED", POLICY_APPLIED, POLICY_ALLOW_APPLIED, POLICY_REVOKE_APPLIED).contains(eventType)) ||
                 exceedsFilterLimit(endpointId, 100) || exceedsFilterLimit(linuxUsername, 100) ||
                 exceedsFilterLimit(endpoint, 200) || exceedsFilterLimit(device, 200) ||
                 exceedsFilterLimit(username, 200) || exceedsFilterLimit(q, 200)) {
             throw new ResponseStatusException(BAD_REQUEST, "Invalid query range, enum or filter length");
         }
-        var result=events.findAll((root,query,cb)->{
+        var result=events.findAll(UsbEventRepository.visibleToAdmins(admin.workspaceId()).and((root,query,cb)->{
             List<Predicate> p=new ArrayList<>();
-            p.add(cb.equal(root.get("workspaceId"), admin.workspaceId()));
             if(endpointId!=null)p.add(cb.equal(root.get("endpointId"),endpointId));
             if(linuxUsername!=null)p.add(cb.equal(root.get("linuxUsername"),linuxUsername));
-            if(username!=null && !username.isBlank())
+            if(username!=null && !username.isBlank()) {
                 p.add(cb.like(cb.lower(root.get("linuxUsername")), containsPattern(username), '\\'));
+            }
             if(decision!=null)p.add(cb.equal(root.get("decision"),decision));
             if (outcome != null) {
-                p.add("SUCCEEDED".equals(outcome) ? cb.equal(root.get("eventType"), "POLICY_APPLIED")
+                p.add("SUCCEEDED".equals(outcome) ? root.get("eventType").in(POLICY_ALLOW_APPLIED, POLICY_REVOKE_APPLIED)
                         : cb.and(cb.equal(root.get("eventType"), "CONNECTED"), cb.equal(root.get("decision"), outcome)));
             }
             if(eventType!=null)p.add(cb.equal(root.get("eventType"),eventType));
@@ -98,19 +101,32 @@ public class AdminEventController {
             }
             if (q != null && !q.isBlank()) {
                 String pattern = containsPattern(q);
-                var kindLabel = cb.<String, String>selectCase(root.get("eventType"))
-                        .when("CONNECTED", "đã cắm").when("DISCONNECTED", "đã rút")
-                        .when("POLICY_APPLIED", "áp dụng policy").otherwise("");
+                var applied = cb.equal(root.get("eventType"), POLICY_ALLOW_APPLIED);
+                var kindLabel = cb.<String>selectCase()
+                        .when(cb.equal(root.get("eventType"), "CONNECTED"), "đã cắm")
+                        .when(cb.equal(root.get("eventType"), "DISCONNECTED"), "đã rút")
+                        .when(cb.equal(root.get("eventType"), POLICY_REVOKE_APPLIED), "áp dụng revoke")
+                        .when(applied, "áp dụng allow")
+                        .otherwise("");
                 p.add(cb.or(workstationMatch(root, query, cb, admin.workspaceId(), pattern),
                         deviceMatch(root, query, cb, admin.workspaceId(), q, pattern),
-                        cb.like(cb.lower(root.get("linuxUsername")), pattern, '\\'),
-                        cb.like(cb.lower(root.get("eventType")), pattern, '\\'), cb.like(kindLabel, pattern, '\\')));
+                        userMatch(root, cb, pattern),
+                        cb.like(cb.lower(root.get("eventType")), pattern, '\\'), cb.like(kindLabel, pattern, '\\'),
+                        cb.and(applied, cb.like(cb.literal("áp dụng policy"), pattern, '\\'))));
             }
             if(from!=null)p.add(cb.greaterThanOrEqualTo(root.get("occurredAt"),from));
             if(to!=null)p.add(cb.lessThanOrEqualTo(root.get("occurredAt"),to));
             return cb.and(p.toArray(Predicate[]::new));
-        },PageRequest.of(page,size,Sort.by(Sort.Direction.DESC,"occurredAt","ingestOrder")));
+        }),PageRequest.of(page,size,Sort.by(Sort.Direction.DESC,"occurredAt","ingestOrder")));
         return new EventPage(views(admin.workspaceId(), result.getContent()),page,size,result.getTotalElements(),result.getTotalPages());
+    }
+
+    private static Predicate userMatch(Root<UsbEvent> root, CriteriaBuilder cb, String pattern) {
+        var linuxUser = root.<String>get("linuxUsername");
+        var displayedUser = cb.<String>selectCase()
+                .when(cb.equal(linuxUser, "UNKNOWN"), "Chưa xác định")
+                .otherwise(linuxUser);
+        return cb.like(cb.lower(displayedUser), pattern, '\\');
     }
 
     private static Predicate workstationMatch(Root<UsbEvent> root, CriteriaQuery<?> query, CriteriaBuilder cb,
@@ -154,7 +170,9 @@ public class AdminEventController {
     }
     @Transactional(readOnly = true)
     @GetMapping("/{id}") public EventResponse detail(@AuthenticationPrincipal AdminIdentity admin, @PathVariable Long id){
-        return views(admin.workspaceId(), List.of(events.findByWorkspaceIdAndId(admin.workspaceId(), id).orElseThrow(() ->
+        var visible = UsbEventRepository.visibleToAdmins(admin.workspaceId());
+        return views(admin.workspaceId(), List.of(events.findOne(visible.and((root, query, cb) ->
+                cb.equal(root.get("id"), id))).orElseThrow(() ->
             new ResponseStatusException(NOT_FOUND, "Event not found")))).get(0);
     }
 }

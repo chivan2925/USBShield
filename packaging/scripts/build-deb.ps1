@@ -93,8 +93,6 @@ $data = @(
     @{ Src='packaging/agent-deb/etc/usbshield-agent/application.yml'; Path='etc/usbshield-agent/application.yml'; Mode='0640'; Text=$true },
     @{ Src='packaging/usbguard/rules-v0.1.conf'; Path='etc/usbshield-agent/rules-v0.1.conf'; Mode='0644'; Text=$true },
     @{ Src='packaging/systemd/usbshield-agent.service'; Path='usr/lib/systemd/system/usbshield-agent.service'; Mode='0644'; Text=$true },
-    @{ Src='packaging/systemd/usbshield-file-activity.service'; Path='usr/lib/systemd/system/usbshield-file-activity.service'; Mode='0644'; Text=$true },
-    @{ Src='packaging/file-monitor/collector.py'; Path='opt/usbshield-agent/file-monitor.py'; Mode='0644'; Text=$true },
     @{ Src='packaging/revoke-helper/usbshield-revoke-check.sh'; Path='usr/libexec/usbshield/usbshield-revoke-check'; Mode='0755'; Text=$true },
     @{ Src='packaging/revoke-helper/usbshield-revoke.acl'; Path='usr/libexec/usbshield/usbshield-revoke.acl'; Mode='0644'; Text=$true },
     @{ Src='packaging/revoke-helper/usbshield-revoke@.service'; Path='usr/lib/systemd/system/usbshield-revoke@.service'; Mode='0644'; Text=$true },

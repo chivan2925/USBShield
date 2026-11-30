@@ -23,8 +23,6 @@ interface DesktopBackend extends AutoCloseable {
     Page<Event> events(int page, Map<String, String> filters) throws IOException, InterruptedException;
     Event event(long id) throws IOException, InterruptedException;
     Page<Audit> audit(int page) throws IOException, InterruptedException;
-    ActivityPage fileActivity(int page, Map<String, String> filters) throws IOException, InterruptedException;
-    FileMonitor fileMonitor(String endpointId) throws IOException, InterruptedException;
     void allow(String endpoint, long device, String reason, long revision, UUID operation) throws IOException, InterruptedException;
     void revoke(String endpoint, long rule, String reason, long revision, UUID operation) throws IOException, InterruptedException;
     Slot allocateSlot(UUID installation, String hostname) throws IOException, InterruptedException;

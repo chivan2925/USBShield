@@ -23,6 +23,7 @@ public class EndpointPolicyService {
     private final RevokeObligations revocations;
     private final WorkspaceAudit audit;
     private final PolicyCommandReceipts receipts;
+    private final AllowApplicationEvents allowApplications;
     public record AllowRequest(Long usbDeviceId, String reason, Long expectedRevision, UUID operationId) {}
     public record RevokeRequest(String reason, Long expectedRevision, UUID operationId) {}
     public record EntryResponse(Long id,String endpointId,Long usbDeviceId,String fingerprintType,String fingerprintValue,Boolean enabled,String name,String vendorId,String productId,String serial,Instant createdAt){}
@@ -148,10 +149,11 @@ public class EndpointPolicyService {
         if (includeRevokes) response.revokeContract(1).revokeObligations(revocations.active(workspaceId, id));
         return response.build();
     }
-    @Transactional public Map<String,Object> ack(long workspaceId, String id,long version){
+    @Transactional public Map<String,Object> ack(long workspaceId, String id,long version, String linuxUsername){
         var e=lock(workspaceId, id);
         if(version<0)throw new ResponseStatusException(BAD_REQUEST,"Version must be nonnegative");
         if(version>e.getPolicyVersion() || version<e.getAppliedPolicyVersion())throw new ResponseStatusException(CONFLICT,"Future or stale policy ACK");
+        if (version > e.getAppliedPolicyVersion()) allowApplications.recordAcknowledged(e, version, linuxUsername);
         e.setAppliedPolicyVersion(version);
         return Map.of("acknowledged",true,"appliedPolicyVersion",version,"desiredPolicyVersion",e.getPolicyVersion());
     }

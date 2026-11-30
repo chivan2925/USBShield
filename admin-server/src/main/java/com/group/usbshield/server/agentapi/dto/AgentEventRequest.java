@@ -1,6 +1,7 @@
 package com.group.usbshield.server.agentapi.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import lombok.*;
@@ -48,12 +49,18 @@ public class AgentEventRequest {
     @jakarta.validation.constraints.Pattern(regexp="CONNECTED|DISCONNECTED|POLICY_APPLIED")
     private String eventType;
 
-    @NotBlank(message = "decision is required (e.g. ALLOWED, BLOCKED)")
-    @jakarta.validation.constraints.Pattern(regexp="ALLOWED|BLOCKED")
+    @NotBlank(message = "decision is required (ALLOWED, BLOCKED, or DETECTED)")
+    @jakarta.validation.constraints.Pattern(regexp="ALLOWED|BLOCKED|DETECTED")
     private String decision;
 
     @NotNull(message = "occurredAt is required")
     private Instant occurredAt;
+
+    @AssertTrue(message = "DETECTED is only valid for CONNECTED events")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isDetectionDecisionValid() {
+        return !"DETECTED".equals(decision) || "CONNECTED".equals(eventType);
+    }
 
     public String getLinuxUsername() {
         if (linuxUsername == null || linuxUsername.isBlank()) {

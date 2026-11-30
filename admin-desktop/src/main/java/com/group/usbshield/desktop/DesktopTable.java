@@ -97,12 +97,10 @@ final class DesktopTable {
         double minimum = switch (name) {
                 case "Thời điểm", "Thời điểm cấp", "Liên lạc cuối", "Ghi nhận cuối" -> 148;
                 case "Quyết định / Kết quả" -> 143;
-                case "Nguồn → Đích" -> 190;
-                case "UID", "IP", "Revision" -> 66;
+                case "IP", "Revision" -> 66;
                 default -> 85;
         };
         column.setMinWidth(minimum);
-        if ("Nguồn → Đích".equals(name)) column.setPrefWidth(350);
         column.setCellValueFactory(row -> new ReadOnlyStringWrapper(row.getValue().cells().get(field)));
         column.setCellFactory(ignored -> new TableCell<>() {
             @Override protected void updateItem(String value, boolean empty) {

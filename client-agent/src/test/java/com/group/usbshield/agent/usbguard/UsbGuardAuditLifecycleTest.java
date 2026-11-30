@@ -64,7 +64,8 @@ class UsbGuardAuditLifecycleTest {
         doThrow(new IllegalStateException("spool full")).doNothing()
                 .when(sender).enqueuePayload(argThat(payload -> payload != null
                         && "CONNECTED".equals(payload.getEventType())));
-        presence("Insert"); // first CONNECTED enqueue fails
+        presence("Insert");
+        applied("block"); // first verified CONNECTED enqueue fails
         listener.resetWatchState(); // broken watch; pending insertion is unverified
         when(gateway.listDevices()).thenThrow(new IllegalStateException("daemon unavailable"))
                 .thenReturn(List.of(liveBlock()));
@@ -78,6 +79,22 @@ class UsbGuardAuditLifecycleTest {
         assertEquals(captor.getAllValues().get(0).getEventId(), captor.getAllValues().get(1).getEventId());
         assertEquals(captor.getAllValues().get(0).getOccurredAt(), captor.getAllValues().get(1).getOccurredAt());
         listener.stopListening();
+    }
+
+    @Test void quickRemovalPreservesInsertionWithoutClaimingABlock() {
+        presence("Insert");
+        verifyNoInteractions(sender);
+        presence("Remove");
+        presence("Insert");
+        presence("Remove");
+
+        var events = ArgumentCaptor.forClass(UsbEventPayload.class);
+        verify(sender, times(4)).enqueuePayload(events.capture());
+        assertEquals(List.of("CONNECTED", "DISCONNECTED", "CONNECTED", "DISCONNECTED"),
+                events.getAllValues().stream().map(UsbEventPayload::getEventType).toList());
+        assertEquals("DETECTED", events.getAllValues().get(0).getDecision());
+        assertEquals("DETECTED", events.getAllValues().get(2).getDecision());
+        verify(notifier, never()).notifyBlockedUsb(any(), any());
     }
 
     @Test void failedRemoveEnqueueDoesNotSuppressRapidReinsertionAndCanRetryAudit() {

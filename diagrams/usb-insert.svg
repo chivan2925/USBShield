@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 610" width="920" height="610" role="img" aria-labelledby="usb-insert-title usb-insert-desc" id="usb-insert-root">
-  <title id="usb-insert-title">USB insert và ghi sự kiện</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 610" width="920" height="610" font-family="Segoe UI, Arial, sans-serif" role="img" aria-labelledby="usb-insert-title usb-insert-desc" id="usb-insert-root">
+  <title id="usb-insert-title">Cắm USB và ghi sự kiện</title>
   <desc id="usb-insert-desc">Luồng hiện hành từ USBGuard đến Agent, Central Admin Desktop và thông báo Ubuntu.</desc>
   <defs>
     <marker id="usb-insert-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
@@ -8,7 +8,7 @@
     </marker>
   </defs>
   <rect width="920" height="610" fill="#f3f7f7" />
-  <text x="40" y="37" font-size="21" font-weight="700" fill="#142f39">USB insert và ghi sự kiện</text>
+  <text x="40" y="37" font-size="21" font-weight="700" fill="#142f39">Cắm USB và ghi sự kiện</text>
   <g fill="none" stroke="#526b75" stroke-width="1.8" marker-end="url(#usb-insert-arrow)">
     <path d="M 235 120 V 144" />
     <path d="M 235 248 V 272" />
@@ -36,7 +36,7 @@
     <rect x="40" y="272" width="390" height="76" rx="6" fill="#ffffff" stroke="#8ba5ab" />
     <text x="56" y="296" font-size="18" font-weight="700" fill="#142f39">Agent · Quan sát kết quả</text>
     <text x="56" y="318" font-size="15" fill="#274b58">Watch presence/policy và recovery qua IPC.</text>
-    <text x="56" y="338" font-size="15" fill="#274b58">Resolve active session hoặc UNKNOWN.</text>
+    <text x="56" y="338" font-size="15" fill="#274b58">Ghi tên phiên Linux nếu Agent xác định được.</text>
   </g>
   <g>
     <rect x="40" y="380" width="390" height="76" rx="6" fill="#e5f1f2" stroke="#397680" />
@@ -48,7 +48,7 @@
     <rect x="40" y="488" width="390" height="80" rx="6" fill="#ffffff" stroke="#8ba5ab" />
     <text x="56" y="512" font-size="18" font-weight="700" fill="#142f39">Central · Hiển thị sự kiện</text>
     <text x="56" y="534" font-size="15" fill="#274b58">Server kiểm endpoint và eventId.</text>
-    <text x="56" y="554" font-size="15" fill="#274b58">Lưu PostgreSQL, hiển thị trong JavaFX.</text>
+    <text x="56" y="554" font-size="15" fill="#274b58">Desktop hiện quyết định và tên Linux Agent gửi.</text>
   </g>
   <g>
     <rect x="524" y="380" width="356" height="76" rx="6" fill="#ffffff" stroke="#8ba5ab" />

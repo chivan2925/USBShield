@@ -67,10 +67,13 @@ public final class CentralLiveProbe {
             long desired = JSON.readTree(policy.body()).required("policyVersion").asLong();
             post(agent, agentOrigin, "/api/agent/policy/ack", endpoint, token, Map.of("appliedPolicyVersion", desired));
             require(desktop.endpoint(endpoint).appliedPolicyVersion() == desired, "ACK visible in Desktop");
+            var allowed = desktop.events(0, Map.of("endpointId", endpoint, "eventType", "POLICY_ALLOW_APPLIED"));
+            require(allowed.totalElements() == 1 && "Áp dụng Allow".equals(DesktopLabels.eventType(allowed.content().getFirst())),
+                    "one Allow event for the acknowledged rules");
             desktop.revoke(endpoint, whitelist.content().getFirst().id(), "Kết thúc fixture",
                     desktop.endpoint(endpoint).policyVersion(), java.util.UUID.randomUUID());
             require(desktop.whitelist(0, "", endpoint).content().isEmpty(), "revoke mutation");
-            var events = desktop.events(0, Map.of("endpointId", endpoint));
+            var events = desktop.events(0, Map.of("endpointId", endpoint, "eventType", "CONNECTED"));
             require(events.content().size() == 1 && "BLOCKED".equals(desktop.event(events.content().getFirst().id()).decision()), "event queries");
             verifyEventDateBoundary(desktop, agent, agentOrigin, endpoint, token, install);
             verifyRevokeEvidence(desktop, agent, agentOrigin, endpoint, token, device);
@@ -119,6 +122,9 @@ public final class CentralLiveProbe {
         long revision = snapshot.required("policyVersion").asLong();
         post(agent, origin, "/api/agent/policy/ack", endpoint, token, Map.of("appliedPolicyVersion", revision));
         require("PENDING".equals(desktop.endpointDetail(endpoint).enforcement().getFirst().status()), "ACK alone remains pending");
+        var eventFilters = Map.of("endpointId", endpoint, "deviceId", usb.usbDeviceId().toString(),
+                "eventType", "POLICY_REVOKE_APPLIED", "outcome", "SUCCEEDED", "q", "Áp dụng Revoke");
+        require(desktop.events(0, eventFilters).totalElements() == 0, "ACK alone emits no Revoke event");
         post(agent, origin, "/api/agent/policy/enforcement", endpoint, token, Map.of(
                 "observedPolicyVersion", revision, "sequence", 1, "outcome", "CONFIRMED", "matched", 1, "verified", 1,
                 "obligationId", snapshot.required("revokeObligations").get(0).required("id").asText(),
@@ -127,8 +133,12 @@ public final class CentralLiveProbe {
                 "endpointId", endpoint, "eventId", UUID.randomUUID(), "eventType", "POLICY_APPLIED",
                 "decision", "BLOCKED", "occurredAt", Instant.now().toString(),
                 "device", Map.of("vendorId", usb.vendorId(), "productId", usb.productId(), "name", usb.name(), "hash", usb.hash())));
-        require(desktop.events(0, Map.of("endpointId", endpoint, "deviceId", usb.usbDeviceId().toString(),
-                "eventType", "POLICY_APPLIED")).totalElements() == 1, "policy application event visible for exact USB");
+        var block = desktop.events(0, Map.of("endpointId", endpoint, "deviceId", usb.usbDeviceId().toString(),
+                "eventType", "POLICY_APPLIED"));
+        require(block.totalElements() == 0, "generic policy block is hidden from the USB event list");
+        var revoke = desktop.events(0, eventFilters);
+        require(revoke.totalElements() == 1 && "Áp dụng Revoke".equals(DesktopLabels.eventType(revoke.content().getFirst())),
+                "confirmed Revoke event visible and searchable for exact USB");
         require("CONFIRMED".equals(desktop.endpointDetail(endpoint).enforcement().getFirst().status()), "current enforcement receipt");
         require(desktop.audit(0).content().stream().anyMatch(row -> endpoint.equals(row.endpointId())
                 && Long.valueOf(revision).equals(row.policyVersion()) && Long.valueOf(revision).equals(row.currentAppliedRevision())

@@ -197,12 +197,63 @@ class ServerApiIntegrationTest {
                 .put("sequence", 1).put("outcome", "CONFIRMED").put("matched", 2).put("verified", 2);
         mvc.perform(agentPost("/api/agent/policy/ack", agent,
                 Map.of("appliedPolicyVersion", report.path("observedPolicyVersion").asLong()))).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/events").session(session).param("endpointId", agent.id())
+                        .param("eventType", "POLICY_ALLOW_APPLIED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
         mvc.perform(get(resultUrl).session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].status").value("PENDING"));
         mvc.perform(agentPost(reportUrl, other, report)).andExpect(status().isNotFound());
         mvc.perform(agentPost(reportUrl, agent, report.deepCopy().put("verified", 1))).andExpect(status().isBadRequest());
         mvc.perform(agentPost(reportUrl, agent, report.deepCopy().put("outcome", 0))).andExpect(status().isBadRequest());
+        var observedBlock = ((com.fasterxml.jackson.databind.node.ObjectNode) payload).deepCopy()
+                .put("eventId", UUID.randomUUID().toString()).put("occurredAt", java.time.Instant.now().toString())
+                .put("eventType", "POLICY_APPLIED").put("decision", "BLOCKED");
+        long blockId = response(mvc.perform(agentPost("/api/agent/events", agent, observedBlock))
+                .andExpect(status().isOk())).path("eventId").asLong();
+        mvc.perform(get("/api/admin/events/{id}", blockId).session(session)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/admin/events").session(session).param("endpointId", agent.id()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        mvc.perform(get("/api/admin/device-states").session(session).param("endpointId", agent.id()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].status").value("blocked"));
+        var removal = ((com.fasterxml.jackson.databind.node.ObjectNode) payload).deepCopy()
+                .put("eventId", UUID.randomUUID().toString()).put("occurredAt", java.time.Instant.now().toString())
+                .put("eventType", "DISCONNECTED");
+        mvc.perform(agentPost("/api/agent/events", agent, removal.deepCopy().put("eventType", "POLICY_REVOKE_APPLIED")))
+                .andExpect(status().isBadRequest());
+        mvc.perform(agentPost("/api/agent/events", agent, removal)).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/events").session(session).param("endpointId", agent.id())
+                        .param("eventType", "POLICY_REVOKE_APPLIED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mvc.perform(agentPost("/api/agent/heartbeat", agent, Map.of("endpointId", agent.id(), "currentUser", "other-linux-user")))
+                .andExpect(status().isOk());
+        report.put("linuxUsername", "usbdev");
         mvc.perform(agentPost(reportUrl, agent, report)).andExpect(status().isNoContent());
+        mvc.perform(agentPost(reportUrl, agent, report.deepCopy().put("linuxUsername", "other-linux-user")))
+                .andExpect(status().isNoContent());
+        var confirmedEvent = response(mvc.perform(get("/api/admin/events").session(session).param("endpointId", agent.id())
+                        .param("eventType", "POLICY_REVOKE_APPLIED").param("outcome", "SUCCEEDED")
+                        .param("q", "Áp dụng Revoke"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].eventType").value("POLICY_REVOKE_APPLIED"))
+                .andExpect(jsonPath("$.content[0].decision").value("BLOCKED"))
+                .andExpect(jsonPath("$.content[0].usbDeviceId").value(device))
+                .andExpect(jsonPath("$.content[0].linuxUsername").value("usbdev"))
+                .andExpect(jsonPath("$.content[0].revokeRequestedBy").value(WorkspaceTestData.ADMIN)))
+                .path("content").get(0);
+        mvc.perform(get("/api/admin/events/{id}", confirmedEvent.path("id").asLong()).session(session))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.revokeRequestedBy").value(WorkspaceTestData.ADMIN))
+                .andExpect(jsonPath("$.linuxUsername").value("usbdev"));
+        mvc.perform(get("/api/admin/events").session(session).param("endpointId", agent.id())
+                        .param("outcome", "SUCCEEDED").param("q", "usbdev"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        mvc.perform(get("/api/admin/events").session(session).param("endpointId", agent.id())
+                        .param("outcome", "SUCCEEDED").param("q", "Admin · " + WorkspaceTestData.ADMIN))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mvc.perform(get("/api/admin/events").session(session).param("endpointId", agent.id())
+                        .param("outcome", "SUCCEEDED").param("q", "UNKNOWN"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mvc.perform(get("/api/admin/device-states").session(session).param("endpointId", agent.id()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].status").value("disconnected"));
         var before = response(mvc.perform(get(resultUrl).session(session)).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].status").value("CONFIRMED")).andExpect(jsonPath("$[0].verified").value(2)));
         var revokeAudit = response(mvc.perform(get("/api/admin/audit").param("size", "100").session(session))
@@ -278,6 +329,15 @@ class ServerApiIntegrationTest {
         mvc.perform(agentPost(reportUrl, newAgent, newCredentialResult.deepCopy().put("sequence", 2)))
                 .andExpect(status().isConflict());
         mvc.perform(get(resultUrl).session(session)).andExpect(status().isOk()).andExpect(jsonPath("$").isEmpty());
+        mvc.perform(get("/api/admin/events").session(session).param("endpointId", agent.id())
+                        .param("eventType", "POLICY_REVOKE_APPLIED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+
+        // Historical results still carry their own username after re-enrollment.
+        mvc.perform(get("/api/admin/events").session(session).param("endpointId", agent.id())
+                        .param("eventType", "POLICY_REVOKE_APPLIED").param("q", "usbdev"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].linuxUsername").value("usbdev"));
     }
 
     @Test void workspaceOwnsCatalogMetadataPolicyAndAdminReadSurfaces() throws Exception {
@@ -652,27 +712,72 @@ class ServerApiIntegrationTest {
         assertThat(events.count()).isEqualTo(before + 1);
     }
 
-    @Test void policyAppliedIsNotCountedAsAnotherConnectedEvent() throws Exception {
+    @Test void allowAckCreatesOneSearchableEventWithoutChangingTheObservedUsbState() throws Exception {
         var a = enroll();
         var initial = (com.fasterxml.jackson.databind.node.ObjectNode) sample(a);
         initial.put("eventId", UUID.randomUUID().toString());
         initial.put("eventType", "CONNECTED");
         initial.put("decision", "BLOCKED");
-        mvc.perform(agentPost("/api/agent/events", a, initial)).andExpect(status().isOk());
+        long initialId = response(mvc.perform(agentPost("/api/agent/events", a, initial)).andExpect(status().isOk()))
+                .path("eventId").asLong();
+        long usbId = response(mvc.perform(get("/api/admin/events/{id}", initialId).session(session))
+                .andExpect(status().isOk())).path("usbDeviceId").asLong();
+        mvc.perform(agentPost("/api/agent/heartbeat", a, Map.of("endpointId", a.id(), "currentUser", "other-linux-user")))
+                .andExpect(status().isOk());
+        mvc.perform(post("/api/admin/endpoints/{id}/whitelist", a.id()).session(session).header("X-CSRF-TOKEN", csrf)
+                .contentType("application/json").content(policyCommand(1, usbId))).andExpect(status().isOk());
+        String eventsUrl = "/api/admin/events";
+        String allowEvent = "POLICY_ALLOW_APPLIED";
+        mvc.perform(get(eventsUrl).session(session).param("endpointId", a.id()).param("eventType", allowEvent))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mvc.perform(agentPost("/api/agent/policy/ack", a, Map.of("appliedPolicyVersion", 2, "linuxUsername", "usbdev")))
+                .andExpect(status().isOk());
+        mvc.perform(agentPost("/api/agent/policy/ack", a, Map.of("appliedPolicyVersion", 2, "linuxUsername", "other-linux-user")))
+                .andExpect(status().isOk());
+        mvc.perform(get(eventsUrl).session(session).param("endpointId", a.id()).param("eventType", allowEvent)
+                        .param("q", "Áp dụng Allow").param("outcome", "SUCCEEDED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].usbDeviceId").value(usbId))
+                .andExpect(jsonPath("$.content[0].linuxUsername").value("usbdev"));
+        mvc.perform(get("/api/admin/device-states").session(session).param("endpointId", a.id()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].status").value("blocked"));
         var applied = initial.deepCopy();
         applied.put("eventId", UUID.randomUUID().toString());
         applied.put("eventType", "POLICY_APPLIED");
         applied.put("decision", "ALLOWED");
         mvc.perform(agentPost("/api/agent/events", a, applied)).andExpect(status().isOk());
+        mvc.perform(agentPost("/api/agent/events", a, applied.deepCopy().put("eventType", allowEvent)))
+                .andExpect(status().isBadRequest());
         var history = events.findByWorkspaceIdAndEndpointIdOrderByOccurredAtDesc(workspace.workspaceId(), a.id());
         assertThat(history.stream().filter(e -> "CONNECTED".equals(e.getEventType())).count()).isEqualTo(1L);
         assertThat(history.stream().filter(e -> "POLICY_APPLIED".equals(e.getEventType())).count()).isEqualTo(1L);
-        mvc.perform(get("/api/admin/events").session(session).param("endpointId", a.id())
-                .param("eventType", "POLICY_APPLIED"))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
-        mvc.perform(get("/api/admin/events").session(session).param("endpointId", a.id())
+        mvc.perform(get(eventsUrl).session(session).param("endpointId", a.id()).param("eventType", "POLICY_APPLIED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(0));
+        mvc.perform(get(eventsUrl).session(session).param("endpointId", a.id())
                 .param("q", "Áp dụng policy").param("outcome", "SUCCEEDED"))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+    }
+
+    @Test void allowedInsertionAndUnresolvedInsertionProjectTheirObservedDecisions() throws Exception {
+        var agent = enroll();
+        var connected = (com.fasterxml.jackson.databind.node.ObjectNode) sample(agent);
+        connected.put("eventId", UUID.randomUUID().toString());
+        connected.put("decision", "ALLOWED");
+        mvc.perform(agentPost("/api/agent/events", agent, connected)).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/device-states").session(session).param("endpointId", agent.id()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].status").value("allowed"));
+
+        var detected = connected.deepCopy().put("eventId", UUID.randomUUID().toString()).put("decision", "DETECTED")
+                .put("occurredAt", "2026-09-28T08:00:00Z");
+        mvc.perform(agentPost("/api/agent/events", agent, detected)).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/events").session(session).param("endpointId", agent.id())
+                        .param("outcome", "DETECTED"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1));
+        mvc.perform(get("/api/admin/device-states").session(session).param("endpointId", agent.id()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content[0].status").value("detected"));
+        mvc.perform(agentPost("/api/agent/events", agent, detected.deepCopy()
+                        .put("eventId", UUID.randomUUID().toString()).put("eventType", "POLICY_APPLIED")))
+                .andExpect(status().isBadRequest());
     }
 
     @Test void ingestedEventCanBeFilteredPagedAndQueriedWithoutCredentialsLeaking() throws Exception {

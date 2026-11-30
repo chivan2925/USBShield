@@ -4,7 +4,7 @@ For P1, use a fresh PostgreSQL database. V3 refuses to migrate a V1/V2 schema co
 
 ## Historical V1/V2 adoption
 
-This runbook is **only for an existing unversioned application database** (for example `usbshield`) which Hibernate formerly maintained with `ddl-auto=update`. It does **not** apply to a fresh empty database or to the dedicated integration/browser test databases.
+This historical procedure applies only to an unversioned application database formerly maintained with Hibernate `ddl-auto=update`. Its one-time baseline command requires a V1/V2-era JAR. Use the current startup path below for an empty or versioned database.
 
 ## Safety requirements
 
@@ -23,7 +23,7 @@ This runbook is **only for an existing unversioned application database** (for e
    ```
 
    Continue only if `db=usbshield`, `schema=public`, `expected_app_tables=5`, `total_public_tables=5`, and `existing_flyway_history` is NULL. If any is different, stop and review the schema: do **not** force baseline.
-3. Build the new Admin Server JAR with the Phase 2 code. Set `USBSHIELD_DB_USERNAME`, `USBSHIELD_DB_PASSWORD`, `USBSHIELD_DB_HOST`, `USBSHIELD_DB_PORT`, and `USBSHIELD_DB_NAME=usbshield` for the application database. Do not use the test credentials. Do not put the password in a command-line argument or Git.
+3. Build the historical Admin Server JAR whose migration set stops at V2. Set `USBSHIELD_DB_USERNAME`, `USBSHIELD_DB_PASSWORD`, `USBSHIELD_DB_HOST`, `USBSHIELD_DB_PORT`, and `USBSHIELD_DB_NAME=usbshield` for the application database. Keep its credentials out of command-line arguments and Git.
 4. Run the following **one-time** command from the repository root (PowerShell):
 
    ```powershell
@@ -46,7 +46,11 @@ This runbook is **only for an existing unversioned application database** (for e
 
 ## Fresh database
 
-On a fresh PostgreSQL database, boot runs Flyway V1 for base tables, V2 for credential version and USBGuard health fields, V3 for workspace boundaries, V4 for Revoke obligations, V5 for observation windows and enforcement receipts, and V6 for policy audit and policy integrity constraints. Hibernate then validates the schema. Keep `spring.flyway.baseline-on-migrate=false` and `spring.jpa.hibernate.ddl-auto=validate`.
+On a fresh PostgreSQL database, the current Central runs Flyway V1–V11, then Hibernate validates the schema. V1–V6 establish tables, identity, workspace boundaries, observation windows, Revoke obligations and policy audit. V8 adds policy command receipts, V9 adds Admin action outcomes, and V11 associates each confirmed Revoke event with its obligation. The historical V7 migration remains for Flyway validation and V10 drops its tables. Keep `spring.flyway.baseline-on-migrate=false` and `spring.jpa.hibernate.ddl-auto=validate`.
+
+## Upgrade to the current V11 schema
+
+Stop older Central writers. Verify the configured database and take a restorable backup before applying pending migrations. V10 drops the retired pilot tables and their data. V11 keeps existing USB events and adds a nullable link with a uniqueness constraint for future Revoke confirmations. Rehearse the upgrade on an isolated copy and check history and the retained workspace, endpoint, event and audit data. The Windows installer supports fresh installation. A database upgrade needs its own maintenance and rollback plan. [Developer guide](../../docs/DEVELOPER_GUIDE.md#bảo-trì-và-chẩn-đoán)
 
 ## Upgrade an existing V5 database to V6
 

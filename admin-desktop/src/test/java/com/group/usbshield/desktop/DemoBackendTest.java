@@ -50,48 +50,16 @@ class DemoBackendTest {
             assertEquals(8, demo.whitelist(0, "", "").totalElements());
             assertEquals(80, demo.events(0, Map.of()).totalElements());
             assertEquals(35, demo.audit(0).totalElements());
-            var rows = java.util.stream.IntStream.range(0, 8).mapToObj(i -> activity(demo, i))
-                    .flatMap(p -> p.content().stream()).toList();
-            assertEquals(120, rows.size());
-            assertEquals(Set.of("HOST_TO_USB", "USB_TO_HOST", "UNKNOWN", "NOT_APPLICABLE"),
-                    rows.stream().map(CentralData.FileActivity::direction).collect(java.util.stream.Collectors.toSet()));
-            for (var row : rows) {
-                var event = row.event();
-                switch (row.direction()) {
-                    case "HOST_TO_USB", "USB_TO_HOST" -> {
-                        assertEquals("COPY", event.operation());
-                        assertEquals("INFERRED", event.evidence());
-                        assertEquals("UNKNOWN", event.result());
-                        assertEquals(row.direction().startsWith("HOST") ? "HOST" : "USB", event.source().side());
-                        assertNotEquals(event.source().side(), event.destination().side());
-                    }
-                    case "UNKNOWN" -> {
-                        assertEquals("COPY", event.operation());
-                        assertEquals("UNKNOWN", event.evidence());
-                        assertEquals("USB", event.destination().side());
-                    }
-                    case "NOT_APPLICABLE" -> {
-                        assertEquals("OPEN_WRITE", event.operation());
-                        assertEquals("OBSERVED", event.evidence());
-                        assertEquals("USB", event.destination().side());
-                    }
-                    default -> fail("Unexpected demo direction " + row.direction());
-                }
-            }
-            assertFalse(demo.fileActivity(7, Map.of()).hasMore());
             var outcomes = new HashSet<String>();
             for (var endpoint : demo.endpoints(0, "", "").content()) {
                 demo.endpointDetail(endpoint.endpointId()).enforcement().forEach(r -> outcomes.add(r.status()));
             }
             assertEquals(Set.of("PENDING", "CONFIRMED", "FAILED", "NOT_PRESENT"), outcomes);
-            assertFalse(demo.fileMonitor("EP-DEMO-A-1").sample().volumes().isEmpty());
 
             demo.login("demo-audit", DemoBackend.PASSWORD);
             assertEquals(2, demo.endpoints(0, "", "").totalElements());
             assertTrue(demo.devices(0, "", "EP-DEMO-A-1", "", 1L).content().isEmpty());
             assertTrue(demo.events(0, Map.of("endpointId", "EP-DEMO-A-1")).content().isEmpty());
-            assertEquals(404, assertThrows(DesktopBackend.RequestFailure.class,
-                    () -> demo.fileMonitor("EP-DEMO-A-1")).status());
         }
     }
 
@@ -142,9 +110,6 @@ class DemoBackendTest {
             assertFalse(unplugged.isEmpty());
             assertTrue(unplugged.stream().allMatch(event -> "—".equals(DesktopLabels.eventResult(event))));
             assertEquals(0, demo.events(0, Map.of("eventType", "DISCONNECTED", "outcome", "BLOCKED")).totalElements());
-            assertEquals(1, demo.fileActivity(0, Map.of("q", "/mau/nguon-8.bin")).content().size());
-            assertEquals(1, demo.fileActivity(0, Map.of("q", "Ubuntu: /mau/nguon-8.bin → USB: /mau/dich-8.bin")).content().size());
-            assertEquals(0, demo.fileActivity(0, Map.of("q", "Chưa xác định kết quả")).content().size());
         }
     }
 
@@ -205,11 +170,4 @@ class DemoBackendTest {
                 .findFirst().orElseThrow();
     }
 
-    private static CentralData.ActivityPage activity(DemoBackend demo, int page) {
-        try {
-            return demo.fileActivity(page, Map.of());
-        } catch (DesktopBackend.RequestFailure failure) {
-            throw new AssertionError(failure);
-        }
-    }
 }

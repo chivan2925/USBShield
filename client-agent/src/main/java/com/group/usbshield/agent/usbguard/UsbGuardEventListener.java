@@ -45,28 +45,23 @@ public class UsbGuardEventListener {
     @FunctionalInterface
     interface WatchProcessLauncher { Process start() throws IOException; }
 
-    // Keep the original Insert target and durable-queue outcome separately from the
-    // latest applied target. A failed enqueue must be retryable without inventing
-    // a second physical insertion when USBGuard replays an Insert section.
     /** Immutable capture: retries must never create a new event ID or occur time. */
     private record PendingAudit(UsbDeviceInfo device, String eventType, String target,
                                 ActiveUserInfo user, Instant occurredAt, String eventId) {
         static PendingAudit capture(UsbDeviceInfo device, String type, String target, ActiveUserInfo user) {
             return new PendingAudit(device, type, target, user, Instant.now(), UUID.randomUUID().toString());
         }
+        PendingAudit withDecision(UsbDeviceInfo effectiveDevice, String effectiveTarget) {
+            return new PendingAudit(effectiveDevice, eventType, effectiveTarget, user, occurredAt, eventId);
+        }
     }
     private record DeviceObservation(String identity, String target, ActiveUserInfo user,
-                                     String insertionTarget, boolean insertionQueued, UsbDeviceInfo device,
-                                     PendingAudit insertionAudit) {
+                                     UsbDeviceInfo device, PendingAudit insertionAudit) {
         DeviceObservation withTarget(String effectiveTarget) {
-            return new DeviceObservation(identity, effectiveTarget, user, insertionTarget, insertionQueued,
-                    device, insertionAudit);
-        }
-        DeviceObservation queued() {
-            return new DeviceObservation(identity, target, user, insertionTarget, true, device, insertionAudit);
+            return new DeviceObservation(identity, effectiveTarget, user, device, insertionAudit);
         }
     }
-    private record PendingInsert(String identity, String initialTarget, ActiveUserInfo user, long seenAt) {}
+    private record PendingInsert(String identity, ActiveUserInfo user, long seenAt) {}
     private record PendingPolicy(UsbDeviceInfo device, String target, ActiveUserInfo user, PendingAudit audit) {}
 
     private final UsbGuardEventParser eventParser;
@@ -82,11 +77,10 @@ public class UsbGuardEventListener {
     private final AtomicBoolean started = new AtomicBoolean();
     private final Map<String, Long> recent = new ConcurrentHashMap<>();
     private final Map<Integer, PendingInsert> pendingInserts = new ConcurrentHashMap<>();
-    // Stable captured audit for final PolicyApplied when its durable write fails.
-    private final Map<Integer, PendingAudit> pendingFinalAudits = new ConcurrentHashMap<>();
-    // A DISCONNECTED audit write can fail even though the physical removal is final.
-    // Keep its original identity/time in bounded memory and retry independently.
-    private final ArrayDeque<PendingAudit> pendingRemovals = new ArrayDeque<>();
+    // Freeze the finalized insertion payload before the first durable write attempt.
+    private final Map<Integer, PendingAudit> pendingInsertionAudits = new ConcurrentHashMap<>();
+    // Retry physical observations even after USBGuard has removed the device.
+    private final ArrayDeque<PendingAudit> pendingDetachedAudits = new ArrayDeque<>();
     // Retain observed final policy transitions in memory until the durable spool
     // accepts them. A missing replay must not silently discard an audit event.
     private final Map<String, java.util.ArrayDeque<PendingPolicy>> pendingPolicies = new ConcurrentHashMap<>();
@@ -258,13 +252,16 @@ public class UsbGuardEventListener {
     public void recoverStalePendingDecisions() { recoverPending(false); }
 
     void recoverPending(boolean watchLost) {
+        recoverPending(watchLost, System.currentTimeMillis());
+    }
+
+    void recoverPending(boolean watchLost, long now) {
         final long snapshotVersion;
         final boolean needsQueuedVerification;
         final boolean needsInsertionVerification;
-        final long now = System.currentTimeMillis();
         synchronized (this) {
             if (!running) return;
-            retryPendingRemovals();
+            retryDetachedAudits();
             // A lost watch can hide Remove. Mark all queued transitions unverified
             // before starting an IPC query, and preserve that condition on errors.
             if (watchLost) {
@@ -337,13 +334,17 @@ public class UsbGuardEventListener {
                     // after that same snapshot has verified the post-reconnect state.
                     if (!watchLost && !needsQueuedVerification && !pendingInsertsRequireLiveVerification
                             && now - pending.seenAt() < RECOVERY_AGE_MILLIS) continue;
-                    for (UsbDeviceInfo device : live) {
-                        if (device.runtimeId() == entry.getKey()
-                                && identity(device).equals(pending.identity())
-                                && isTarget(device.state())) {
-                            applyFinalDecision(device, device.state(), pending);
-                            break;
+                    int id = entry.getKey();
+                    UsbDeviceInfo device = live.stream().filter(candidate -> candidate.runtimeId() == id
+                            && identity(candidate).equals(pending.identity())).findFirst().orElse(null);
+                    if (device == null) {
+                        DeviceObservation prior = observed.get(id);
+                        if (prior != null && pending.identity().equals(prior.identity())) {
+                            discardQueuedPolicies(id);
+                            forgetDetachedObservation(id, prior);
                         }
+                    } else if (device.massStorage() && isTarget(device.state())) {
+                        applyFinalDecision(device, device.state(), pending);
                     }
                 }
                 // Keep retrying a still-unresolved insertion after reconnect;
@@ -366,8 +367,7 @@ public class UsbGuardEventListener {
             }
             UsbDeviceInfo queued = transitions.getFirst().device();
             boolean attached = live.stream().anyMatch(device ->
-                    device.massStorage() && isTarget(device.state())
-                            && device.runtimeId() == queued.runtimeId()
+                    device.runtimeId() == queued.runtimeId()
                             && identity(device).equals(identity(queued)));
             if (!attached) {
                 transitions.clear();
@@ -387,8 +387,7 @@ public class UsbGuardEventListener {
             int id = entry.getKey();
             DeviceObservation prior = entry.getValue();
             boolean attached = live.stream().anyMatch(device ->
-                    device.massStorage() && isTarget(device.state())
-                            && device.runtimeId() == id
+                    device.runtimeId() == id
                             && prior.identity().equals(identity(device)));
             if (!attached) {
                 discardQueuedPolicies(id);
@@ -399,17 +398,27 @@ public class UsbGuardEventListener {
 
     private void forgetDetachedObservation(int id, DeviceObservation prior) {
         if (!observed.remove(id, prior)) return;
-        pendingInserts.remove(id);
-        pendingFinalAudits.remove(id);
+        PendingAudit insertion = takePendingInsertion(id, prior);
         notifiedRuntime.remove(id);
         // Match the explicit Remove path: reset short event dedup and the
         // notification policy's cooldown for the exact previous device.
         String recentPrefix = prior.identity() + ":" + id + ":";
         recent.keySet().removeIf(key -> key.startsWith(recentPrefix));
+        if (insertion != null) sendDetachedAudit(insertion, true);
+        // The fresh snapshot or a different occupant of this ID proves absence.
+        sendDetachedAudit(PendingAudit.capture(prior.device(), "DISCONNECTED", prior.target(),
+                ActiveUserInfo.unknown("remove-not-observed")), false);
         try { desktopNotificationService.onUsbRemoved(prior.user(), prior.device()); }
         catch (RuntimeException failure) {
             log.warn("Notifier cleanup failed after missed USB removal: {}", failure.getMessage());
         }
+    }
+
+    private PendingAudit takePendingInsertion(int id, DeviceObservation prior) {
+        PendingInsert pending = pendingInserts.remove(id);
+        PendingAudit finalized = pendingInsertionAudits.remove(id);
+        if (pending == null || prior == null || !prior.identity().equals(pending.identity())) return null;
+        return finalized == null ? prior.insertionAudit() : finalized;
     }
 
     public synchronized void processWatchLine(String line) {
@@ -475,72 +484,57 @@ public class UsbGuardEventListener {
         DeviceObservation alreadyPresent = observed.get(device.runtimeId());
         if ("CONNECTED".equals(type) && alreadyPresent != null
                 && alreadyPresent.identity().equals(identity(device))) {
-            // The first Insert may have reached this observation map before
-            // durable enqueue failed (e.g. enrollment not ready). Retry only
-            // the original Insert target; never reinterpret a later replayed
-            // provisional target as a new CONNECTED event.
-            if (!alreadyPresent.insertionQueued()
-                    && alreadyPresent.insertionTarget().equals(event.target())
-                    && sendAudit(alreadyPresent.insertionAudit())) {
-                observed.computeIfPresent(device.runtimeId(), (id, prior) ->
-                        prior.identity().equals(identity(device)) ? prior.queued() : prior);
-            }
             return;
         }
         // Duplicate watch sections must not recreate pending transitions and popup.
-        String recentKey = identity(device) + ":" + device.runtimeId() + ":" + type + ":" + event.target();
+        String recentKey = recentKey(device, type, event.target());
         Long previous = recent.get(recentKey);
         long at = System.currentTimeMillis();
         if (previous != null && at >= previous && at - previous < DEDUP_WINDOW_MILLIS) return;
         ActiveUserInfo user = resolveUser();
+        if ("CONNECTED".equals(type) && alreadyPresent != null) {
+            discardQueuedPolicies(device.runtimeId());
+            forgetDetachedObservation(device.runtimeId(), alreadyPresent);
+        }
         if ("CONNECTED".equals(type) && device.massStorage() && device.runtimeId() >= 0) {
             // This runtime ID may have belonged to another device before a missed
             // Remove. Its queued policy transitions must never be sent for this Insert.
-            discardQueuedPolicies(device.runtimeId());
+            if (alreadyPresent == null) discardQueuedPolicies(device.runtimeId());
             // Remember attribution at insertion, even if the graphical user changes later.
             if (observed.size() >= MAX_RECENT_EVENTS && !observed.containsKey(device.runtimeId())) {
-                observed.clear(); pendingInserts.clear(); pendingFinalAudits.clear();
+                observed.clear(); pendingInserts.clear(); pendingInsertionAudits.clear();
                 log.warn("USBGuard device tracking bound reached; reset transient states");
             }
             observed.put(device.runtimeId(), new DeviceObservation(
-                    identity(device), event.target(), user, event.target(), false, device,
-                    PendingAudit.capture(device, type, event.target(), user)));
-            pendingFinalAudits.remove(device.runtimeId());
-            pendingInserts.put(device.runtimeId(), new PendingInsert(identity(device), event.target(), user,
-                    System.currentTimeMillis()));
+                    identity(device), event.target(), user, device, PendingAudit.capture(device, type, "detected", user)));
+            pendingInsertionAudits.remove(device.runtimeId());
+            pendingInserts.put(device.runtimeId(), new PendingInsert(identity(device), user, at));
+            // A fresh Insert ends the prior removal's cooldown before its final target is known.
+            String prefix = identity(device) + ":" + device.runtimeId() + ":DISCONNECTED:";
+            recent.keySet().removeIf(key -> key.startsWith(prefix));
+            return;
         } else if ("DISCONNECTED".equals(type)) {
             // Unsent transitions no longer describe an attached device. Drop them
             // before recovery can enqueue stale POLICY_APPLIED audit events.
             discardQueuedPolicies(device.runtimeId());
             DeviceObservation prior = observed.remove(device.runtimeId());
-            pendingInserts.remove(device.runtimeId());
-            pendingFinalAudits.remove(device.runtimeId());
+            PendingAudit insertion = takePendingInsertion(device.runtimeId(), prior);
             notifiedRuntime.remove(device.runtimeId());
             // A physical Remove ends the old connection lifecycle regardless
             // of whether DISCONNECTED can be spooled. Do not let stale recent
             // CONNECTED suppress a rapid reinsertion with the reused runtime ID.
             String oldPrefix = identity(device) + ":" + device.runtimeId() + ":";
             recent.keySet().removeIf(key -> key.startsWith(oldPrefix));
-            if (prior != null && prior.identity().equals(identity(device))) user = prior.user();
-            try { desktopNotificationService.onUsbRemoved(user, device); }
+            ActiveUserInfo notificationUser = user;
+            if (prior != null && prior.identity().equals(identity(device))) {
+                notificationUser = prior.user();
+                if (insertion != null) sendDetachedAudit(insertion, true);
+            }
+            try { desktopNotificationService.onUsbRemoved(notificationUser, device); }
             catch (RuntimeException failure) { log.warn("Notifier cleanup failed: {}", failure.getMessage()); }
         }
         if ("DISCONNECTED".equals(type)) {
-            PendingAudit removal = PendingAudit.capture(device, type, event.target(), user);
-            if (!sendAudit(removal)) {
-                if (pendingRemovals.size() >= MAX_RECENT_EVENTS) {
-                    log.error("Pending USB removal audit capacity exhausted; durable audit unavailable");
-                } else {
-                    pendingRemovals.addLast(removal);
-                }
-            }
-        } else if ("CONNECTED".equals(type) && device.massStorage() && device.runtimeId() >= 0) {
-            DeviceObservation inserted = observed.get(device.runtimeId());
-            if (inserted != null && inserted.identity().equals(identity(device))
-                    && sendAudit(inserted.insertionAudit())) {
-                observed.computeIfPresent(device.runtimeId(), (id, prior) ->
-                        prior.identity().equals(identity(device)) ? prior.queued() : prior);
-            }
+            sendDetachedAudit(PendingAudit.capture(device, type, event.target(), user), false);
         } else {
             sendAudit(PendingAudit.capture(device, type, event.target(), user));
         }
@@ -549,31 +543,19 @@ public class UsbGuardEventListener {
     private void applyFinalDecision(UsbDeviceInfo device, String target, PendingInsert pending) {
         DeviceObservation initial = observed.get(device.runtimeId());
         if (initial == null || !initial.identity().equals(pending.identity())) return;
-        // Capture a watch-delivered final transition now, but never emit it
-        // after a watch loss until a fresh IPC snapshot confirms attachment.
-        if (!target.equals(pending.initialTarget())) {
-            pendingFinalAudits.compute(device.runtimeId(), (id, prior) ->
-                    prior != null && prior.target().equals(target) && identity(prior.device()).equals(pending.identity())
-                            ? prior : PendingAudit.capture(device, "POLICY_APPLIED", target, pending.user()));
-        }
+        // Never finalize from a watch replay until live IPC confirms attachment.
         if (observedRequireLiveVerification) return;
-        // The first CONNECTED enqueue might have failed (no enrollment, full disk).
-        // Never discard the pending final decision until the original event is durable.
-        if (!initial.insertionQueued()) {
-            if (!sendAudit(initial.insertionAudit())) return;
-            observed.computeIfPresent(device.runtimeId(), (id, prior) ->
-                    prior.identity().equals(pending.identity()) ? prior.queued() : prior);
-        }
-        if (!target.equals(pending.initialTarget())) {
-            PendingAudit finalAudit = pendingFinalAudits.compute(device.runtimeId(), (id, prior) ->
-                    prior != null && prior.target().equals(target) && identity(prior.device()).equals(pending.identity())
-                            ? prior : PendingAudit.capture(device, "POLICY_APPLIED", target, pending.user()));
-            if (!sendAudit(finalAudit)) return;
-        }
+        PendingAudit insertion = pendingInsertionAudits.computeIfAbsent(device.runtimeId(),
+                id -> initial.insertionAudit().withDecision(device, target));
+        if (!sendAudit(insertion)) return;
         if (!pendingInserts.remove(device.runtimeId(), pending)) return;
-        pendingFinalAudits.remove(device.runtimeId());
+        pendingInsertionAudits.remove(device.runtimeId());
         observed.computeIfPresent(device.runtimeId(), (id, prior) ->
-                prior.identity().equals(pending.identity()) ? prior.withTarget(target) : prior);
+                prior.identity().equals(pending.identity()) ? prior.withTarget(insertion.target()) : prior);
+        if (!target.equals(insertion.target())) {
+            applyLaterPolicy(device, target);
+            return;
+        }
         if ("allow".equals(target)) notifiedRuntime.remove(device.runtimeId());
         if ("block".equals(target) || "reject".equals(target)) notifyBlocked(pending.user(), device);
     }
@@ -660,12 +642,23 @@ public class UsbGuardEventListener {
         }
     }
 
-    private void retryPendingRemovals() {
-        while (!pendingRemovals.isEmpty()) {
-            // Retrying an old removal must not update dedup state for a new
-            // lifecycle that reused the same runtime ID/hash.
-            if (!sendAudit(pendingRemovals.getFirst(), true)) break;
-            pendingRemovals.removeFirst();
+    private void sendDetachedAudit(PendingAudit audit, boolean ignoreRecent) {
+        if (pendingDetachedAudits.isEmpty() && sendAudit(audit, ignoreRecent)) return;
+        if (pendingDetachedAudits.size() < MAX_RECENT_EVENTS) {
+            pendingDetachedAudits.addLast(audit);
+            if ("DISCONNECTED".equals(audit.eventType())) {
+                rememberRecent(recentKey(audit.device(), audit.eventType(), audit.target()), System.currentTimeMillis());
+            }
+        } else {
+            log.error("Pending detached USB audit capacity exhausted; durable audit unavailable");
+        }
+    }
+
+    private void retryDetachedAudits() {
+        while (!pendingDetachedAudits.isEmpty()) {
+            // Delayed observations must not update dedup state for a new lifecycle.
+            if (!sendAudit(pendingDetachedAudits.getFirst(), true)) break;
+            pendingDetachedAudits.removeFirst();
         }
     }
 
@@ -696,6 +689,23 @@ public class UsbGuardEventListener {
                 : device.vendorId() + ":" + device.productId() + ":" + device.serial();
     }
 
+    private static String recentKey(UsbDeviceInfo device, String eventType, String target) {
+        String prefix = identity(device) + ":" + device.runtimeId() + ":" + eventType + ":";
+        // A recovered Remove and a later watch Remove end the same attachment,
+        // even when USBGuard last reported different provisional targets.
+        return "DISCONNECTED".equals(eventType) ? prefix : prefix + target;
+    }
+
+    private void rememberRecent(String key, long now) {
+        if (recent.size() >= MAX_RECENT_EVENTS && !recent.containsKey(key)) {
+            recent.entrySet().removeIf(entry -> now < entry.getValue() || now - entry.getValue() > DEDUP_WINDOW_MILLIS);
+            if (recent.size() >= MAX_RECENT_EVENTS) recent.entrySet().stream()
+                    .min(Comparator.comparingLong(Map.Entry::getValue))
+                    .ifPresent(entry -> recent.remove(entry.getKey(), entry.getValue()));
+        }
+        recent.put(key, now);
+    }
+
     private static UsbDeviceInfo withState(UsbDeviceInfo device, int id, String target) {
         return new UsbDeviceInfo(id, target, device.vendorId(), device.productId(), device.serial(),
                 device.name(), device.hash(), device.interfaces(), device.massStorage(), device.rawRule());
@@ -706,19 +716,19 @@ public class UsbGuardEventListener {
         return sendAudit(audit, false);
     }
 
-    private boolean sendAudit(PendingAudit audit, boolean staleRemovalRetry) {
+    private boolean sendAudit(PendingAudit audit, boolean ignoreRecent) {
         UsbDeviceInfo device = audit.device();
         String eventType = audit.eventType();
         String target = audit.target();
         ActiveUserInfo user = audit.user();
-        if (!isTarget(target)) return false;
+        if (!isTarget(target) && !("CONNECTED".equals(eventType) && "detected".equals(target))) return false;
         String id = identity(device);
-        String key = id + ":" + device.runtimeId() + ":" + eventType + ":" + target;
+        String key = recentKey(device, eventType, target);
         long now = System.currentTimeMillis();
         Long old = recent.get(key);
         // POLICY_APPLIED transitions have their own FIFO/dedup state. The same
         // final target can legitimately recur after an intervening transition.
-        if (!staleRemovalRetry && !"POLICY_APPLIED".equals(eventType)
+        if (!ignoreRecent && !"POLICY_APPLIED".equals(eventType)
                 && old != null && now >= old && now - old < DEDUP_WINDOW_MILLIS) return true;
         // Build the payload inside the failure boundary too: enrollment may not
         // be ready yet, and a rejected event must remain retryable.
@@ -730,25 +740,21 @@ public class UsbGuardEventListener {
                     .linuxUsername(user.username()).linuxUid(user.uid())
                     .sessionId(user.sessionId()).sessionType(user.sessionType()).seat(user.seat())
                     .device(device.toContractDeviceMap()).eventType(eventType)
-                    .decision("allow".equals(target) ? "ALLOWED" : "BLOCKED")
+                    .decision(switch (target) {
+                        case "allow" -> "ALLOWED";
+                        case "detected" -> "DETECTED";
+                        default -> "BLOCKED";
+                    })
                     .occurredAt(audit.occurredAt()).build();
             eventSenderService.enqueuePayload(payload);
             // Removal-side dedup was already reset synchronously at physical
             // Remove. A delayed DISCONNECTED retry must NOT clear the cooldown
             // of a newer insertion that reused the same runtime ID.
-            if ("CONNECTED".equals(eventType)) {
+            if (!ignoreRecent && "CONNECTED".equals(eventType)) {
                 recent.keySet().removeIf(k -> k.startsWith(id + ":" + device.runtimeId() + ":")
                         && k.contains(":DISCONNECTED:"));
             }
-            if (!staleRemovalRetry) {
-                if (recent.size() >= MAX_RECENT_EVENTS && !recent.containsKey(key)) {
-                    recent.entrySet().removeIf(entry -> now < entry.getValue() || now - entry.getValue() > DEDUP_WINDOW_MILLIS);
-                    if (recent.size() >= MAX_RECENT_EVENTS) recent.entrySet().stream()
-                            .min(Comparator.comparingLong(Map.Entry::getValue))
-                            .ifPresent(entry -> recent.remove(entry.getKey(), entry.getValue()));
-                }
-                recent.put(key, now);
-            }
+            if (!ignoreRecent) rememberRecent(key, now);
             return true;
         } catch (RuntimeException error) {
             log.error("USB event durable queue failed; USBGuard remains independent", error);
@@ -766,9 +772,13 @@ public class UsbGuardEventListener {
                         UsbGuardPresenceEvent.PresenceType.REMOVE, parsed.state(), parsed);
         handlePresence(event);
         // In direct test/legacy mode, the caller explicitly supplied the effective state.
-        if ("CONNECTED".equals(eventType) && parsed.massStorage() &&
-                ("block".equals(parsed.state()) || "reject".equals(parsed.state()))) {
-            notifyBlocked(resolveUser(), parsed);
+        if ("CONNECTED".equals(eventType) && parsed.massStorage()) {
+            PendingInsert pending = pendingInserts.get(parsed.runtimeId());
+            if (pending != null) {
+                applyFinalDecision(parsed, parsed.state(), pending);
+            } else if (parsed.runtimeId() < 0 && ("block".equals(parsed.state()) || "reject".equals(parsed.state()))) {
+                notifyBlocked(resolveUser(), parsed);
+            }
         }
     }
 
@@ -783,8 +793,8 @@ public class UsbGuardEventListener {
         resetWatchState();
         observed.clear();
         pendingPolicies.clear();
-        pendingFinalAudits.clear();
-        pendingRemovals.clear();
+        pendingInsertionAudits.clear();
+        pendingDetachedAudits.clear();
         pendingInserts.clear();
         pendingPoliciesRequireLiveVerification = false;
         observedRequireLiveVerification = false;

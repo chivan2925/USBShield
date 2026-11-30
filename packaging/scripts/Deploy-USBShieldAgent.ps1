@@ -53,19 +53,39 @@ $folder = (& $ssh @sshOptions $SshTarget 'mktemp -d /tmp/usbshield-deploy.XXXXXX
 if ($LASTEXITCODE -ne 0 -or $folder -cnotmatch '^/tmp/usbshield-deploy\.[A-Za-z0-9]+$') {
     throw 'Could not create a private upload directory on Ubuntu.'
 }
+$uploads = [ordered]@{
+    'usbshield-agent.deb' = $package
+    'central-ca.pem' = $ca
+    'deploy-agent.sh' = $deploy
+}
+$remoteCleanup = "rm -f -- $folder/usbshield-agent.deb $folder/central-ca.pem $folder/deploy-agent.sh; rmdir -- $folder"
+$local = $null
+$remoteExit = 255
 try {
-    $uploads = @{
-        'usbshield-agent.deb' = $package
-        'central-ca.pem' = $ca
-        'deploy-agent.sh' = $deploy
-    }
+    $local = [IO.Directory]::CreateTempSubdirectory('usbshield-deploy-')
+    $localFiles = @()
     foreach ($upload in $uploads.GetEnumerator()) {
-        & $scp @sshOptions $upload.Value ("${SshTarget}:${folder}/" + $upload.Key)
-        if ($LASTEXITCODE -ne 0) { throw "Failed to upload $($upload.Key)." }
+        $path = Join-Path $local.FullName $upload.Key
+        Copy-Item -LiteralPath $upload.Value -Destination $path
+        $localFiles += $path
     }
+    & $scp @sshOptions @localFiles "${SshTarget}:${folder}/"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not upload the Agent package, CA and deployment script.' }
     # Keep stdout attached to the terminal so sudo and enrollment prompts show immediately.
-    & $ssh @sshOptions -tt $SshTarget "sudo /bin/bash '$folder/deploy-agent.sh' deploy '$folder' '$CentralAddress' '$digest'"
-    if ($LASTEXITCODE -ne 0) { throw 'Ubuntu Agent installation or verification failed.' }
+    & $ssh @sshOptions -tt $SshTarget "trap '$remoteCleanup' EXIT; sudo /bin/bash '$folder/deploy-agent.sh' deploy '$folder' '$CentralAddress' '$digest'"
+    $remoteExit = $LASTEXITCODE
+    if ($remoteExit -eq 255) { throw 'The SSH connection closed before deployment verification. Reconnect to Ubuntu and rerun deployment.' }
+    if ($remoteExit -ne 0) { throw "Ubuntu Agent installation or verification failed (exit $remoteExit). See the Ubuntu output above." }
 } finally {
-    & $ssh @sshOptions $SshTarget "rm -f -- '$folder/usbshield-agent.deb' '$folder/central-ca.pem' '$folder/deploy-agent.sh'; rmdir -- '$folder'"
+    if ($local) {
+        foreach ($name in $uploads.Keys) {
+            Remove-Item -LiteralPath (Join-Path $local.FullName $name) -Force -ErrorAction SilentlyContinue
+        }
+        try { [IO.Directory]::Delete($local.FullName) }
+        catch { Write-Warning "Could not remove the local upload folder $($local.FullName)." }
+    }
+    if ($remoteExit -eq 255) {
+        # A lost terminal may have skipped the remote trap. Do not prompt again just to remove staging.
+        & $ssh @sshOptions -o BatchMode=yes $SshTarget "$remoteCleanup 2>/dev/null"
+    }
 }

@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 724" width="920" height="724" role="img" aria-labelledby="policy-sync-title policy-sync-desc" id="policy-sync-root">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 736" width="920" height="736" font-family="Segoe UI, Arial, sans-serif" role="img" aria-labelledby="policy-sync-title policy-sync-desc" id="policy-sync-root">
   <title id="policy-sync-title">Allow, Revoke và đồng bộ policy</title>
-  <desc id="policy-sync-desc">Luồng đồng bộ USBGuard rules, ACK và báo kết quả Revoke riêng.</desc>
+  <desc id="policy-sync-desc">Luồng Central và Agent từ thay đổi policy đến ACK quy tắc, sự kiện Allow và xác minh chặn Revoke trên thiết bị đang cắm.</desc>
   <defs>
     <marker id="policy-sync-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M 0 1 L 8 5 L 0 9 Z" fill="#526b75" />
     </marker>
   </defs>
-  <rect width="920" height="724" fill="#f3f7f7" />
+  <rect width="920" height="736" fill="#f3f7f7" />
   <text x="40" y="37" font-size="21" font-weight="700" fill="#142f39">Allow, Revoke và đồng bộ policy</text>
   <g fill="none" stroke="#526b75" stroke-width="1.8" marker-end="url(#policy-sync-arrow)">
     <path d="M 250 120 V 144" />
@@ -38,8 +38,8 @@
   </g>
   <g>
     <rect x="40" y="232" width="420" height="64" rx="6" fill="#ffffff" stroke="#8ba5ab" />
-    <text x="56" y="256" font-size="18" font-weight="700" fill="#142f39">Ubuntu · Heartbeat</text>
-    <text x="56" y="278" font-size="15" fill="#274b58">Gửi local version/health, nhận desired version.</text>
+    <text x="56" y="256" font-size="18" font-weight="700" fill="#142f39">Ubuntu · Heartbeat và phiên Linux</text>
+    <text x="56" y="278" font-size="15" fill="#274b58">Agent lấy phiên Linux, gửi health, nhận revision.</text>
   </g>
   <g>
     <rect x="40" y="320" width="420" height="76" rx="6" fill="#e5f1f2" stroke="#397680" />
@@ -54,10 +54,11 @@
     <text x="56" y="486" font-size="15" fill="#274b58">ACK và kết quả Revoke đi theo hai luồng.</text>
   </g>
   <g>
-    <rect x="40" y="520" width="420" height="80" rx="6" fill="#ffffff" stroke="#8ba5ab" />
-    <text x="56" y="544" font-size="18" font-weight="700" fill="#142f39">Central · Nhận ACK và ghi applied version</text>
-    <text x="56" y="566" font-size="15" fill="#274b58">ACK xác nhận revision rules.</text>
-    <text x="56" y="586" font-size="15" fill="#274b58">Agent giữ pending ACK cho đến HTTP 2xx.</text>
+    <rect x="40" y="520" width="420" height="100" rx="6" fill="#ffffff" stroke="#8ba5ab" />
+    <text x="56" y="544" font-size="18" font-weight="700" fill="#142f39">Central · Nhận ACK quy tắc</text>
+    <text x="56" y="566" font-size="15" fill="#274b58">Cập nhật applied version của máy trạm.</text>
+    <text x="56" y="586" font-size="15" fill="#274b58">Ghi sự kiện cho từng revision Allow đủ điều kiện.</text>
+    <text x="56" y="606" font-size="15" fill="#274b58">Quyền Allow dùng sau khi rút và cắm lại USB.</text>
   </g>
   <g>
     <rect x="552" y="232" width="328" height="64" rx="6" fill="#ffffff" stroke="#8ba5ab" />
@@ -79,13 +80,14 @@
   <g>
     <rect x="552" y="520" width="328" height="76" rx="6" fill="#e5f1f2" stroke="#397680" />
     <text x="568" y="544" font-size="18" font-weight="700" fill="#142f39">Agent · Helper và lưu kết quả</text>
-    <text x="568" y="566" font-size="15" fill="#274b58">Gửi HASH qua Unix socket đến helper.</text>
-    <text x="568" y="586" font-size="15" fill="#274b58">Xác minh kernel, lưu rồi gửi lại khi cần.</text>
+    <text x="568" y="566" font-size="15" fill="#274b58">Helper chặn trực tiếp USB đang cắm.</text>
+    <text x="568" y="586" font-size="15" fill="#274b58">Xác minh kernel, lưu và gửi kết quả.</text>
   </g>
   <g>
-    <rect x="552" y="620" width="328" height="76" rx="6" fill="#ffffff" stroke="#8ba5ab" />
+    <rect x="552" y="620" width="328" height="96" rx="6" fill="#ffffff" stroke="#8ba5ab" />
     <text x="568" y="644" font-size="18" font-weight="700" fill="#142f39">Central · Nhận kết quả Revoke</text>
-    <text x="568" y="666" font-size="15" fill="#274b58">Kiểm credential, revision và deadline.</text>
-    <text x="568" y="686" font-size="15" fill="#274b58">Bằng chứng hết hạn → chờ kết quả mới.</text>
+    <text x="568" y="666" font-size="15" fill="#274b58">Xác minh chặn → ghi Áp dụng Revoke.</text>
+    <text x="568" y="686" font-size="15" fill="#274b58">Lưu tên Linux theo báo cáo của Agent.</text>
+    <text x="568" y="706" font-size="15" fill="#274b58">Chờ kết quả mới nếu bằng chứng hết hạn.</text>
   </g>
 </svg>

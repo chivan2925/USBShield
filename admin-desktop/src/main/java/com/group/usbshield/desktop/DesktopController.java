@@ -34,9 +34,6 @@ import java.util.regex.Pattern;
 import static com.group.usbshield.desktop.CentralData.*;
 import static com.group.usbshield.desktop.DesktopLabels.time;
 import static com.group.usbshield.desktop.DesktopLabels.status;
-import static com.group.usbshield.desktop.DesktopLabels.fileOperation;
-import static com.group.usbshield.desktop.DesktopLabels.fileDirection;
-import static com.group.usbshield.desktop.DesktopLabels.filePath;
 import com.group.usbshield.desktop.DesktopTable.Row;
 
 final class DesktopController implements AutoCloseable {
@@ -46,7 +43,6 @@ final class DesktopController implements AutoCloseable {
     private enum View {
         DASHBOARD("Tổng quan"), ENDPOINTS("Máy trạm"), DEVICES("USB"),
         WHITELIST("Danh sách cho phép"), EVENTS("Sự kiện USB"), AUDIT("Nhật ký quản trị"),
-        FILE_ACTIVITY("Hoạt động tệp"),
         SETTINGS("Cài đặt tài khoản");
         final String title;
         View(String title) { this.title = title; }
@@ -95,7 +91,6 @@ final class DesktopController implements AutoCloseable {
     @FXML private Button whitelistNav;
     @FXML private Button eventsNav;
     @FXML private Button auditNav;
-    @FXML private Button fileActivityNav;
     @FXML private Button settingsNav;
     @FXML private Label notice;
     @FXML private ProgressIndicator progress;
@@ -153,7 +148,7 @@ final class DesktopController implements AutoCloseable {
         configureSearchControls();
         navigation = Map.of(View.DASHBOARD, dashboardNav, View.ENDPOINTS, endpointsNav,
                 View.DEVICES, devicesNav, View.WHITELIST, whitelistNav, View.EVENTS, eventsNav,
-                View.AUDIT, auditNav, View.FILE_ACTIVITY, fileActivityNav, View.SETTINGS, settingsNav);
+                View.AUDIT, auditNav, View.SETTINGS, settingsNav);
         workspace.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
             if (event.getTarget() instanceof Node node && inside(node, DatePicker.class)) return;
             if (fromDate.isFocused() || toDate.isFocused()) workspace.requestFocus();
@@ -249,7 +244,6 @@ final class DesktopController implements AutoCloseable {
     @FXML private void openDevices() { navigate(View.DEVICES); }
     @FXML private void openWhitelist() { navigate(View.WHITELIST); }
     @FXML private void openEvents() { navigate(View.EVENTS); }
-    @FXML private void openFileActivity() { navigate(View.FILE_ACTIVITY); }
     @FXML private void openAudit() { navigate(View.AUDIT); }
     @FXML private void openSettings() {
         if (view != View.SETTINGS) navigate(View.SETTINGS);
@@ -292,8 +286,8 @@ final class DesktopController implements AutoCloseable {
         var states = switch (target) {
             case ENDPOINTS -> List.of("online", "offline");
             case DEVICES -> List.of("allowed", "blocked", "detected", "disconnected");
-            case EVENTS -> demo ? List.of("ALLOWED", "BLOCKED", "SUCCEEDED", "FAILED") : List.of("ALLOWED", "BLOCKED", "SUCCEEDED");
-            case FILE_ACTIVITY -> List.of("SUCCEEDED", "FAILED", "UNKNOWN");
+            case EVENTS -> demo ? List.of("ALLOWED", "BLOCKED", "SUCCEEDED", "FAILED")
+                    : List.of("ALLOWED", "BLOCKED", "DETECTED", "SUCCEEDED");
             default -> List.<String>of();
         };
         stateFilter.getItems().setAll(states);
@@ -301,18 +295,15 @@ final class DesktopController implements AutoCloseable {
         stateFilter.getSelectionModel().selectFirst();
         show(stateFilter, !states.isEmpty());
         boolean searchable = target != View.DASHBOARD && target != View.AUDIT;
-        boolean fileActivity = target == View.FILE_ACTIVITY;
-        stateFilter.setAccessibleText(fileActivity || target == View.EVENTS ? "Kết quả" : "Trạng thái");
-        eventType.setAccessibleText(fileActivity ? "Hướng truyền" : "Loại sự kiện");
-        if (fileActivity) {
-            eventType.getItems().setAll(ALL_STATES, "HOST_TO_USB", "USB_TO_HOST", "UNKNOWN", "NOT_APPLICABLE");
-        } else if (demo) {
+        stateFilter.setAccessibleText(target == View.EVENTS ? "Kết quả" : "Trạng thái");
+        eventType.setAccessibleText("Loại sự kiện");
+        if (demo) {
             eventType.getItems().setAll(ALL_STATES, "CONNECTED", "DISCONNECTED", "DEMO_ALLOW", "DEMO_REVOKE");
         } else {
-            eventType.getItems().setAll(ALL_STATES, "CONNECTED", "DISCONNECTED", "POLICY_APPLIED");
+            eventType.getItems().setAll(ALL_STATES, "CONNECTED", "DISCONNECTED", "POLICY_ALLOW_APPLIED", "POLICY_REVOKE_APPLIED");
         }
         eventType.getSelectionModel().selectFirst();
-        show(eventType, target == View.EVENTS || fileActivity);
+        show(eventType, target == View.EVENTS);
         show(searchBar, searchable);
         show(fromDate, searchable);
         show(toDate, searchable);
@@ -388,7 +379,6 @@ final class DesktopController implements AutoCloseable {
                             status(d.status()), whitelistStatus(d), time(d.detectedAt()))), true);
             case WHITELIST -> run(() -> client.whitelist(requestedPage, filters.search(), workstation, "", dates), this::presentWhitelist, true);
             case EVENTS -> loadEvents(requestedPage, workstation, filters, dates);
-            case FILE_ACTIVITY -> loadFileActivity(requestedPage, workstation, filters, dates);
             case AUDIT -> run(() -> client.audit(requestedPage), page -> present(page,
                     List.of("Thời điểm", "Tài khoản", "Thao tác", "Lý do", "Máy trạm", "USB / Đối tượng", "Revision", "Kết quả"),
                     a -> cells(time(a.occurredAt()), a.actorUsername(), status(a.action()),
@@ -427,45 +417,7 @@ final class DesktopController implements AutoCloseable {
         run(() -> client.events(index, filters), page -> present(page, eventHeadings(), this::eventCells), true);
     }
 
-    private void loadFileActivity(int index, String workstation, Filters draft, DateRange dates) {
-        var filters = Map.of("endpointId", workstation, "q", draft.search(), "result", draft.state(),
-                "direction", draft.eventType(), "from", iso(dates.from()), "before", iso(dates.before()));
-        run(() -> client.fileActivity(index, filters), page -> {
-            displayRows(page.content(), List.of("Thời điểm", "Thao tác", "Nguồn → Đích", "Hướng", "Máy trạm", "USB", "UID", "Kết quả"),
-                    this::fileCells);
-            pageIndex = index;
-            pageLabel.setText("Trang " + (index + 1));
-            setPageButtons(index, page.hasMore());
-        }, true, this::showFileMonitoringFailure);
-    }
-
     private static String iso(Instant time) { return time == null ? "" : time.toString(); }
-
-    private List<String> fileCells(FileActivity row) {
-        var event = row.event();
-        String stamp = time(event.observedAt());
-        String operation = fileOperation(event.operation());
-        String direction = fileDirection(row.direction());
-        String path = DesktopLabels.fileTransfer(event);
-        String result = fileResult(event.result());
-        return cells(stamp, operation, path, direction, row.endpointId(), event.usbHash(), event.uid(), result);
-    }
-
-    private static String fileEvidence(String value) {
-        return switch (value) {
-            case "OBSERVED" -> "Quan sát trực tiếp";
-            case "INFERRED" -> "Suy luận";
-            default -> "Chưa xác định";
-        };
-    }
-
-    private static String fileResult(String value) {
-        return switch (value) {
-            case "SUCCEEDED" -> "Thao tác hệ thống thành công";
-            case "FAILED" -> "Thao tác hệ thống thất bại";
-            default -> "Chưa xác định kết quả";
-        };
-    }
 
     static Instant inclusiveEventEnd(LocalDate date, ZoneId zone) {
         return date.plusDays(1).atStartOfDay(zone).toInstant().minus(1, ChronoUnit.MICROS);
@@ -485,9 +437,8 @@ final class DesktopController implements AutoCloseable {
             @Override protected void updateItem(String value, boolean empty) {
                 super.updateItem(value, empty);
                 setText(value == null ? (button ? ALL_STATES : null) : switch (value) {
-                    case "HOST_TO_USB", "USB_TO_HOST", "NOT_APPLICABLE" -> fileDirection(value);
-                    case "SUCCEEDED" -> view == View.EVENTS ? "Thành công" : fileResult(value);
-                    case "FAILED" -> view == View.EVENTS ? "Thất bại" : fileResult(value);
+                    case "SUCCEEDED" -> "Thành công";
+                    case "FAILED" -> "Thất bại";
                     case "DEMO_ALLOW" -> "Áp dụng Allow";
                     case "DEMO_REVOKE" -> "Áp dụng Revoke";
                     case "UNKNOWN" -> "Chưa xác định";
@@ -510,7 +461,7 @@ final class DesktopController implements AutoCloseable {
 
     private List<String> eventCells(Event event) {
         return cells(time(event.occurredAt()), DesktopLabels.eventType(event), DesktopLabels.eventResult(event), event.hostname(),
-                event.device() == null ? null : event.device().name(), event.linuxUsername());
+                event.device() == null ? null : event.device().name(), DesktopLabels.eventUser(event));
     }
 
     private <T> void present(Page<T> page, List<String> headings, Function<T, List<String>> adapter) {
@@ -555,7 +506,6 @@ final class DesktopController implements AutoCloseable {
             case Endpoint endpoint -> openScope(endpoint.endpointId());
             case Rule rule -> ruleDetail(rule);
             case Event event -> run(() -> client.event(event.id()), this::eventDetail, true);
-            case FileActivity file -> fileActivityDetail(file);
             case Audit audit -> auditDetail(audit);
             default -> { }
         }
@@ -570,15 +520,6 @@ final class DesktopController implements AutoCloseable {
         var revoke = new ButtonType("Thu hồi quyền USB", ButtonBar.ButtonData.OTHER);
         dialog.getDialogPane().getButtonTypes().addFirst(revoke);
         if (dialog.showAndWait().orElse(ButtonType.CLOSE) == revoke) revokeRule(rule);
-    }
-
-    private void fileActivityDetail(FileActivity row) {
-        var e = row.event();
-        detail("Hoạt động tệp", lines("Máy trạm", row.endpointId(), "HASH", e.usbHash(),
-                "Volume", e.volumeId(), "Thời điểm", time(e.observedAt()), "Central nhận", time(row.receivedAt()),
-                "UID", e.uid(), "Audit UID", e.auditUid(), "Thao tác", fileOperation(e.operation()),
-                "Hướng", fileDirection(row.direction()), "Bằng chứng", fileEvidence(e.evidence()),
-                "Kết quả", fileResult(e.result()), "Nguồn", filePath(e.source()), "Đích", filePath(e.destination())));
     }
 
     private void auditDetail(Audit a) {
@@ -653,7 +594,6 @@ final class DesktopController implements AutoCloseable {
         scopeAction("USB đã thấy", () -> showView(View.DEVICES, null));
         scopeAction("Quyền cho phép", () -> showView(View.WHITELIST, null));
         scopeAction("Sự kiện USB", () -> showView(View.EVENTS, null));
-        scopeAction("Hoạt động tệp", () -> showView(View.FILE_ACTIVITY, null));
         scopeAction("Cấp vé đăng ký", () -> issueTicket(workstation.endpointId()));
         scopeAction("Thu hồi thông tin xác thực Agent", () -> revokeCredential(workstation));
     }
@@ -718,13 +658,25 @@ final class DesktopController implements AutoCloseable {
         var d = e.device();
         String reason = "CONNECTED".equals(e.eventType()) && "USB_POLICY_BLOCKED".equals(e.decisionReason())
                 ? lines("Lý do", "Agent ghi nhận quyết định chặn USB trong sự kiện này.") : "";
-        boolean application = "POLICY_APPLIED".equals(e.eventType());
+        boolean application = DesktopLabels.isPolicyApplication(e);
+        boolean confirmation = DesktopLabels.isRevokeConfirmation(e);
+        boolean allowAck = "POLICY_ALLOW_APPLIED".equals(e.eventType());
+        String timestamps = confirmation
+                ? lines("Central nhận xác nhận chặn", time(e.receivedAt()))
+                : lines("Thời điểm", time(e.occurredAt()), "Central nhận", time(e.receivedAt()));
+        String workstationUser = DesktopLabels.eventUser(e);
+        String attribution = confirmation
+                ? lines("Người dùng máy trạm trong chu kỳ áp dụng", workstationUser,
+                        "Admin yêu cầu", e.revokeRequestedBy(), "Nguồn xác nhận", "Agent")
+                : allowAck ? lines("Người dùng máy trạm trong chu kỳ áp dụng", workstationUser,
+                        "Nguồn xác nhận", "Agent đã áp dụng quy tắc Allow. Cần rút và cắm lại USB.")
+                : lines("Người dùng", workstationUser, "UID", e.linuxUid(),
+                        "Phiên", e.sessionId(), "Loại phiên", e.sessionType(), "Seat", e.seat());
         String content = lines("Máy trạm", e.hostname(), "ID máy trạm", e.endpointId(),
                 "USB", d == null ? null : d.name(), "HASH", d == null ? null : d.hash(),
-                "Sự kiện", DesktopLabels.eventType(e), "Mã sự kiện", e.eventType(), application ? "Kết quả áp dụng" : "Quyết định", DesktopLabels.eventResult(e),
-                "Thời điểm", time(e.occurredAt()), "Central nhận", time(e.receivedAt()), "Người dùng", e.linuxUsername(),
-                "UID", e.linuxUid(), "Phiên", e.sessionId(), "Loại phiên", e.sessionType(), "Seat", e.seat()) + reason;
-        if (application) content += lines("Trạng thái USB ghi nhận", status(e.decision()));
+                "Sự kiện", DesktopLabels.eventType(e), "Mã sự kiện", e.eventType(), application ? "Kết quả áp dụng" : "Quyết định", DesktopLabels.eventResult(e))
+                + timestamps + attribution + reason;
+        if (application && !allowAck) content += lines("Trạng thái USB ghi nhận", status(e.decision()));
         var dialog = detailDialog("Sự kiện USB", content);
         var endpointLink = new ButtonType("Mở máy trạm", ButtonBar.ButtonData.OTHER);
         if (e.endpointId() != null) dialog.getDialogPane().getButtonTypes().addFirst(endpointLink);
@@ -949,14 +901,6 @@ final class DesktopController implements AutoCloseable {
         show(progress, false);
         show(cancel, false);
         message("", false);
-    }
-
-    private void showFileMonitoringFailure(Throwable error) {
-        if (error instanceof DesktopBackend.RequestFailure response && response.status() == 404) {
-            message("Theo dõi tệp chưa khả dụng. Kiểm tra pilot đã được bật trên Central.", true);
-            return;
-        }
-        showFailure(error);
     }
 
     private void showFailure(Throwable error) {

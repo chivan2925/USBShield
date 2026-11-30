@@ -16,6 +16,14 @@ Nếu dùng thêm adapter NAT cho tải gói, ngắt adapter đó khi nghiệm t
 
 ## Luồng USB trên Ubuntu guest
 
+Trên Central, dùng [lệnh triển khai Agent qua SSH](IT_SETUP_GUIDE.md#2-chuẩn-bị-ubuntu-và-triển-khai-agent-từ-windows) và chờ `ONLINE_ENDPOINT`. Kiểm **Trực tuyến** ở **Máy trạm**. Dùng USB thử riêng có dữ liệu có thể mất.
+
+1. Cắm USB chưa được cấp phép vào guest. Kiểm **Đã cắm · Bị chặn** và thông báo Ubuntu nếu Agent nhận diện được phiên.
+2. Trên Central bấm **Cho phép**, nhập lý do, chờ **Áp dụng Allow** và đối chiếu **Policy/ACK**. Rút rồi cắm lại. Kiểm **Đã cắm · Được phép**, USB sử dụng được và lần cắm lại không sinh thêm dòng **Áp dụng Allow**.
+3. Giữ USB đang cắm, bấm **Thu hồi** và nhập lý do. Kiểm USB mất quyền truy cập và sự kiện **Áp dụng Revoke** xuất hiện sau khi Central nhận xác nhận chặn. Đọc trạng thái của đúng lần Revoke trong **Nhật ký quản trị**.
+4. Có thể lặp lại với phiên Linux thứ hai. Cột **Người dùng** trong sự kiện phản ánh phiên Agent quan sát; cột **Tài khoản** trong audit phản ánh tài khoản USBShield đã thao tác. Dòng **Đã rút** hiện `—` ở **Quyết định / Kết quả**.
+
+
 Xác định VID:PID từ USB rồi chạy lệnh sau từ repository root. Dùng Python 3 và quyền sudo để đọc USBGuard. Script hướng dẫn rút/cắm, Allow và Revoke, tự chờ trạng thái ở từng bước.
 
 ```bash
@@ -43,7 +51,7 @@ Adapter lab chỉ báo `NOT_PRESENT` khi inventory kernel không còn USB ở c�
 | Ngắt Internet, giữ LAN | Giữ kết nối nội bộ Windows–Ubuntu. Xác minh WAN đã ngắt qua cấu hình lab. Chạy [ACL verifier](../packaging/tests/verify-phase3-https-acl.sh) từ Central và từ Ubuntu Agent với CA phù hợp. Mở Desktop, lưu policy, xem heartbeat/pull/ACK và thực hiện lại luồng USB. |
 | Ngắt LAN và nối lại | Ghi desired/applied trước khi ngắt riêng đường Agent–Central. Trên Central tạo một thay đổi whitelist thật cho endpoint đó. Trên Agent, cắm hoặc rút USB mẫu và ghi lại thời điểm để đối chiếu event. Kiểm desired mới còn pending và USBGuard dùng policy cũ. Nối lại, đối chiếu revision và event ở Central, kiểm event chỉ xuất hiện một lần. Lặp qua reboot trong phiên nghiệm thu recovery. |
 | Cô lập workspace và máy trạm | Dùng hai workspace và hai endpoint. Xác minh Allow A không cấp quyền cho B, dữ liệu và chức năng của A không xuất hiện dưới B. |
-| USB đang bận và theo dõi tệp | Dùng USB scratch để kiểm Revoke khi I/O đang chạy, nhiều phân vùng, offline/replay và các tình huống GNOME Files/cp/mv. Đối chiếu [phạm vi pilot](FILE_MONITORING.md) và [ma trận nghiệm thu](../BLUEPRINT.md). |
+| USB đang bận | Dùng USB thử riêng để kiểm Revoke khi đang I/O, nhiều phân vùng hoặc sau khi phục hồi kết nối. Đối chiếu trạng thái chặn của cùng lần gắn với [ma trận nghiệm thu](../BLUEPRINT.md#13-acceptance-test-matrix-target). |
 | Lifecycle và quyền | Kiểm cài sạch và restart cùng các bước privilege/TLS thuộc ma trận. Ghi riêng ca nâng cấp/gỡ theo khả năng của từng gói và các ca còn thiếu. |
 
 Giữ kết quả theo từng ca trong chat hoặc log ngoài repository. Lưu phiên bản gói, pha mạng và kết quả quan sát. PASS của script áp dụng cho các checkpoint USBGuard/kernel mà script đã chạy.

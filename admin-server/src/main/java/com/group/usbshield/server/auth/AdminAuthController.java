@@ -18,7 +18,9 @@ public class AdminAuthController {
     private final PasswordEncoder encoder;
     private final AdminUserRepository adminUsers;
     private final WorkspaceRepository workspaces;
-    public record Login(@NotBlank String username,@NotBlank String password){}
+    public record Login(@NotBlank String username, @NotBlank String password) {
+        @Override public String toString() { return "Login[redacted]"; }
+    }
     @GetMapping("/csrf") public Map<String,String> csrf(CsrfToken token){return Map.of("token",token.getToken(),"headerName",token.getHeaderName());}
     @PostMapping("/login") @org.springframework.transaction.annotation.Transactional
     public Map<String,String> login(@Valid @RequestBody Login body,HttpServletRequest request,HttpServletResponse response){

@@ -160,7 +160,7 @@ public class HeartbeatCoordinator {
             if (newer || lastRequestedVersion == null || now - lastVerificationAttempt >= interval) {
                 lastRequestedVersion = desiredVersion;
                 lastVerificationAttempt = now;
-                lastVerificationSuccess = policySyncService.syncPolicy(registration, desiredVersion) ? now : 0;
+                lastVerificationSuccess = policySyncService.syncPolicy(registration, desiredVersion, currentUser) ? now : 0;
             }
         }
 

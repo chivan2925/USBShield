@@ -14,7 +14,7 @@ Ubuntu chạy USBGuard và Agent systemd dưới tài khoản dịch vụ `usbsh
 | Desktop → Server | HTTPS qua `127.0.0.1` và CA đã provision. JavaFX chuyển HTTP sang luồng nền và giữ session trong bộ nhớ. Spring Security xác minh session, CSRF và workspace của principal. |
 | Tạo tài khoản → Windows Central | Trang đăng nhập mở form sau khi Windows xác nhận quyền quản trị. Helper gọi profile bảo trì non-web. Server tạo tài khoản, workspace và audit trong một transaction. |
 | Agent → Server | Enrollment v2 dùng vé theo slot đã gắn installation ID. Các request sau claim dùng credential riêng của endpoint. Central kiểm workspace, endpoint và generation trước khi đọc hoặc ghi trạng thái Agent. |
-| Agent → USBGuard | IPC ACL riêng cho service account. Daemon áp dụng rules local. |
+| Agent → USBGuard | IPC ACL riêng cho service account. Daemon áp dụng rules local. Helper Revoke có Unix socket riêng và quyền hẹp. |
 | Agent → notifier | IPC local cho thông báo đến desktop user. Active session là attribution tốt nhất có thể, có thể là `UNKNOWN`. |
 
 ## USB insert, enforcement và sự kiện
@@ -27,21 +27,19 @@ USBGuard cho thiết bị không có interface Mass Storage đi qua base allow r
 
 ![Admin cập nhật policy, Agent reconcile rules, gửi ACK và báo kết quả Revoke riêng](../diagrams/policy-sync.svg)
 
-Mỗi Allow/Revoke thực sự đổi quyền ghi actor, endpoint, HASH, revision và lý do vào `admin_audit` cùng giao dịch cập nhật policy. Central ghi kết quả từ chối vào audit ở các luồng Admin hỗ trợ. ACK và biên nhận Revoke thuộc phía Agent. Sự kiện USB bị Block hiển thị mã lý do mặc định từ quyết định đã ghi. Sự kiện rút giữ dữ liệu gốc ở API và hiện `—` ở cột quyết định trong Desktop.
+Mỗi Allow/Revoke thực sự đổi quyền ghi actor, endpoint, HASH, revision và lý do vào `admin_audit` cùng giao dịch cập nhật policy. Central ghi kết quả từ chối vào audit ở các luồng Admin hỗ trợ. ACK và biên nhận Revoke thuộc phía Agent. Desktop hiện **Đã cắm · Bị chặn** từ quyết định USBGuard đã ghi. Sự kiện rút giữ dữ liệu gốc ở API và hiện `—` ở cột quyết định trong Desktop.
 
 Allow được xác thực theo endpoint đã báo thiết bị và HASH hợp lệ. Revoke tắt mục whitelist và ghi obligation theo đúng workspace và endpoint trong cùng giao dịch. Allow lại kết thúc obligation. Server tăng desired version khi thực sự thay đổi. Agent heartbeat gửi version local và health, rồi pull snapshot khi version đổi hoặc đến kỳ kiểm tra. Agent kiểm JSON, whitelist và obligation được thương lượng, rồi lưu checkpoint của revision cùng digest trước khi reconcile USBGuard. Agent từ chối heartbeat lùi dưới mốc đã biết trong phiên, pull thấp hơn revision đã yêu cầu, snapshot cùng revision đổi HASH hoặc obligation, và việc mất contract đã kích hoạt. Checkpoint vẫn giữ các ràng buộc qua restart, kể cả khi lần reconcile trước chưa xong.
 
 Central ghi biên nhận thao tác cùng transaction và kiểm revision kỳ vọng dưới khóa endpoint. Agent có thể khôi phục dữ liệu thực thi đã lưu khi mất LAN, sau đó kéo lại policy để gửi ACK hoặc lấy cửa sổ báo cáo bằng chứng mới.
 
-Sau khi kiểm tra rules, Agent lưu applied version và pending ACK trước khi gửi ACK. Pending ACK chỉ được xóa khi nhận HTTP 2xx. Lần thử tiếp theo đi qua pull và reconcile mới. Khi endpoint mất LAN, desired version có thể đi trước applied version. Allow có hiệu lực ở lần cắm tiếp theo. ACK xác nhận revision rules đã áp dụng. Kết quả chặn thiết bị đang cắm đi theo luồng Revoke riêng.
+Sau khi kiểm tra rules, Agent lưu applied version và pending ACK trước khi gửi ACK. Pending ACK chỉ được xóa khi nhận HTTP 2xx. Lần thử tiếp theo đi qua pull và reconcile mới. Khi endpoint mất LAN, desired version có thể đi trước applied version. ACK xác nhận revision rules đã áp dụng. Central ghi **Áp dụng Allow** một lần cho mỗi revision Allow có hiệu lực trong snapshot đã ACK. Người dùng rút và cắm lại USB để nhận quyền mới. Trạng thái vật lý vẫn lấy từ quan sát USBGuard.
 
-Sau khi lưu applied rules, Agent gọi [AttachedStorageRevoke](../client-agent/src/main/java/com/group/usbshield/agent/usbguard/AttachedStorageRevoke.java) theo danh sách Revoke của snapshot. Agent chặn cục bộ và lưu kết quả cùng sequence trước khi gửi. Khi có nhiều yêu cầu, Agent gửi báo cáo đầu tiên đã lưu trên luồng nền trong lúc tiếp tục kiểm USB còn lại. Khi hết cửa sổ hoặc mất LAN, Agent ưu tiên các kết quả còn chờ ở lần pull tiếp theo. Agent quan sát lại trước khi gửi và giữ receipt cũ nếu bằng chứng và cửa sổ trùng nhau. Allow mới bỏ yêu cầu cũ. Central lưu bản nhận mới nhất theo yêu cầu và credential generation.
+Sau khi lưu applied rules, Agent gọi [AttachedStorageRevoke](../client-agent/src/main/java/com/group/usbshield/agent/usbguard/AttachedStorageRevoke.java) theo danh sách Revoke của snapshot. Agent chặn cục bộ và lưu kết quả cùng sequence trước khi gửi. Khi có nhiều yêu cầu, Agent gửi báo cáo đầu tiên đã lưu trên luồng nền trong lúc tiếp tục kiểm USB còn lại. Khi hết cửa sổ hoặc mất LAN, Agent ưu tiên các kết quả còn chờ ở lần pull tiếp theo. Agent quan sát lại trước khi gửi và giữ receipt cũ nếu bằng chứng và cửa sổ trùng nhau. Allow mới bỏ yêu cầu cũ. Central lưu bản nhận mới nhất theo yêu cầu và credential generation. Lần xác nhận chặn thành công tạo một sự kiện **Áp dụng Revoke** cho obligation tương ứng. Agent gửi tên phiên Linux đã quan sát trong cùng chu kỳ áp dụng qua ACK và báo cáo Revoke. Central lưu tên cùng sự kiện; bản ghi thiếu tên hiển thị **Chưa xác định**. Audit lưu riêng tài khoản USBShield đã yêu cầu thao tác.
+
+Nếu reconcile rules thất bại sau khi Agent đã xác thực và lưu checkpoint của snapshot, Agent vẫn thử chặn cục bộ theo các yêu cầu Revoke trong checkpoint. Central tiếp tục thấy revision cũ. ACK và báo cáo thực thi chờ lần đồng bộ có thể kiểm tra lại rules.
 
 Gói Agent R1 bật Revoke native trên cấu hình Ubuntu 24.04 amd64 được hỗ trợ. Agent gửi một HASH tới helper riêng qua Unix socket. Helper xác thực UID của Agent và danh tính tiến trình USBGuard, chọn Mass Storage trên cùng kết nối rồi xác minh lại định danh, `authorized=0` và việc các block device dưới đúng node USB đã biến mất. systemd chạy USBGuard foreground để PID tạo listener khớp `MainPID`. Helper dùng tài khoản riêng và ACL chỉ cho thao tác cần thiết. Khi backend vắng hoặc không qua xác thực, Central nhận `FAILED/BACKEND_UNAVAILABLE`. [Cấu hình và kiểm thử lab](LAB_ACCEPTANCE_GUIDE.md)
-
-## Theo dõi tệp USB
-
-Collector Linux Audit chạy riêng với Agent và dùng rule giới hạn theo thư mục. Hàng đợi metadata có quota độc lập với sự kiện bảo vệ USB. Central suy ra workspace từ credential Agent và Desktop đọc bằng phiên Admin. [Sơ đồ luồng dữ liệu](../diagrams/file-monitoring.svg) · [Cấu hình và cách đọc kết quả pilot](FILE_MONITORING.md)
 
 ## Quyết định v2.5
 
@@ -51,5 +49,4 @@ Collector Linux Audit chạy riêng với Agent và dùng rule giới hạn theo
 
 - [Workspace, enrollment và chuyển đổi dữ liệu](adr/0001-workspace-enrollment.md)
 - [Policy versioning và xác nhận Revoke](adr/0002-policy-sync-revoke.md)
-- [Quan sát file USB và giới hạn dữ liệu](adr/0003-file-observation-privacy.md)
 - [Central Desktop và cài đặt Windows](adr/0004-desktop-windows-installation.md)

@@ -49,6 +49,7 @@ final class CentralData {
     record Event(Long id, String endpointId, String hostname, String linuxUsername, Long linuxUid,
                  String sessionId, String sessionType, String seat, EventDevice device, String eventType,
                  String decision, String decisionReason, String occurredAt, String receivedAt, Long usbDeviceId,
+                 String revokeRequestedBy,
                  @JsonIgnore DemoPolicyApplication demoPolicy) {}
     record DemoPolicyApplication(Action action, boolean succeeded) {
         enum Action { ALLOW, REVOKE }
@@ -57,15 +58,6 @@ final class CentralData {
                  String endpointId, String deviceHash, Long policyVersion, String reason, Long currentAppliedRevision,
                  String enforcementOutcome, String enforcementReceivedAt, Integer enforcementMatched,
                  Integer enforcementVerified, String enforcementFailure, String outcome) {}
-    record ActivityPage(List<FileActivity> content, boolean hasMore) {}
-    record FileActivity(String endpointId, String receivedAt, String direction, FileEvent event) {}
-    record FileEvent(String observedAt, String usbHash, String volumeId, Long uid, Long auditUid, String operation,
-                     String result, String evidence, FilePath source, FilePath destination) {}
-    record FilePath(String side, String relativePath) {}
-    record FileMonitor(String status, long gaps, String lastGapAt, String receivedAt, InventorySample sample) {}
-    record InventorySample(String observedAt, List<InventoryVolume> volumes) {}
-    record InventoryVolume(String usbHash, String volumeId, boolean partial, List<InventoryItem> items) {}
-    record InventoryItem(String relativePath, String kind, Long size, String modifiedAt) {}
     record Slot(String endpointId) {}
     record Ticket(String expiresAt, String enrollmentToken) {
         @Override public String toString() { return "Ticket[expiresAt=" + expiresAt + "]"; }

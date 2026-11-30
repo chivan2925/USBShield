@@ -1,6 +1,6 @@
 # USBShield
 
-USBShield quản lý USB Mass Storage trên Ubuntu từ ứng dụng JavaFX trên Windows. Mỗi máy trạm thuộc một workspace và mặc định chặn USB lưu trữ chưa được cấp phép. Sau khi Agent đồng bộ Allow, rút USB và cắm lại để sử dụng. Revoke yêu cầu Agent chặn USB đang cắm khi nhận policy và báo kết quả xác minh riêng. Sau khi cài đặt và đăng ký, Central và Agent trao đổi qua LAN khi mất Internet.
+USBShield quản lý USB Mass Storage trên Ubuntu từ ứng dụng JavaFX trên Windows. Mỗi máy trạm thuộc một workspace và mặc định chặn USB lưu trữ chưa được cấp phép. Khi **Sự kiện USB** ghi **Áp dụng Allow**, rút USB rồi cắm lại để sử dụng. Khi nhận Revoke, Agent chặn trực tiếp USB đang cắm và báo kết quả xác minh riêng. Sau khi cài đặt và đăng ký, Central và Agent trao đổi qua LAN khi mất Internet.
 
 ## Bắt đầu
 
@@ -10,8 +10,6 @@ Dùng bộ cài tích hợp đi kèm bản phát hành khi có. Tải asset `USB
 2. **Ubuntu 24.04 amd64.** Từ thư mục USBShield đã cài trên Windows, chạy script `agent\Deploy-USBShieldAgent.ps1` bằng PowerShell đi kèm để triển khai Agent qua SSH. Script chuyển gói `.deb` và CA, thiết lập `https://usbshield.lab` rồi chờ heartbeat. Với máy đăng ký lần đầu, Admin xác minh Installation ID và cấp vé một lần trong Desktop. [Điều kiện cài và lệnh triển khai](docs/IT_SETUP_GUIDE.md#cài-nhanh-từ-gói-r1)
 
 **Thử giao diện:** Chế độ demo chạy bằng `--demo`, dùng dữ liệu mô phỏng và chạy độc lập với Central và Agent. [Cách chạy và tài khoản demo](docs/ADMIN_GUIDE.md#chế-độ-demo)
-
-**Theo dõi tệp:** Pilot tùy chọn hỗ trợ NTFS dùng driver `ntfs3` và thư mục Ubuntu được cấu hình. Pilot lưu metadata và mức bằng chứng quan sát. [Phạm vi và giới hạn pilot](docs/FILE_MONITORING.md)
 
 - [Sử dụng Central Admin Desktop](docs/ADMIN_GUIDE.md)
 - [Kiến trúc và sơ đồ luồng](docs/ARCHITECTURE.md)

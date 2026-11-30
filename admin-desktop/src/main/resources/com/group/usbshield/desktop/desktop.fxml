@@ -37,7 +37,6 @@
                         <Button fx:id="devicesNav" text="USB" maxWidth="Infinity" onAction="#openDevices" styleClass="nav"/>
                         <Button fx:id="whitelistNav" text="Danh sách cho phép" maxWidth="Infinity" onAction="#openWhitelist" styleClass="nav"/>
                         <Button fx:id="eventsNav" text="Sự kiện USB" maxWidth="Infinity" onAction="#openEvents" styleClass="nav"/>
-                        <Button fx:id="fileActivityNav" text="Hoạt động tệp" maxWidth="Infinity" onAction="#openFileActivity" styleClass="nav"/>
                         <Button fx:id="auditNav" text="Nhật ký quản trị" maxWidth="Infinity" onAction="#openAudit" styleClass="nav"/>
                         <Region VBox.vgrow="ALWAYS"/>
                         <Label fx:id="identity" styleClass="sidebar-account" wrapText="true"/>

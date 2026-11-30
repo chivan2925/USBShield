@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -219,6 +220,9 @@ class UsbGuardIpcRecoverySynchronizationTest {
         assertEquals(0, listener.trackedPendingPolicyQueueCount());
         when(gateway.listDevices()).thenReturn(List.of());
         listener.recoverPending(true); // missed Remove while watch was disconnected
+        listener.recoverPending(true); // the same absent attachment must not emit again
+        verify(sender).enqueuePayload(argThat(event -> event != null
+                && "DISCONNECTED".equals(event.getEventType()) && "UNKNOWN".equals(event.getLinuxUsername())));
         verify(notifier).onUsbRemoved(any(), argThat(device ->
                 device.runtimeId() == 11 && HASH.equals(device.hash())));
         presence(11, "Insert"); // same ID and identity inside the 1.5-second window
@@ -226,6 +230,28 @@ class UsbGuardIpcRecoverySynchronizationTest {
         verify(sender, times(2)).enqueuePayload(argThat(event ->
                 event != null && "CONNECTED".equals(event.getEventType())));
         verify(notifier, times(2)).notifyBlockedUsb(any(), any());
+    }
+
+    @Test void lateRemoveWithDifferentTargetCannotDuplicateQueuedRecoveredRemoval() {
+        var attempts = new ArrayList<UsbEventPayload>();
+        doAnswer(call -> {
+            attempts.add(call.getArgument(0));
+            if (attempts.size() == 1) throw new IllegalStateException("spool unavailable");
+            return null;
+        }).when(sender).enqueuePayload(argThat(event -> event != null && "DISCONNECTED".equals(event.getEventType())));
+        presence(11, "Insert");
+        applied(11, "allow");
+        when(gateway.listDevices()).thenReturn(List.of());
+        listener.recoverPending(true); // recovered Remove was captured with target allow
+        assertEquals(1, attempts.size());
+
+        presence(11, "Remove"); // buffered watch Remove reports target block
+        listener.recoverStalePendingDecisions();
+
+        assertEquals(2, attempts.size());
+        assertEquals(attempts.getFirst().getEventId(), attempts.getLast().getEventId());
+        assertEquals("UNKNOWN", attempts.getLast().getLinuxUsername());
+        verify(notifier, times(1)).onUsbRemoved(any(), any());
     }
 
     @Test void staleEmptyQueuesArePrunedBeforeGlobalCapacityCheck() throws Exception {

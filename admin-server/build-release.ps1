@@ -6,10 +6,8 @@
     Output is written to admin-server/target/release by default (gitignored),
     not to the source folder. Desktop includes its own Java runtime.
     A clean Git working tree is required unless -AllowDirtyTree is specified.
-    Tests run by default using the repo-root, untracked .env test database.
-    The .env file is loaded only for build-time tests; environment variables are
-    restored when the script finishes. JAR runtime requires separately configured
-    environment variables (or scripts/with-env.ps1).
+    Tests run by default using the isolated PostgreSQL test settings supplied as
+    USBSHIELD_TEST_DB_* environment variables. JAR runtime uses separate settings.
     Does not install/start PostgreSQL, Nginx, or the Admin Server.
 .EXAMPLE
     .\admin-server\build-release.ps1
@@ -39,7 +37,6 @@ $target = Join-Path $PSScriptRoot 'target'
 $artifact = Join-Path $target 'usbshield-admin-server.jar'
 $desktopModule = Join-Path $repo 'admin-desktop'
 $previousJavaHome = $env:JAVA_HOME
-$savedTestVars = @{}
 $savedProdVars = @{}
 # Get-Command may return multiple installed copies (e.g. GraalVM 21 + JDK 25).
 # Resolve one executable, never an array of paths.
@@ -112,10 +109,6 @@ try {
             '-B', '-f', (Join-Path $PSScriptRoot 'pom.xml'), '-DskipTests', 'clean', 'package'
         ) $repo
     } else {
-        $envFile = Join-Path $repo '.env'
-        if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
-            throw 'Missing test .env. Configure test PostgreSQL and .env, or explicitly use -SkipTests.'
-        }
         # Do not allow inherited application/prod datasource settings to redirect tests.
         foreach ($item in (Get-ChildItem Env:)) {
             if ($item.Name -match '^(USBSHIELD_DB_|SPRING_DATASOURCE_|SPRING_FLYWAY_|SPRING_JPA_|SPRING_SQL_|SPRING_PROFILES_ACTIVE$|SPRING_CONFIG_|SPRING_APPLICATION_JSON$|FLYWAY_)') {
@@ -123,31 +116,10 @@ try {
                 [System.Environment]::SetEnvironmentVariable($item.Name, $null, 'Process')
             }
         }
-        foreach ($name in @('USBSHIELD_TEST_DB_HOST','USBSHIELD_TEST_DB_PORT','USBSHIELD_TEST_DB_USERNAME','USBSHIELD_TEST_DB_PASSWORD')) {
-            $savedTestVars[$name] = [System.Environment]::GetEnvironmentVariable($name, 'Process')
-        }
-        $lineNo = 0
-        foreach ($line in [System.IO.File]::ReadAllLines($envFile)) {
-            $lineNo++
-            $trimmed = $line.Trim()
-            if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
-            if ($trimmed -notmatch '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$') {
-                throw "Invalid test .env at line $lineNo"
-            }
-            $key = $Matches[1]; $value = $Matches[2].Trim()
-            if ($value.Length -ge 2 -and (
-                ($value.StartsWith('"') -and $value.EndsWith('"')) -or
-                ($value.StartsWith("'") -and $value.EndsWith("'")))) {
-                $value = $value.Substring(1, $value.Length - 2)
-            }
-            if ($savedTestVars.ContainsKey($key)) {
-                [System.Environment]::SetEnvironmentVariable($key, $value, 'Process')
-            }
-        }
         if ($env:USBSHIELD_TEST_DB_USERNAME -cne 'usbshield_test' -or
             [string]::IsNullOrWhiteSpace($env:USBSHIELD_TEST_DB_PASSWORD) -or
             $env:USBSHIELD_TEST_DB_PASSWORD -ceq 'REPLACE_WITH_YOUR_TEST_PASSWORD') {
-            throw 'Test PostgreSQL role must be usbshield_test with a real test password.'
+            throw 'Supply usbshield_test and its password via USBSHIELD_TEST_DB_USERNAME and USBSHIELD_TEST_DB_PASSWORD, or explicitly use -SkipTests.'
         }
         Invoke-Checked 'Test and package Admin Server' $mvn @(
             '-B', '-f', (Join-Path $PSScriptRoot 'pom.xml'), 'clean', 'package'
@@ -163,7 +135,9 @@ try {
         'BOOT-INF/classes/com/group/usbshield/server/UsbShieldServerApplication.class',
         'BOOT-INF/classes/db/migration/V1__initial_postgresql_schema.sql',
         'BOOT-INF/classes/db/migration/V2__admin_session_and_usbguard_health.sql',
-        'BOOT-INF/classes/db/migration/V3__workspace_boundary.sql'
+        'BOOT-INF/classes/db/migration/V3__workspace_boundary.sql',
+        'BOOT-INF/classes/db/migration/V10__remove_file_activity.sql',
+        'BOOT-INF/classes/db/migration/V11__link_usb_events_to_revoke_obligations.sql'
     )) {
         if ($entries -cnotcontains $entry) { throw "Required JAR entry missing: $entry" }
     }
@@ -239,9 +213,6 @@ try {
         Write-Warning 'This build is not fully release-qualified (tests skipped and/or dirty Git tree).'
     }
 } finally {
-    foreach ($key in $savedTestVars.Keys) {
-        [System.Environment]::SetEnvironmentVariable($key, $savedTestVars[$key], 'Process')
-    }
     foreach ($key in $savedProdVars.Keys) {
         [System.Environment]::SetEnvironmentVariable($key, $savedProdVars[$key], 'Process')
     }

@@ -104,7 +104,7 @@ class EnrollmentRetryContractTest {
         a.setInstallationId(slot.installationId());
         assertEquals(OK, claimStatus(a));
         var originalAgent = credentials.authenticate(slot.endpointId(), a.getAgentToken());
-        policies.ack(admin.workspaceId(), slot.endpointId(), 1L);
+        policies.ack(admin.workspaceId(), slot.endpointId(), 1L, null);
         assertEquals(1L, heartbeatAppliedVersion(originalAgent));
         jdbc.update("update enrollment_tickets set receipt_until = now() - interval '1 second' where id = ?", valid.id());
         assertEquals(UNAUTHORIZED, claimStatus(a));
@@ -124,7 +124,7 @@ class EnrollmentRetryContractTest {
         assertEquals(3, replacementAgent.generation());
         assertEquals(0L, heartbeatAppliedVersion(replacementAgent));
         assertEquals(1L, policies.policy(admin.workspaceId(), slot.endpointId()).getPolicyVersion());
-        policies.ack(admin.workspaceId(), slot.endpointId(), 1L);
+        policies.ack(admin.workspaceId(), slot.endpointId(), 1L, null);
         assertEquals(1L, heartbeatAppliedVersion(replacementAgent));
     }
 

@@ -76,9 +76,9 @@ class ServerSecurityAndStatusTest {
     @Test void pendingPolicyAckCanCatchUpWithoutChangingDesiredOrAnotherEndpoint() {
         var a=endpoint(null);var b=endpoint(null);
         a.setPolicyVersion(4L);a.setAppliedPolicyVersion(1L);endpoints.saveAndFlush(a);
-        policies.ack(workspace.workspaceId(), a.getEndpointId(),3L);
+        policies.ack(workspace.workspaceId(), a.getEndpointId(), 3L, null);
         assertThat(policies.policy(workspace.workspaceId(), a.getEndpointId()).getPolicyVersion()).isEqualTo(4L);
-        policies.ack(workspace.workspaceId(), a.getEndpointId(),3L);
+        policies.ack(workspace.workspaceId(), a.getEndpointId(), 3L, null);
         assertThat(endpoints.findByEndpointId(a.getEndpointId()).orElseThrow().getAppliedPolicyVersion()).isEqualTo(3L);
         assertThat(endpoints.findByEndpointId(b.getEndpointId()).orElseThrow().getAppliedPolicyVersion()).isZero();
     }

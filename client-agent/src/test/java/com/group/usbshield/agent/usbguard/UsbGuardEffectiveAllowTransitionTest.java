@@ -21,7 +21,7 @@ class UsbGuardEffectiveAllowTransitionTest {
             + HASH + "\" parent-hash \"Lw/Cdah32MiEGYi1D+rX5Vcs8544WKd6bqSOuVKqKn4=\" via-port \"3-2\" with-interface 08:06:50 with-connect-type \"unknown\"";
 
     @Test
-    void transientBlockedInsertFollowedByEffectiveAllowAppendsFinalEventAndCancelsPopup() {
+    void replugRecordsOneAllowedInsertionAndNoPolicyApplicationPerConnection() {
         ActiveUserResolver resolver = mock(ActiveUserResolver.class);
         EndpointManager endpoint = mock(EndpointManager.class);
         SystemInfoProvider system = mock(SystemInfoProvider.class);
@@ -33,6 +33,23 @@ class UsbGuardEffectiveAllowTransitionTest {
         UsbGuardEventListener listener = new UsbGuardEventListener(
                 new UsbGuardEventParser(), resolver, endpoint, system, sender, notifier);
 
+        insertThenAllow(listener);
+        for (String line : List.of("[device] PresenceChanged: id=16", "event=Remove", "target=allow",
+                "device_rule=allow " + DEVICE)) listener.processWatchLine(line);
+        insertThenAllow(listener);
+
+        ArgumentCaptor<UsbEventPayload> events = ArgumentCaptor.forClass(UsbEventPayload.class);
+        verify(sender, times(3)).enqueuePayload(events.capture());
+        assertEquals(List.of("ALLOWED", "ALLOWED", "ALLOWED"),
+                events.getAllValues().stream().map(UsbEventPayload::getDecision).toList());
+        assertEquals(List.of("CONNECTED", "DISCONNECTED", "CONNECTED"),
+                events.getAllValues().stream().map(UsbEventPayload::getEventType).toList());
+        assertNotEquals(events.getAllValues().getFirst().getEventId(), events.getAllValues().getLast().getEventId());
+        verify(notifier, never()).notifyBlockedUsb(any(), any()); // effective allow, no false popup
+        assertEquals("usbdev", events.getAllValues().getLast().getLinuxUsername());
+    }
+
+    private static void insertThenAllow(UsbGuardEventListener listener) {
         for (String line : List.of(
                 "[device] PresenceChanged: id=16", "event=Insert", "target=block", "device_rule=block " + DEVICE,
                 "[device] PolicyChanged: id=16", "target_old=block", "target_new=allow",
@@ -40,15 +57,6 @@ class UsbGuardEffectiveAllowTransitionTest {
                 "[device] PolicyApplied: id=16", "target_new=allow", "device_rule=allow " + DEVICE, "rule_id=13")) {
             listener.processWatchLine(line);
         }
-
-        ArgumentCaptor<UsbEventPayload> events = ArgumentCaptor.forClass(UsbEventPayload.class);
-        verify(sender, times(2)).enqueuePayload(events.capture());
-        assertEquals(List.of("BLOCKED", "ALLOWED"),
-                events.getAllValues().stream().map(UsbEventPayload::getDecision).toList());
-        assertEquals(List.of("CONNECTED", "POLICY_APPLIED"),
-                events.getAllValues().stream().map(UsbEventPayload::getEventType).toList());
-        verify(notifier, never()).notifyBlockedUsb(any(), any()); // effective allow, no false popup
-        assertEquals("usbdev", events.getAllValues().get(1).getLinuxUsername());
     }
 
     @Test

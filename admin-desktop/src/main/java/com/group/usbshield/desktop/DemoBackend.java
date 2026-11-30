@@ -35,7 +35,6 @@ final class DemoBackend implements DesktopBackend {
         private final List<Device> devices = new ArrayList<>();
         private final List<Rule> rules = new ArrayList<>();
         private final List<Event> events = new ArrayList<>();
-        private final List<FileActivity> activity = new ArrayList<>();
         private final List<Audit> audits = new ArrayList<>();
         private final Map<String, List<Enforcement>> enforcement = new HashMap<>();
         private final Set<UUID> installations = new HashSet<>();
@@ -80,22 +79,6 @@ final class DemoBackend implements DesktopBackend {
                 } else {
                     events.add(usbEvent(usb, i + 1L, kind, usb.decision(), time));
                 }
-            }
-            for (int i = 0; i < deviceCount * 6; i++) {
-                var usb = devices.get(i % Math.min(8, deviceCount));
-                boolean outbound = i % 2 == 0;
-                boolean copy = i % 3 != 0;
-                boolean inferred = copy && i % 5 != 0;
-                var source = inferred ? new FilePath(outbound ? "HOST" : "USB", "mau/nguon-" + i + ".bin") : null;
-                var target = new FilePath(inferred && !outbound ? "HOST" : "USB", "mau/dich-" + i + ".bin");
-                var time = now.minusSeconds(i * 45L).toString();
-                String direction = inferred ? (outbound ? "HOST_TO_USB" : "USB_TO_HOST")
-                        : copy ? "UNKNOWN" : "NOT_APPLICABLE";
-                String evidence = inferred ? "INFERRED" : copy ? "UNKNOWN" : "OBSERVED";
-                activity.add(new FileActivity(usb.endpointId(), time,
-                        direction,
-                        new FileEvent(time, usb.hash(), "demo-volume-" + usb.usbDeviceId(), 1000L, 1000L,
-                                copy ? "COPY" : "OPEN_WRITE", copy ? "UNKNOWN" : "SUCCEEDED", evidence, source, target)));
             }
             int revokeSamples = Math.min(4, Math.max(0, deviceCount - 8));
             var outcomes = List.of("PENDING", "FAILED", "CONFIRMED", "NOT_PRESENT");
@@ -256,32 +239,6 @@ final class DemoBackend implements DesktopBackend {
         }).toList());
     }
 
-    @Override public ActivityPage fileActivity(int page, Map<String, String> filters) throws DesktopBackend.RequestFailure {
-        var account = signedIn();
-        var data = page(page, account.activity.stream()
-                .filter(row -> equal(get(filters, "endpointId"), row.endpointId()) && equal(get(filters, "direction"), row.direction()))
-                .filter(row -> get(filters, "usbHash").isEmpty() || get(filters, "usbHash").equals(row.event().usbHash()))
-                .filter(row -> equal(get(filters, "uid"), row.event().uid().toString()))
-                .filter(row -> equal(get(filters, "result"), row.event().result()))
-                .filter(row -> matches(get(filters, "q"), row.endpointId(), account.endpoints.get(row.endpointId()).hostname(),
-                        row.event().usbHash(), row.event().uid().toString(), fileOperation(row.event().operation()),
-                        fileDirection(row.direction()), fileTransfer(row.event())))
-                .filter(row -> within(row.event().observedAt(), instant(filters, "from"), instant(filters, "before"), false))
-                .sorted(Comparator.comparing((FileActivity a) -> Instant.parse(a.event().observedAt())).reversed()).toList());
-        return new ActivityPage(data.content(), data.hasNext());
-    }
-
-    @Override public FileMonitor fileMonitor(String id) throws DesktopBackend.RequestFailure {
-        var endpoint = endpoint(id);
-        if (!"ONLINE".equals(endpoint.status())) return new FileMonitor("UNKNOWN", 0, null, null, null);
-        String time = clock.instant().toString();
-        var volumes = session.devices.stream().filter(d -> id.equals(d.endpointId()) && "allowed".equals(d.status()))
-                .limit(4).map(d -> new InventoryVolume(d.hash(), "demo-volume-" + d.usbDeviceId(), false,
-                        List.of(new InventoryItem("mau", "DIRECTORY", null, time),
-                                new InventoryItem("mau/tai-lieu.bin", "FILE", 4096L, time)))).toList();
-        return new FileMonitor(volumes.isEmpty() ? "IDLE" : "ACTIVE", 0, null, time, new InventorySample(time, volumes));
-    }
-
     @Override public void allow(String endpointId, long deviceId, String reason, long revision, UUID operation)
             throws DesktopBackend.RequestFailure {
         var endpoint = forMutation(endpointId, revision, "POLICY_ALLOW");
@@ -402,7 +359,7 @@ final class DemoBackend implements DesktopBackend {
         return new Event(id, d.endpointId(), d.endpointName(), "lab-user", 1000L, "demo-session", "wayland", "seat0",
                 new EventDevice(d.name(), d.hash(), d.vendorId(), d.productId(), d.serialNumber()), kind, decision,
                 "BLOCKED".equals(decision) && demoPolicy == null ? "USB_POLICY_BLOCKED" : null,
-                time.toString(), time.toString(), d.usbDeviceId(), demoPolicy);
+                time.toString(), time.toString(), d.usbDeviceId(), null, demoPolicy);
     }
 
     private static Enforcement enforcement(String hash, long revision, String outcome, Instant time) {

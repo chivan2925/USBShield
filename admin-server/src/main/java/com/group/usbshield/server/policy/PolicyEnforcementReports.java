@@ -3,8 +3,10 @@ package com.group.usbshield.server.policy;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.group.usbshield.server.endpoint.Endpoint;
 import com.group.usbshield.server.endpoint.EndpointRepository;
+import com.group.usbshield.server.event.UsbEvent;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -48,13 +50,19 @@ public class PolicyEnforcementReports {
     public record Report(@NotNull UUID obligationId, @NotNull @Min(1) Long observedPolicyVersion,
                          @NotNull UUID observationWindowId, @NotNull @Min(1) Long sequence,
                          @NotNull Outcome outcome, @NotNull @Min(0) Integer matched,
-                         @NotNull @Min(0) Integer verified, Failure failure) {
+                         @NotNull @Min(0) Integer verified, Failure failure, @Size(max = 100) String linuxUsername) {
         boolean consistent() {
             return verified <= matched && switch (outcome) {
                 case CONFIRMED -> matched > 0 && matched.equals(verified) && failure == null;
                 case NOT_PRESENT -> matched == 0 && failure == null;
                 case FAILED -> failure != null && (matched == 0 || verified < matched);
             };
+        }
+
+        // Username is event metadata. Retries compare the persisted enforcement proof.
+        Report proof() {
+            return new Report(obligationId, observedPolicyVersion, observationWindowId, sequence,
+                    outcome, matched, verified, failure, null);
         }
     }
 
@@ -93,7 +101,7 @@ public class PolicyEnforcementReports {
         if (obligation.isEmpty()) throw new ResponseStatusException(NOT_FOUND, "Revoke obligation not found");
 
         var previous = receipt(report.obligationId(), endpoint.getCredentialGeneration());
-        if (report.equals(previous)) return;
+        if (report.proof().equals(previous)) return;
         if (previous != null && report.sequence() <= previous.sequence()) throw stale();
 
         if (!obligation.get() || !endpoint.getPolicyVersion().equals(report.observedPolicyVersion())) throw stale();
@@ -117,6 +125,25 @@ public class PolicyEnforcementReports {
                 """, report.obligationId(), endpoint.getCredentialGeneration(), report.sequence(),
                 report.observedPolicyVersion(), report.observationWindowId(), report.outcome().name(), report.matched(),
                 report.verified(), report.failure() == null ? null : report.failure().name(), now, window.expiresAt());
+        if (report.outcome() == Outcome.CONFIRMED) {
+            recordConfirmedRevoke(endpoint, report, now);
+        }
+    }
+
+    private void recordConfirmedRevoke(Endpoint endpoint, Report report, OffsetDateTime now) {
+        db.update("""
+                INSERT INTO usb_events (workspace_id, endpoint_id, hostname, usb_device_id, linux_username,
+                                        event_type, decision, occurred_at, received_at, revoke_obligation_id)
+                SELECT obligation.workspace_id, obligation.endpoint_id, ?, entry.usb_device_id,
+                       COALESCE(NULLIF(BTRIM(?), ''), 'UNKNOWN'),
+                       ?, 'BLOCKED', ?, ?, obligation.id
+                FROM policy_revoke_obligations obligation
+                JOIN endpoint_whitelist_entries entry ON entry.workspace_id = obligation.workspace_id
+                    AND entry.endpoint_id = obligation.endpoint_id AND entry.fingerprint_value = obligation.device_hash
+                WHERE obligation.id = ? AND obligation.workspace_id = ? AND obligation.endpoint_id = ?
+                ON CONFLICT (revoke_obligation_id) DO NOTHING
+                """, endpoint.getHostname(), report.linuxUsername(), UsbEvent.POLICY_REVOKE_APPLIED, now, now,
+                report.obligationId(), endpoint.getWorkspaceId(), endpoint.getEndpointId());
     }
 
     @Transactional
@@ -163,7 +190,7 @@ public class PolicyEnforcementReports {
                 FROM policy_enforcement_receipts WHERE obligation_id = ? AND credential_generation = ?
                 """, (row, index) -> new Report(obligationId, row.getLong("policy_version"),
                 row.getObject("window_id", UUID.class), row.getLong("sequence"), Outcome.valueOf(row.getString("outcome")),
-                row.getInt("matched"), row.getInt("verified"), failure(row.getString("failure"))), obligationId, generation)
+                row.getInt("matched"), row.getInt("verified"), failure(row.getString("failure")), null), obligationId, generation)
                 .stream().findFirst().orElse(null);
     }
 

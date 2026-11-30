@@ -20,7 +20,6 @@ usbshield:
     config-dir: /etc/usbshield-agent
     simulation-enabled: false
     notification-enabled: true
-    file-activity-enabled: ${USBSHIELD_FILE_ACTIVITY_ENABLED:false}
     native-revoke-enabled: ${USBSHIELD_NATIVE_REVOKE_ENABLED:true}
 logging:
   level:

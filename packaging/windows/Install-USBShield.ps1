@@ -13,6 +13,19 @@ function Invoke-Checked([string]$Executable, [string[]]$NativeArguments) {
     if ($LASTEXITCODE -ne 0) { throw "$([IO.Path]::GetFileName($Executable)) failed with exit $LASTEXITCODE." }
 }
 
+function Assert-LocalPayloadScripts([IO.FileInfo[]]$Files) {
+    foreach ($file in $Files) {
+        if ($file.Extension -notin @('.ps1','.psm1','.psd1')) { continue }
+        $zone = Get-Item -LiteralPath $file.FullName -Stream Zone.Identifier -ErrorAction SilentlyContinue
+        if (!$zone) { continue }
+        $metadata = Get-Content -LiteralPath $file.FullName -Stream Zone.Identifier -Raw
+        $ids = [regex]::Matches($metadata, '(?m)^[ \t]*ZoneId[ \t]*=[ \t]*([^\r\n]*)\r?$')
+        if ($ids.Count -ne 1 -or $ids[0].Groups[1].Value.Trim() -notin @('0','1','2')) {
+            throw "Bundle script $($file.Name) is marked as downloaded. Verify the release ZIP SHA-256, unblock the verified ZIP in Properties, extract it to a new folder, and rerun setup."
+        }
+    }
+}
+
 function Assert-IPv4([string]$Value) {
     $parsed = $null
     if (-not [Net.IPAddress]::TryParse($Value, [ref]$parsed) -or
@@ -57,6 +70,7 @@ if ($payloadFiles.Count -ne $manifestPaths.Count -or
         @($payloadFiles | Where-Object { -not $manifestPaths.Contains($_.FullName) }).Count) {
     throw 'Installer payload has unlisted files.'
 }
+Assert-LocalPayloadScripts $payloadFiles
 
 $app = Join-Path $env:ProgramFiles 'USBShield'
 $storage = Join-Path $env:ProgramData 'USBShield'
@@ -251,7 +265,10 @@ try {
         if ($LASTEXITCODE -eq 0) { $postgresReady = $true; break }
         Start-Sleep -Seconds 1
     }
-    if (-not $postgresReady) { throw 'The bundled PostgreSQL instance did not become ready.' }
+    if (-not $postgresReady) {
+        $databaseStatus = (Get-Service -Name $databaseService).Status
+        throw "Bundled PostgreSQL did not become ready (service: $databaseStatus). Check the database service logs in the recovered ProgramData directory."
+    }
     $env:PGPASSWORD = $pgPassword
     @"
 CREATE ROLE usbshield LOGIN PASSWORD '$dbPassword' NOSUPERUSER NOCREATEDB NOCREATEROLE;

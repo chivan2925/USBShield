@@ -17,4 +17,5 @@ public class PolicyAckRequest {
     private Instant appliedAt = Instant.now();
     @Builder.Default
     private Integer ruleCount = 0;
+    private String linuxUsername;
 }

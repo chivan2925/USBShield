@@ -1,6 +1,7 @@
 # USBShield — Project Blueprint v2.5
 
-**Ngày:** 26/11/2026  
+**Ngày chốt v2.5:** 26/11/2026 · **Cập nhật phạm vi:** 30/11/2026
+
 **Trạng thái:** Đặc tả mục tiêu và quyết định Owner của v2.5. Hành vi hiện hành của Central Desktop, Agent Ubuntu và bộ cài R1 được mô tả trong [Kiến trúc](docs/ARCHITECTURE.md) và [Hướng dẫn IT](docs/IT_SETUP_GUIDE.md). Ma trận ở mục 13 quy định cách nghiệm thu.
 
 **Baseline lịch sử lúc chốt v2.5:** `chivan2925/USBShield` (repository ID `1384491487`), `main` và `vinhkhang` cùng HEAD `da15f1e9c078ec62d3394d421091ee84ebaf8213`, xác minh qua GitHub ngày 26/11/2026.
@@ -19,13 +20,12 @@ Blueprint này thay kế hoạch Web/Week 1–4 cũ bằng đặc tả mục ti�
 | Enforcement | USBGuard, default block storage chưa được phép, allow non-storage | Giữ và mở rộng với Revoke thiết bị đang cắm |
 | Đồng bộ | Server authoritative, heartbeat/pull/reconcile/ACK | Giữ Server authoritative, heartbeat/pull/reconcile/ACK; bổ sung kiểm chứng Revoke đang cắm |
 | Isolation | Admin cùng ROLE_ADMIN, dữ liệu chung | Dữ liệu riêng theo phạm vi Admin, account-owned workspace (đã chốt) |
-| File activity | Event USB và active session | Inventory USB, file metadata, read/write/delete/rename, copy-direction inference |
 | Notifier | Helper user-session trong client-agent, IPC local | Giữ hành vi native; tách boundary/module helper nếu có lợi, không nhập quyền quản trị vào notifier |
 | Persistence | PostgreSQL/Flyway + durable file outbox | PostgreSQL trung tâm + local policy state và durable outbox; SQLite không bắt buộc |
 | Packaging | JAR + .deb | Windows installer + Ubuntu .deb; manifest, checksums và clean-install tests |
 | Dev workflow | Repo hiện tại, docs lịch sử | Codex harness có kiểm chứng, branch vinhkhang; PR/merge main do Owner thực hiện hoặc ủy quyền |
 
-Các yêu cầu Owner đã nêu: bỏ giao diện Web; sử dụng đầy đủ khi mất Internet nhưng LAN còn; bỏ Local Admin; duy trì policy enforcement và lưu log khi mất LAN; theo dõi file copy hai chiều; dữ liệu Admin riêng; refactor SOLID/Design Patterns/Clean Architecture/Clean Code; harness đầy đủ nhưng AGENTS.md ngắn; dọn README và docs cũ, chỉ giữ tài liệu sản phẩm/kỹ thuật Markdown cần thiết, có sơ đồ luồng và không lưu báo cáo review vào docs/; thống nhất USBShield; bỏ frontend hiện tại; cho phép reset dữ liệu test khi cần. JavaFX là stack định hướng. Bỏ multi-writer policy/Revoke Wins vì chỉ Server có quyền ghi policy; giữ versioning hiện tại. Revoke trực tiếp, không safe-eject và chấp nhận gián đoạn I/O/mất dữ liệu. Các quyết định ở mục 3; các chi tiết thiết kế chưa chốt phải được review trước implementation.
+Các yêu cầu Owner đã nêu: bỏ giao diện Web; sử dụng đầy đủ khi mất Internet nhưng LAN còn; bỏ Local Admin; duy trì policy enforcement và lưu log khi mất LAN; dữ liệu Admin riêng; refactor SOLID/Design Patterns/Clean Architecture/Clean Code; harness đầy đủ nhưng AGENTS.md ngắn; dọn README và docs cũ, chỉ giữ tài liệu sản phẩm/kỹ thuật Markdown cần thiết, có sơ đồ luồng và không lưu báo cáo review vào docs/; thống nhất USBShield; bỏ frontend hiện tại; cho phép reset dữ liệu test khi cần. JavaFX là stack định hướng. Bỏ multi-writer policy/Revoke Wins vì chỉ Server có quyền ghi policy; giữ versioning hiện tại. Revoke trực tiếp, không safe-eject và chấp nhận gián đoạn I/O/mất dữ liệu. Các quyết định ở mục 3; các chi tiết thiết kế chưa chốt phải được review trước implementation.
 
 Baseline đã có USBGuard, systemd service non-root, logind active-user attribution, HASH whitelist theo endpoint, policy ACK, health, spool/retry/quarantine, Nginx HTTPS/IP ACL, PostgreSQL/Flyway, offline maintenance password reset. Kết quả Minimal Core Ubuntu 09/11 là owner-reported; extended native acceptance trước đây chưa đầy đủ. Không kế thừa PASS cho v2.
 
@@ -35,9 +35,8 @@ Baseline đã có USBGuard, systemd service non-root, logind active-user attribu
 |---|---|---|
 | Workspace và danh tính | Mỗi Admin sở hữu một workspace. Admin Desktop tạo tài khoản qua xác nhận quyền Windows và profile bảo trì non-web. Agent dùng vé một lần gắn với slot và Installation ID, rồi dùng credential riêng. | Chuyển workspace hoặc cutover cơ sở dữ liệu trước V3 có dữ liệu chưa ánh xạ cần quy trình riêng. |
 | Chính sách USB | Central quản lý desired revision. Agent giữ checkpoint, reconcile, ACK và gửi bằng chứng Revoke riêng. Bản .deb dùng helper trên cấu hình Ubuntu Noble đã định phiên bản. Allow cần rút/cắm lại sau đồng bộ. | Các trường hợp native mở rộng như nhiều thiết bị cùng HASH, I/O đang chạy, race và phục hồi vẫn theo ma trận mục 13. |
-| JavaFX | Desktop thật kết nối qua HTTPS loopback; Demo Mode dùng dữ liệu mô phỏng trong bộ nhớ và dùng chung giao diện. Báo cáo hành động Admin và bằng chứng chặn thuộc các luồng riêng. | Chi tiết kết quả Revoke hiện có từ nhật ký quản trị. Kiểm kê live hiện đọc qua API quản trị; màn hình kiểm kê riêng chưa thuộc giao diện hiện tại. |
+| JavaFX | Desktop thật kết nối qua HTTPS loopback; Demo Mode dùng dữ liệu mô phỏng trong bộ nhớ và dùng chung giao diện. Báo cáo hành động Admin và bằng chứng chặn thuộc các luồng riêng. | Nghiệm thu các kịch bản native mở rộng theo mục 13. |
 | Cài đặt | Bộ cài sạch Windows tích hợp các dịch vụ Central. Windows triển khai Agent qua SSH với .deb, CA và HTTPS `usbshield.lab`, kiểm heartbeat sau đăng ký. | Nâng cấp/gỡ Windows tự động, ký bộ cài và lifecycle đầy đủ trước khi phân phối rộng. |
-| Giám sát tệp | Pilot tùy chọn dùng Linux Audit cho NTFS/`ntfs3` và thư mục Ubuntu đã cấu hình. Lưu metadata; kết quả copy toàn bộ có thể chưa xác định. | Các hệ thống tệp ngoài phạm vi pilot, xác nhận đầy đủ các loại workflow và độ bao phủ; export chưa triển khai. |
 
 [Kiến trúc hiện tại](docs/ARCHITECTURE.md) dẫn đến source và các sơ đồ. Mục 13 là ma trận đích, gồm ca ngoài phạm vi kiểm nhanh trên một máy trạm, giữ LAN khi ngắt Internet. Bằng chứng kiểm thử áp dụng cho đúng ca và bản build đã chạy.
 
@@ -48,8 +47,7 @@ Baseline đã có USBGuard, systemd service non-root, logind active-user attribu
 - Central Admin quản lý endpoint thuộc workspace của mình qua Desktop App trên Windows. Không có Web UI hoặc giao diện quản trị trên Ubuntu.
 - Sau provisioning, không cần Internet để vận hành nếu LAN còn. Khi mất kết nối tới Server, endpoint tiếp tục enforcement theo policy đã áp dụng và lưu log bền vững trong giới hạn quota; Central Desktop xem dữ liệu đã nhận và lưu desired policy, nhưng không thể điều khiển máy bị ngắt kết nối cho đến khi kết nối lại. Không cấp quyền sửa policy local cho người dùng Ubuntu.
 - Khi thiết bị bị block, người dùng nhận native desktop notification best-effort; log vẫn độc lập với GUI. Ghi active local Ubuntu session hoặc UNKNOWN, không suy diễn con người nào dùng tay cắm.
-- USB được allow và mounted: xem inventory metadata và hoạt động file liên quan USB ↔ Ubuntu, gồm tên/đường dẫn hai đầu khi quan sát được, hướng và độ tin cậy. Không thu nội dung file mặc định, không giám sát toàn bộ đời sống người dùng không liên quan USB.
-- Đồ án/demo một central server, không microservices/Kafka/Redis/Kubernetes/CRDT phức tạp nếu không có yêu cầu chứng minh. Không cam kết enterprise DLP, mọi phương thức copy, real-time remote enforcement khi disconnected, chống root hay chống USB firmware giả mạo.
+- Đồ án/demo một central server, không microservices/Kafka/Redis/Kubernetes/CRDT phức tạp nếu không có yêu cầu chứng minh. Không cam kết enterprise DLP, real-time remote enforcement khi disconnected, chống root hay chống USB firmware giả mạo.
 
 ## 3. Quyết định Owner và các chi tiết cần review trước implementation
 
@@ -58,13 +56,12 @@ Baseline đã có USBGuard, systemd service non-root, logind active-user attribu
 | D01 | Dữ liệu riêng của mỗi Admin | **ĐÃ CHỐT:** Một account sở hữu một workspace; endpoint thuộc duy nhất một workspace, không share/multi-owner; không super-admin xem mọi dữ liệu. |
 | D02 | Provisioning và authentication | **ĐÃ CHỐT:** Bỏ Local Admin và Polkit/PAM quản trị local. Tạo tài khoản trong Desktop qua xác nhận quyền quản trị Windows và profile non-web. IT cài Agent rồi dùng vé một lần qua LAN, gắn slot, Installation ID và workspace. Sau claim, Agent xác thực bằng credential riêng của máy trạm. |
 | D03 | Offline và policy authority | **CẬP NHẬT v2.2:** Hoạt động đầy đủ khi mất Internet nhưng LAN còn. Server là single source of truth; giữ Policy Versioning + heartbeat/pull/reconcile/ACK; bỏ local policy edits, two-way operation merge và Revoke Wins. Khi mất LAN, giữ policy đã áp dụng, lưu log và retry; không quản trị tại Ubuntu. |
-| D04 | Copy monitoring | **ĐÃ CHỐT:** MVP GNOME Files và CLI `cp`, `mv` giữa USB mount và thư mục Ubuntu thuộc phạm vi test, một hoặc nhiều file; log observed vs inferred, không kết luận copy nếu không đủ evidence. Pilot đã duyệt dùng Linux Audit, NTFS/`ntfs3` và thư mục Ubuntu cấu hình. Xem [ADR 0003](docs/adr/0003-file-observation-privacy.md). |
+| D04/D08 | Phạm vi dữ liệu USB | **ĐÃ CHỐT (30/11/2026):** Bỏ Hoạt động tệp, theo dõi sao chép và kiểm kê tệp. Giữ danh mục thiết bị, sự kiện USB và nhật ký quản trị. |
 | D05 | Hiệu lực Allow/Revoke | **CẬP NHẬT v2.2:** Allow cho lần cắm tiếp theo; Revoke chặn USB đang cắm trực tiếp ngay khi Agent nhận và thực thi policy, không chờ rút/cắm, không safe-eject/unmount/flush trước khi block. Owner chấp nhận gián đoạn I/O, mất dữ liệu hoặc hỏng filesystem. Vẫn phải xác minh actual block, ghi lỗi và retry nếu thất bại. |
 | D06 | Central installer | **ĐÃ CHỐT:** Bộ cài Windows `USBShield-R1-*.zip` tích hợp app, backend, PostgreSQL và Nginx. jpackage tạo app image, installer và WinSW quản lý cài đặt/dịch vụ. Từ thư mục cài trên Windows, IT triển khai Agent .deb và CA qua SSH rồi xác nhận heartbeat sau đăng ký lần đầu. HTTPS Agent dùng `usbshield.lab`. [Quy trình cài máy mới](docs/IT_SETUP_GUIDE.md#cài-nhanh-từ-gói-r1) |
-| D07 | Công nghệ | JDK 21, JavaFX 21-compatible, FXML/CSS, Maven; giữ Spring Boot/PostgreSQL; tận dụng local persistence/outbox hiện tại, không bắt buộc SQLite. Pilot Linux Audit dùng mount/sysfs. Collector khác chỉ là phương án nếu cần mở rộng. |
-| D08 | Dữ liệu file | Chỉ metadata, không capture nội dung. Retention/quota, phạm vi thư mục được giám sát, quyền xem/export log được cấu hình và review; log thiếu/overflow phải hiển thị. |
+| D07 | Công nghệ | JDK 21, JavaFX 21-compatible, FXML/CSS, Maven; giữ Spring Boot/PostgreSQL; tận dụng local persistence/outbox hiện tại, không bắt buộc SQLite. |
 
-Owner cập nhật ngày 26/11/2026: D02/D03/D05 ở bản này thay thế quyết định tương ứng của v2.1. Việc bỏ Revoke Wins và bỏ SQLite bắt buộc là đơn giản hóa kiến trúc suy ra từ việc không còn Local Admin; không bỏ versioning hoặc durable outbox. D01/D04/D06 giữ nguyên; D07 là stack định hướng, D08 là đề xuất metadata-only và giới hạn privacy. Các ADR ghi giải pháp đã chọn cho [workspace/enrollment](docs/adr/0001-workspace-enrollment.md), [Revoke](docs/adr/0002-policy-sync-revoke.md), [pilot tệp](docs/adr/0003-file-observation-privacy.md) và [installer](docs/adr/0004-desktop-windows-installation.md). Phần cần mở rộng hoặc nghiệm thu tiếp được chỉ ra trong mục 1 và 13.
+Owner cập nhật ngày 26/11/2026: D02/D03/D05 ở bản này thay thế quyết định tương ứng của v2.1. Việc bỏ Revoke Wins và bỏ SQLite bắt buộc là đơn giản hóa kiến trúc suy ra từ việc không còn Local Admin; không bỏ versioning hoặc durable outbox. D01/D06 giữ nguyên. D07 là stack định hướng. Quyết định 30/11/2026 thay phạm vi D04 và D08 cũ. Các ADR ghi giải pháp đã chọn cho [workspace/enrollment](docs/adr/0001-workspace-enrollment.md), [Revoke](docs/adr/0002-policy-sync-revoke.md) và [installer](docs/adr/0004-desktop-windows-installation.md). Phần cần mở rộng hoặc nghiệm thu tiếp được chỉ ra trong mục 1 và 13.
 
 ## 4. Kiến trúc runtime đích
 
@@ -84,7 +81,6 @@ UBUNTU 24.04 LTS amd64 ENDPOINT (belongs to one workspace)
   Java Client Agent (systemd; no admin GUI)
       | local applied policy state + durable event outbox
       | USBGuard gateway --> USBGuard
-      | mount/file monitor adapter
       | notification publisher
       v
   local-only notification IPC --> user-session notifier --> native notification
@@ -92,12 +88,12 @@ UBUNTU 24.04 LTS amd64 ENDPOINT (belongs to one workspace)
 
 Nginx thực thi IP/route ACL; Client Agent không được vào Central Admin APIs. Spring Security tách Admin và Agent. Admin Desktop chạy trên máy Central và kết nối HTTPS qua loopback với CA đã cài. Gói R1 dùng `usbshield.lab` trên LAN. Cấu hình DNS/hosts, SAN và allowlist phải khớp và hoạt động khi mất Internet. Backend và PostgreSQL chỉ lắng nghe trên loopback. [Cấu hình triển khai](docs/IT_SETUP_GUIDE.md)
 
-Agent không nhận lệnh quản trị từ user Ubuntu; không mở local admin socket/API. Notification channel chỉ truyền thông báo tới đúng session; không dùng làm admin command channel. Monitor native nếu có privilege riêng tối thiểu, interface hẹp, không nhận lệnh shell tùy ý. Agent không phụ thuộc GUI để bảo vệ USB.
+Agent không nhận lệnh quản trị từ user Ubuntu; không mở local admin socket/API. Notification channel chỉ truyền thông báo tới đúng session; không dùng làm admin command channel. Agent không phụ thuộc GUI để bảo vệ USB.
 
 | Trạng thái | Central Desktop | Ubuntu Agent / USBGuard | Sync |
 |---|---|---|---|
-| Không Internet, LAN còn | Đầy đủ dữ liệu và điều khiển qua LAN | Enforcement, monitor, notifier | Hoạt động |
-| Mất LAN tới endpoint | Xem dữ liệu đã nhận, lưu desired change, hiển thị offline/stale | Giữ policy đã áp dụng; tiếp tục monitor, lưu log local | Outbox pending; policy mới chờ mạng |
+| Không Internet, LAN còn | Đầy đủ dữ liệu và điều khiển qua LAN | Enforcement, outbox, notifier | Hoạt động |
+| Mất LAN tới endpoint | Xem dữ liệu đã nhận, lưu desired change, hiển thị offline/stale | Giữ policy đã áp dụng; tiếp tục ghi sự kiện vào outbox | Outbox pending; policy mới chờ mạng |
 | Server/DB dừng | UI báo unavailable, không giả commit | Enforcement local tiếp tục | Retry |
 | Ubuntu reboot offline sau provisioning | Dữ liệu central cũ | Khôi phục policy bền vững, bảo vệ USB; không có local admin UI | Chờ mạng |
 | Kết nối lại | Nhận log, desired/applied/revoke status | Pull latest canonical policy, reconcile, ACK và replay log | Idempotent retry |
@@ -109,12 +105,12 @@ Mất Internet khác mất LAN, và mất LAN khác server process chết. Offli
 D01 đã chốt: workspace là security boundary; trong MVP mỗi Central Admin sở hữu duy nhất một workspace. Không dùng username mutable làm khóa. `admin_users` quản lý identity/hash/credential version; accountId và workspaceId là ID ổn định. Agent enrollment phải gắn workspace do Server xác thực; credential của endpoint bind workspace/endpoint. Không dùng enrollment token global cho mọi account.
 
 - Endpoint thuộc một workspace, một endpoint vật lý chỉ có một effective policy. Không cho Admin A và B là hai tenant độc lập cùng quản lý một Ubuntu host đồng thời. Transfer/re-enroll sang workspace khác là thao tác IT được review riêng, không tái dùng identity/token hoặc state của tenant trước.
-- Dashboard, endpoint details, USB inventory, device catalog, whitelist, USB events, file activity, admin audit, pagination/counts và exports phải scope theo workspace đã xác thực ở backend. Không chỉ filter UI; không lấy workspace từ request làm authority. Query bằng ID của tenant khác phải không lộ dữ liệu (404/403 theo contract). Device hash giống nhau giữa tenant không tạo leak, key catalog theo workspace.
+- Dashboard, endpoint details, device catalog, whitelist, USB events, admin audit và pagination/counts phải scope theo workspace đã xác thực ở backend. Không chỉ filter UI; không lấy workspace từ request làm authority. Query bằng ID của tenant khác phải không lộ dữ liệu (404/403 theo contract). Device hash giống nhau giữa tenant không tạo leak, key catalog theo workspace.
 - Admin actor, Agent identity và active Ubuntu session là các trường khác nhau; active Linux user không có quyền quản trị USBShield. Agent chỉ được báo telemetry/events và ACK cho endpoint của mình; không có quyền thay desired policy.
 - App logout xóa session/credential cache không cần thiết; state/token của Agent được bảo vệ bằng quyền OS/service; không plaintext password/token trong logs; Central Admin passwords dùng BCrypt hoặc encoder đã review. Tạo account/enrollment/reset cần flow rõ, không mở public registration tùy ý.
 - Cài đặt tài khoản trong Central Desktop chỉ phục vụ đổi username và mật khẩu của Admin đang đăng nhập. Xác nhận bằng mật khẩu hiện tại, giữ nguyên accountId/workspaceId và vô hiệu hóa các phiên cũ sau khi đổi.
 
-Schema logic (không phải migration đã thực hiện): `workspaces`, `admin_users`, `endpoints`, `usb_devices`, `endpoint_policy_entries`, `usb_events`, `file_activity_events`, `admin_audit`, `enrollment_credentials` (tùy design). Scope và uniqueness/FK theo workspace, endpoint, hash. PostgreSQL Flyway migration mới hoặc clean baseline sau khi Owner cho phép xóa test DB; không tự bật ddl-auto=create/drop. Tận dụng local applied state/outbox hiện tại; nếu file activity cần SQLite hoặc storage khác thì đánh giá durability, bounded storage, integrity, permissions và migration trong A1/F0; không thêm DB chỉ để phục vụ chức năng Local Admin đã bỏ. Secrets không commit.
+Các bảng chính hiện hành gồm `workspaces`, `admin_users`, `endpoints`, `usb_devices`, `endpoint_whitelist_entries`, `usb_events` và `admin_audit`. Flyway quản lý schema và khóa theo workspace. V10 loại bỏ bảng dữ liệu của pilot đã dừng. V11 liên kết sự kiện xác nhận Revoke với đúng obligation. Agent giữ applied state và outbox bền vững trên máy trạm. Secrets không commit.
 
 ## 6. Policy versioning, immediate Revoke và recovery
 
@@ -141,39 +137,22 @@ Central mutation kiểm tra quyền workspace và endpoint, HASH đã quan sát,
 
 Test version monotonicity, stale/invalid payload, duplicate/retry, concurrent central requests, independent keys/endpoints, reboot/crash trước/sau apply, lost ACK, actual daemon drift, cross-workspace request, pending Revoke khi mất LAN, direct block đang ghi. Không dựa timestamp để ordering và không thêm thuật toán merge policy hai chiều.
 
-## 7. USB file inventory và activity monitoring
+## 7. Sự kiện USB và nhật ký quản trị
 
-### 7.1 Phân biệt requirement
-
-- Inventory: liệt kê metadata file/thư mục trong volume USB được phép, không đọc nội dung mặc định. Inventory snapshot/paged scan có bounds, xử lý mount/unmount, permission denied, symlink, path rename và nhiều partition. Không mount USB bị block để scan; không bypass USBGuard.
-- Activity: observed READ/OPEN, WRITE/MODIFY, CREATE, DELETE, RENAME/MOVE, CLOSE_WRITE khi collector hỗ trợ; record actual operation và success/unknown theo evidence. Copy là inferred/verified workflow, không suy từ một READ/WRITE đơn lẻ.
-- Direction enum rõ: `HOST_TO_USB` = copy từ Ubuntu vào USB; `USB_TO_HOST` = copy từ USB ra Ubuntu; `USB_TO_USB` (nếu sau này hỗ trợ); `UNKNOWN`/`NOT_APPLICABLE`. Không dùng COPY IN/OUT mơ hồ. Lưu source/destination path khi quan sát được, không tự chế path còn thiếu.
-
-### 7.2 Pilot đã chọn và ca cần đánh giá khi mở rộng
-
-Pilot hiện hành dùng Linux Audit với NTFS/`ntfs3` theo [ADR 0003](docs/adr/0003-file-observation-privacy.md). Các ca dưới đây mô tả phạm vi đánh giá cho collector và độ bao phủ rộng hơn pilot.
-
-Trên Ubuntu 24.04 thật/VM, USB đã allow, thử FAT32/exFAT và filesystem được target chọn; UDisks2 D-Bus hoặc udev + mountinfo để map block device, partition, mount id, filesystem và USB hash/endpoint. Đánh giá Linux Audit (`auditd`/audit rules, audit records theo syscall/path/process/user) với rule scoped, tránh log mọi filesystem bừa bãi. Đánh giá `fanotify` nếu Audit không đủ attribution/correlation; native C helper tối thiểu hoặc binding đã review, chỉ privilege cần thiết. `inotify`/Java WatchService có thể hỗ trợ inventory invalidation, không đủ để kết luận ai copy hoặc hướng copy. Không chọn eBPF mặc định, chỉ đánh giá nếu thực sự cần.
-
-Thử GNOME Files (copy/paste, drag-drop), `cp`, `mv` cross-filesystem, rename cùng volume, copy thư mục, nhiều copy đồng thời, đọc chỉ để xem, chỉnh sửa in-place, copy bị hủy, file trùng tên, buffered/fast-copy syscalls, USB tháo giữa thao tác. Đánh giá độ bao phủ, event loss, performance, false positives/false negatives và attribution. Nếu dùng fanotify, lưu ý giới hạn mmap và queue overflow; filesystem/mount support cần test, không giả định mọi filesystem có file handle support. Audit open/read/write metadata không tự cung cấp quan hệ source→destination hoặc chứng minh bytes copy xong. Không nói hoàn thành copy chỉ vì close/write nếu chưa đủ bằng chứng.
-
-Nếu không đủ bằng chứng để xác định hai đường dẫn/hướng với GNOME Files và CLI, ghi rõ gap; lựa chọn bổ sung controlled copy workflow có instrumentation và giới hạn phạm vi phải được Owner duyệt, không thay requirement bằng mock. Không thực hiện build collector đặc quyền trên cloud rồi gọi đó là native PASS.
-
-### 7.3 Pipeline
-
-Mount observer → inventory service → collector adapter → normalized observed events → correlation theo PID/process start identity, actor, mount, inode/path, temporal window, read/write pattern và completion evidence → activity classification → durable local outbox → HTTPS ingestion idempotent → central logs scoped.
-
-Mỗi activity có `eventId`, endpoint/workspace, USB hash/volume/mount identity, Linux UID/AUID hoặc UNKNOWN, process identity, timestamp, operation, direction, sourcePath, destinationPath, optional bytes/size (observed only), status, confidence/evidence type (`OBSERVED`, `INFERRED`, `UNKNOWN`), correlation ID, error/gap flags. Giảm dữ liệu nhạy cảm: không nội dung file, không full disk indexing, không đưa paths ngoài scope nếu không cần. Không hash toàn bộ nội dung mặc định; khi dùng kiểm chứng test thì chỉ file fixture. Data path/Unicode/path traversal không được dùng để chạy shell hoặc truy cập tùy ý; không follow symlink ra ngoài volume khi inventory. Quota, retention, overflow indicator, permission loss, unmount cleanup và graceful degradation. Monitor fail không tắt USBGuard; UI báo degraded, không giả coverage. Desktop hiện lọc Hoạt động tệp theo từ khóa, hướng, kết quả, ngày và phạm vi máy trạm khi mở chi tiết máy. Giao diện phân biệt copy suy luận với thao tác quan sát trực tiếp.
+- **Đã cắm** ghi quyết định USBGuard đã quan sát, hoặc tình trạng chưa xác định quyết định nếu thiếu bằng chứng. **Đã rút** dùng dấu `—` tại cột **Quyết định / Kết quả**.
+- **Áp dụng Allow** được ghi một lần cho mỗi revision cấp quyền trong khoảng ACK tiến lên nếu quyền còn hiệu lực ở snapshot đã ACK. Trạng thái vật lý của USB vẫn lấy từ quan sát thiết bị. Sau khi quy tắc đã đồng bộ, người dùng rút và cắm lại USB.
+- **Áp dụng Revoke** được ghi khi Central chấp nhận báo cáo xác minh chặn thành công. ACK và báo cáo Revoke có ý nghĩa riêng. Dòng chuyển trạng thái policy thô của USBGuard có thể cập nhật trạng thái thiết bị để giữ đúng quan sát.
+- **Người dùng** là tên Linux Agent gửi cùng sự kiện. Với Allow/Revoke, Agent dùng phiên Linux quan sát trong chu kỳ đồng bộ. Khi thiếu thông tin, Desktop hiển thị **Chưa xác định**. **Tài khoản** trong nhật ký quản trị là tên đăng nhập USBShield đã lưu lúc Admin thao tác.
 
 ## 8. Desktop UI và notification
 
-Central JavaFX hiện có Đăng nhập, Tổng quan, Máy trạm và chi tiết máy, USB, Danh sách cho phép, Sự kiện USB, Hoạt động tệp, Nhật ký quản trị và Cài đặt tài khoản. Danh sách dùng 15 dòng mỗi trang; Tổng quan hiển thị tối đa 15 sự kiện USB mới nhất. Audit hiển thị lý do Allow/Revoke, kết quả của thao tác Central và bằng chứng Revoke riêng. Admin có thể lưu desired revision khi máy ngoại tuyến; ACK chỉ thay đổi theo phản hồi Agent.
+Central JavaFX hiện có Đăng nhập, Tổng quan, Máy trạm và chi tiết máy, USB, Danh sách cho phép, Sự kiện USB, Nhật ký quản trị và Cài đặt tài khoản. Danh sách dùng 15 dòng mỗi trang; Tổng quan hiển thị tối đa 15 sự kiện USB mới nhất. Audit hiển thị lý do Allow/Revoke, kết quả của thao tác Central và bằng chứng Revoke riêng. Admin có thể lưu desired revision khi máy ngoại tuyến; ACK chỉ thay đổi theo phản hồi Agent.
 
 Tạo tài khoản từ màn hình đăng nhập qua quyền quản trị Windows và profile bảo trì non-web. Mỗi tài khoản sở hữu workspace riêng. Cài đặt tài khoản chỉ để đổi tên đăng nhập và mật khẩu. Demo Mode được chọn rõ ràng bằng `--demo`, dùng cùng controller và dữ liệu mô phỏng trong bộ nhớ. Tạo tài khoản qua Windows chỉ có trong chế độ thật. UI dùng FXML/CSS; network I/O chạy nền, cập nhật UI trên FX thread. [Hướng dẫn Desktop](docs/ADMIN_GUIDE.md)
 
-Ubuntu không có Local Admin GUI, local admin login, policy editor hoặc endpoint administration IPC. Người dùng Ubuntu chỉ nhận native notification; enforcement, monitoring, outbox và sync chạy nền dù không có desktop session.
+Ubuntu không có Local Admin GUI, local admin login, policy editor hoặc endpoint administration IPC. Người dùng Ubuntu chỉ nhận native notification; enforcement, outbox và sync chạy nền dù không có desktop session.
 
-Notifier: giữ native Ubuntu `notify-send`/D-Bus user session, cooldown/dedup và peer-bound IPC; nên tách `client-notifier/` thành helper build artifact sau khi xem dependency. Nếu tách Maven module không mang lại lợi ích, giữ package boundary rõ và entrypoint riêng trong client-agent. Agent system service, notifier user session và file-monitor privilege là các trust boundaries; không gộp quyền. Helper không chạy root, không giả định DISPLAY/UID cố định. Launcher/autostart nằm packaging.
+Notifier: giữ native Ubuntu `notify-send`/D-Bus user session, cooldown/dedup và peer-bound IPC; nên tách `client-notifier/` thành helper build artifact sau khi xem dependency. Nếu tách Maven module không mang lại lợi ích, giữ package boundary rõ và entrypoint riêng trong client-agent. Agent system service, helper Revoke và notifier user session là các trust boundaries; không gộp quyền. Helper không chạy root, không giả định DISPLAY/UID cố định. Launcher/autostart nằm packaging.
 
 ## 9. Tech stack và module boundaries
 
@@ -182,8 +161,7 @@ Notifier: giữ native Ubuntu `notify-send`/D-Bus user session, cooldown/dedup v
 | Central Desktop (Windows) | JavaFX compatible JDK 21 (ưu tiên JavaFX 21 line), FXML, CSS, Maven, Scene Builder optional |
 | Central service | Java 21, Spring Boot, Spring Security, Spring Data JPA, PostgreSQL, Flyway |
 | Client agent | Java 21, Spring Boot non-web hoặc lightweight equivalent nếu refactor chứng minh lợi ích, USBGuard gateway, systemd, existing local state/outbox |
-| Local IPC | Existing notification-only IPC; privileged monitor interface nếu cần, không có local admin API |
-| Linux monitoring | UDisks2/udev/mountinfo; auditd candidate, fanotify fallback; optional minimal native helper |
+| Local IPC | IPC thông báo chỉ cho notifier. Unix socket riêng cho helper Revoke có contract HASH-only. |
 | Notification | Existing user-session helper, libnotify/notify-send + D-Bus |
 | Transport | HTTPS REST, Nginx IP ACL, endpoint-bound agent authentication, admin session/CSRF |
 | Packaging | jpackage/jlink cho app image và runtime. R1 gom Windows Central vào gói ZIP với `Install-USBShield.cmd` và đóng gói Agent Ubuntu `.deb` với manifest/checksum. |
@@ -202,10 +180,8 @@ USBShield/
   client-agent/                  # endpoint service, local state/sync, USBGuard
   admin-desktop/                 # Central JavaFX UI (Windows)
   client-notifier/               # optional extracted user-session helper
-  usb-file-monitor/              # optional isolated Linux collector helper
   shared-contracts/              # optional stable wire DTO/value objects, not shared domain internals
   packaging/                     # Windows installer, DEB, systemd, nginx, desktop launcher
-  scripts/                       # deterministic build/validation
   docs/                          # living Markdown product/developer documentation only
 ```
 
@@ -215,13 +191,13 @@ Source hiện dùng `admin-desktop/` cho giao diện quản trị. React fronten
 
 Refactor incrementally by bounded context/use case, preserve behavior with characterization tests before changing. Architecture is dependency direction, not a folder naming exercise. Domain model pure Java (no HTTP/UI/SQL/framework dependencies where practical), use cases orchestrate domain/ports, adapters implement persistence/transport/OS, composition root wires dependencies. Central policy authority and endpoint enforcement separate; do not put whole system in a generic shared service. Presentation maps DTO/view models; validation in boundaries plus domain invariants, transactions at application/infrastructure boundary.
 
-Use Adapter for USBGuard, file collector, network/local persistence; Strategy for collector variants if real alternative exists; Repository for persistence ports; State Machine for sync/retry lifecycle; Observer/event publisher for independent notification/event consumers; dependency injection for composition. Avoid pattern quota, interfaces for every trivial class, inheritance abuse, generic CRUD abstractions, god classes, circular dependencies, hidden global state. Explicit errors, naming, immutable values, small coherent methods, no duplicate policy rules, no catch-and-ignore, no secrets in logs. Thread safety for UI/sync/collector, transactional invariants, test seams. Define architecture test/ADR when valuable. Behavior-changing refactors explicitly identified, not bundled silently into formatting.
+Use Adapter for USBGuard, network/local persistence; Repository for persistence ports; State Machine for sync/retry lifecycle; Observer/event publisher for independent notification/event consumers; dependency injection for composition. Avoid pattern quota, interfaces for every trivial class, inheritance abuse, generic CRUD abstractions, god classes, circular dependencies, hidden global state. Explicit errors, naming, immutable values, small coherent methods, no duplicate policy rules, no catch-and-ignore, no secrets in logs. Thread safety for UI/sync, transactional invariants, test seams. Define architecture test/ADR when valuable. Behavior-changing refactors explicitly identified, not bundled silently into formatting.
 
 ## 11. Protocol and security contracts
 
-[Hợp đồng API hiện hành](docs/API.md) mô tả các route và DTO mà Central và Agent hỗ trợ. Giữ hành vi tương thích của heartbeat/pull/ACK, enrollment theo workspace, hoạt động tệp, kiểm kê, kết quả Revoke và audit. Khi thay đổi giao thức không tương thích, tăng phiên bản và triển khai đồng bộ hoặc từ chối client cũ an toàn.
+[Hợp đồng API hiện hành](docs/API.md) mô tả các route và DTO mà Central và Agent hỗ trợ. Giữ hành vi tương thích của heartbeat/pull/ACK, enrollment theo workspace, sự kiện USB, kết quả Revoke và audit. Khi thay đổi giao thức không tương thích, tăng phiên bản và triển khai đồng bộ hoặc từ chối client cũ an toàn.
 
-Central xác định workspace từ danh tính đã xác thực và kiểm phạm vi mọi truy vấn, thao tác và dữ liệu trả về. Nginx giới hạn route theo listener và IP. Agent Ubuntu chỉ truy cập Agent API; người dùng thường không được sửa policy, dừng service, can thiệp collector hoặc giả mạo IPC đặc quyền. Root nằm ngoài mô hình đe dọa. Tạo và đặt lại tài khoản qua quy trình bảo trì được bảo vệ. Enrollment lại hoặc chuyển máy cần xác nhận IT. Agent xác thực CA và hostname TLS, dùng DNS hoặc hosts nội bộ để hoạt động qua LAN khi mất Internet. Xóa dữ liệu chỉ áp dụng với dữ liệu test trong phạm vi đã duyệt, không tự động lúc khởi động.
+Central xác định workspace từ danh tính đã xác thực và kiểm phạm vi mọi truy vấn, thao tác và dữ liệu trả về. Nginx giới hạn route theo listener và IP. Agent Ubuntu chỉ truy cập Agent API; người dùng thường không được sửa policy, dừng service hoặc giả mạo IPC đặc quyền. Root nằm ngoài mô hình đe dọa. Tạo và đặt lại tài khoản qua quy trình bảo trì được bảo vệ. Enrollment lại hoặc chuyển máy cần xác nhận IT. Agent xác thực CA và hostname TLS, dùng DNS hoặc hosts nội bộ để hoạt động qua LAN khi mất Internet. Xóa dữ liệu chỉ áp dụng với dữ liệu test trong phạm vi đã duyệt, không tự động lúc khởi động.
 
 ## 12. Roadmap and delivery gates
 
@@ -232,11 +208,9 @@ Central xác định workspace từ danh tính đã xác thực và kiểm phạ
 | P1 | USBShield naming/refactor foundation and tenant isolation, schema + account/enroll/auth | Cross-tenant tests incl identical USB hash and adversarial IDs; regression USBGuard contract |
 | P2 | Central JavaFX, native launcher, API/auth parity; remove React frontend atomically | API + desktop behavior, build refs/CI clean; no Web UI; local no-Internet run |
 | P3 | Single-writer policy sync hardening + direct Revoke; preserve notifier and durable outbox | Native direct block idle/busy, versioning/retry/crash matrix, tenant binding, native A/B LAN disconnect/reconnect and reboot |
-| F0 | Linux mount/file observation spike | Recorded actual coverage/limitations, collector choice approved before production code |
-| F1 | Inventory and file event/copy inference pipeline + screens | USB native copy matrix with observed/unknown distinctions, no data leakage, quota/overflow |
 | R1 | Packaging, docs, regression/security review, clean install | Windows native installer + Ubuntu .deb + offline/physical USB acceptance evidence |
 
-Roadmap is dependency order, not calendar estimates. Split implementation into reviewable commits; F0 may run earlier after Owner authorization to de-risk copy monitoring. No phase automatically authorized by completion of previous phase. Within each authorized slice, Codex itself dispatches suitable read-only reviewer subagents in the same task/session, waits for results, fixes actionable findings, retests and re-reviews before publication (section 14.4). No separate Owner-started review chat by default. Each slice reports scope, baseline and resulting SHA, changed files, commands/outcomes, blockers, SKIP/NOT EXECUTED, acceptance and next action in the Codex conversation; do not create per-slice review/audit/evidence/handoff reports in docs/ or move such archives elsewhere in the repository. Keep only one minimal current resumability state in the harness outside docs/ if needed. Owner may delegate acceptance and PR/merge for authorized work. The full review of source, packaging and documentation must pass before publishing the current UI changes to `vinhkhang`. Record any specific native gate deferred by Owner as NOT EXECUTED and include it in consolidated acceptance.
+Roadmap is dependency order, not calendar estimates. Split implementation into reviewable commits. No phase automatically authorized by completion of previous phase. Within each authorized slice, Codex itself dispatches suitable read-only reviewer subagents in the same task/session, waits for results, fixes actionable findings, retests and re-reviews before publication (section 14.4). No separate Owner-started review chat by default. Each slice reports scope, baseline and resulting SHA, changed files, commands/outcomes, blockers, SKIP/NOT EXECUTED, acceptance and next action in the Codex conversation; do not create per-slice review/audit/evidence/handoff reports in docs/ or move such archives elsewhere in the repository. Keep only one minimal current resumability state in the harness outside docs/ if needed. Owner may delegate acceptance and PR/merge for authorized work. The full review of source, packaging and documentation must pass before publishing the current UI changes to `vinhkhang`. Record any specific native gate deferred by Owner as NOT EXECUTED and include it in consolidated acceptance.
 
 Kênh phân phối dự kiến sau review tổng là GitHub Releases. Build từ commit được gắn tag sau khi đạt các gate áp dụng. Bộ tải về là ZIP tích hợp và checksum, với phạm vi hỗ trợ ghi theo bằng chứng của bản đó. E17 tiếp tục xác định phạm vi nghiệm thu lifecycle. [Quy trình phân phối](docs/DEVELOPER_GUIDE.md#phân-phối-bộ-cài)
 
@@ -256,13 +230,13 @@ Kênh phân phối dự kiến sau review tổng là GitHub Releases. Build từ
 | E10 | Crash after rule apply before persist, server commit before response, failed ACK | Resume/reconcile, no lost committed policy or false ACK, actual rules checked |
 | E11 | Agent requests Admin API or another workspace; unauthorized IPC | Denied by appropriate layers; no cross-tenant data |
 | E12 | TLS invalid CA/hostname, direct backend access | Fail closed; no plaintext fallback; firewall/ACL correct |
-| E13 | File inventory USB with nested dirs/symlinks | Scoped metadata only; no escape or unauthorized scan |
-| E14 | GNOME Files + cp/mv both directions | Source/dest when observable, direction and confidence correct; no false copy for read/edit |
-| E15 | Multiple copy, cancelled/partial, removal, overflow | distinguish ambiguity/failed/unknown; gap visible, enforcement unchanged |
-| E16 | File events while offline, retry | durable bounded local spool, idempotent ingest, correct workspace |
+| E13 | Cumulative and repeated ACK, followed by reinsertion | One application event per eligible Allow grant revision covered by the ACK. Superseded grants are skipped. A repeated ACK or reinsertion adds no duplicate Allow event. |
+| E14 | Switch active Linux session between USB operations | New events carry the scoped Agent-reported session. Admin audit records retain the USBShield account at the time of action. |
+| E15 | Watch loss during insert/remove | Recover with USBGuard IPC evidence. Unknown decision or unknown session remains explicit when evidence is missing. |
+| E16 | Replay USB events after LAN recovery | Durable bounded spool, idempotent ingest, correct workspace. |
 | E17 | Windows installer/restart; Ubuntu .deb install/upgrade/uninstall | reproducible native artifacts, correct privilege and no silent data loss |
 | E18 | No GUI/user session, notifier failure | protection/audit independent; no unauthorized commands via notifier |
-| E19 | Revoke while USB idle/busy, active copy, multiple partitions, failure/reboot | actual block verified without replug, direct block without safe-eject, incomplete I/O/data-loss risk accepted and disclosed, failure never reported as success, retry and deny on reconnect |
+| E19 | Revoke while USB idle/busy, active I/O, multiple partitions, failure/reboot | actual block verified without replug, direct block without safe-eject, incomplete I/O/data-loss risk accepted and disclosed, failure never reported as success, retry and deny on reconnect |
 | E20 | Normal Ubuntu user attempts policy change or forges notifier IPC | denied even without LAN; no local admin interface; no access to other endpoints/workspaces |
 
 Use unit, integration, architecture and end-to-end tests; tests must fail when invariant broken. Native gate must use actual Ubuntu USBGuard and USB storage, Windows packaging/runtime as applicable. CI/cloud mock only supplementary. Report target versions, commands, exact SHA, clean/dirty, artifact hash, environment and actual results in the Codex conversation (or existing CI output). Living test documentation explains how to reproduce the tests and expected outcomes, not per-run reports. No claim of full PASS from Windows-only or simulated tests. Historical evidence accessible from Git, not copied as current test results.
@@ -279,18 +253,18 @@ Suggested living document set (names and grouping flexible; avoid redundant file
 
 - `ARCHITECTURE.md`: actual components, responsibilities, trust/dependency boundaries, technology choices and rationale, deployment/network topology, data flow, policy and offline behavior. Clearly label target design vs implemented behavior. Durable architecture decisions may be incorporated here or in focused ADRs only when genuinely needed; no audit/review history or duplicate roadmap.
 - `IT_SETUP_GUIDE.md`: prerequisites, verified build/package/install and upgrade/uninstall as relevant, configuration (Windows central service, PostgreSQL, Nginx, LAN/DNS/TLS/CA, firewall/ACL), account/enrollment provisioning, Ubuntu Agent service, verification and operational troubleshooting. IT staff must be able to configure a clean installation without reading source code.
-- `ADMIN_GUIDE.md`: login, account scope, endpoint/USB/whitelist management, Allow/replug vs direct Revoke, logs, inventory and file activity interpretation, health/ACK/pending/error indicators, offline behavior and operational limits. Write for Admin users, not developers. Include real UI screenshots only when available/necessary; do not fabricate UI or instructions for planned features.
+- `ADMIN_GUIDE.md`: login, account scope, endpoint/USB/whitelist management, Allow/replug vs direct Revoke, logs, event attribution, health/ACK/pending/error indicators, offline behavior and operational limits. Write for Admin users, not developers. Include real UI screenshots only when available/necessary; do not fabricate UI or instructions for planned features.
 - `DEVELOPER_GUIDE.md`: a practical guide to reading, understanding and extending the code, not just a generic coding-convention list. Cover repo/module/package structure, key files/classes and why they belong there, dependency direction, entry points, use-case execution paths, where/how to implement a new feature, examples grounded in actual source, SOLID/Design Patterns/Clean Architecture/Clean Code as actually applied, build/debug/test and extension conventions. Use relative links to real source files/symbols and update them on refactor.
 - `DIAGRAMS.md` or diagrams integrated into the architecture/developer guides: required system flowcharts (see 14.2).
 - API contract, DB/schema, security configuration, test/demo guide and troubleshooting as separate Markdown documents only if a separate document adds practical value. A test guide contains reproducible commands, cases and expected outcomes, not historical PASS reports.
 
 Root `README.md` is a concise product entry point linking maintained guides, verified prerequisites/quick start and `BLUEPRINT.md`. It must distinguish current implementation from planned target. Harness instructions/capability matrix and minimal resumability state belong outside `docs/`, e.g. `.codex/HARNESS.md` and `.codex/STATE.md` or another suitable repo-local harness path verified by Codex. Keep one compact current state, not a growing history; only current scope, baseline/ref, gate state/blocker, approved decisions or references and next action needed to resume. No per-phase review files.
 
-H0 writes only source-grounded baseline guides and diagrams useful now, with explicit current-vs-target labels; no speculative user manual for unimplemented JavaFX, direct Revoke, tenant isolation or file monitoring. H0 may consolidate baseline guides and defer feature-specific sections until the related implementation slice. Subsequent slices update affected living docs/diagrams with the code in the same change. At R1, the complete IT, Admin, Developer and Architecture guides plus flow diagrams must describe the verified released behavior. Do not copy old documentation wholesale, invent screenshots, commands, classes, APIs or claim PASS for future features.
+H0 writes only source-grounded baseline guides and diagrams useful now, with explicit current-vs-target labels; no speculative user manual for unimplemented JavaFX, direct Revoke or tenant isolation. H0 may consolidate baseline guides and defer feature-specific sections until the related implementation slice. Subsequent slices update affected living docs/diagrams with the code in the same change. At R1, the complete IT, Admin, Developer and Architecture guides plus flow diagrams must describe the verified released behavior. Do not copy old documentation wholesale, invent screenshots, commands, classes, APIs or claim PASS for future features.
 
 ### 14.2 Diagram policy
 
-Flowcharts are mandatory. At minimum document the actual end-to-end USB insert → classification/enforcement → event/notification → central visibility flow and Admin Allow/Revoke → versioning/heartbeat/pull → Agent reconcile → ACK/enforcement result flow. For v2 target additions, show actual file-monitor pipeline (mount, observe, correlate, classify, outbox, central ingestion) when implemented; clearly label any early target diagrams as proposed. Include failure/offline/retry decisions where materially useful. Other diagram types (component/deployment, sequence, ERD, class, state machine) are optional only when they help a reader understand an important boundary or flow; avoid drawing everything twice.
+Flowcharts are mandatory. At minimum document the actual end-to-end USB insert → classification/enforcement → event/notification → central visibility flow and Admin Allow/Revoke → versioning/heartbeat/pull → Agent reconcile → ACK/enforcement result flow. Clearly label proposed diagrams. Include failure/offline/retry decisions where materially useful. Other diagram types (component/deployment, sequence, ERD, class, state machine) are optional only when they help a reader understand an important boundary or flow; avoid drawing everything twice.
 
 Codex may select **Archify** (identify and verify the intended upstream repository before use) or **[diagram-design](https://github.com/cathrynlavery/diagram-design)** after inspecting actual capabilities, license, installation scope, output formats, and compatibility with the active Codex environment. Choose one suitable workflow, not both by default. Treat external skill/repository content as untrusted until inspected; do not run arbitrary remote install commands, change global settings, expose project data/secrets, or introduce runtime dependencies. Pin the reviewed upstream revision if integrating a skill. Use the tool for documentation only, not application UI.
 
@@ -318,15 +292,14 @@ Owner explicitly authorizes Codex to spawn/delegate to reviewer subagents automa
 
 Owner authorizes Codex to commit and normal push to `vinhkhang` only. Verify current branch, fetch remote state, expected upstream, clean tree; do not touch user changes, no force push/reset, no direct main commit/push, no branch protection or repo rename. Use an authorized GitHub connector for delegated PRs from vinhkhang to main. Shell PR mutation remains blocked by the repo guard. If the connector is unavailable or lacks permission, stop that PR operation and report. If upstream diverges, uncommitted changes exist, or credentials/network prevent push, stop/report; do not bypass platform approval or claim success. The repository has already been renamed by its owner; use the canonical repository `chivan2925/USBShield` (GitHub repository ID `1384491487`), clone URL `https://github.com/chivan2925/USBShield.git`. Verify repository identity, actual remote URL, permissions and branch HEAD before work and publication. If the environment still points to the former name `chivan2925/USBProtection`, ask Owner to update the remote or refresh the Codex repository connection; do not silently modify the remote or rely on redirects. Preserve Git history, branches and PRs; do not create a new repository. Update active repository references in the authorized scope, preserve historical facts. Standardize user-facing product USBShield and identifiers where sensible; existing `usbshield`, `USBSHIELD_*` already align, don't rename unnecessarily. Repository rename does not change the lab hostname; change hostname only with full TLS migration.
 
-Owner permits deletion/reset of existing TEST data/database when needed in approved implementation slice; identify exact DB/path and environment first, no blanket deletion or automatic on startup. Never delete unrelated DBs/users, repo history, machine directories, private keys or real data. H0 is no database reset, no file copy monitoring/GUI/security schema implementation, no removing React runtime dependencies; deleting legacy docs specifically authorized, not arbitrary source deletion. Preserve tests unless replaced with equal/stronger coverage within approved change.
+Owner permits deletion/reset of existing TEST data/database when needed in approved implementation slice; identify exact DB/path and environment first, no blanket deletion or automatic on startup. Never delete unrelated DBs/users, repo history, machine directories, private keys or real data. H0 is no database reset, no GUI/security schema implementation, no removing React runtime dependencies; deleting legacy docs specifically authorized, not arbitrary source deletion. Preserve tests unless replaced with equal/stronger coverage within approved change.
 
 ## 16. References and verification boundaries
 
 - Source baseline: https://github.com/chivan2925/USBShield/tree/da15f1e9c078ec62d3394d421091ee84ebaf8213
 - Old blueprint: https://github.com/chivan2925/USBShield/blob/da15f1e9c078ec62d3394d421091ee84ebaf8213/USBShield_Blueprint_Allow_Revoke_Reinsert_20261103.md
 - OpenJFX: https://openjfx.io/openjfx-docs/ ; packaging: https://openjfx.io/openjfx-docs/modular
-- Ubuntu fanotify limitations: https://manpages.ubuntu.com/manpages/noble/man7/fanotify.7.html
 - Codex subagents: https://developers.openai.com/codex/subagents ; GitHub repository rename: https://docs.github.com/en/repositories/creating-and-managing-repositories/renaming-a-repository
 - OpenAI Codex workflow guidance: https://developers.openai.com/cookbook/examples/codex/iterating-development-workflows-with-codex ; repo skills: https://developers.openai.com/blog/skills-agents-sdk ; plugin capabilities may vary by surface: https://developers.openai.com/plugins/concepts/plugins
 
-This blueprint is a replacement target specification drafted from the old blueprint's baseline, selected source details and Owner's new requirements. No runtime test/build/commit/push was performed for this document. Owner v2.2 scope replaces earlier local administration decisions; v2.3 changes documentation/harness conventions only; v2.4 adds same-session delegated review; v2.5 records the completed repository rename and verified unchanged baseline, without changing product architecture; exact schema, wire DTOs, privilege mechanism, direct Revoke implementation/verification, native monitoring and installer orchestration remain design/implementation gates, not accomplished facts.
+Blueprint v2.5 ghi các quyết định nền tảng của Owner, gồm repository đã đổi tên và quy trình review độc lập. Bản cập nhật phạm vi ngày 30/11/2026 đối chiếu với source hiện hành. Mục 1 tóm tắt phần còn mở. Mục 13 ghi ca nghiệm thu cần thực hiện và kết quả mong đợi.

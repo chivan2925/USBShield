@@ -146,6 +146,23 @@ class AdminCredentialIntegrationTest {
                 .doesNotContain(marker, decimalMarker, "{123, 34,");
     }
 
+    @Test void traceLoginDoesNotLogCredentials(CapturedOutput output) throws Exception {
+        String password = "syntheticLoginTracePassword";
+        provisioning.create("login-trace", password);
+        var request = loginRequest("login-trace", password);
+        var logging = LoggingSystem.get(getClass().getClassLoader());
+        String logger = "org.springframework.web.servlet.mvc.method.annotation";
+        var configuration = logging.getLoggerConfiguration(logger);
+        var previous = configuration == null ? null : configuration.getConfiguredLevel();
+        logging.setLogLevel(logger, LogLevel.TRACE);
+        try {
+            mvc.perform(request).andExpect(status().isOk());
+        } finally {
+            logging.setLogLevel(logger, previous);
+        }
+        assertThat(output.getAll()).contains("Login[redacted]").doesNotContain(password);
+    }
+
     private record Session(MockHttpSession session, String csrf) {}
 
     private Session csrf(MockHttpSession session) throws Exception {

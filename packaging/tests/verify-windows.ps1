@@ -40,7 +40,6 @@ $builder = Join-Path $root 'packaging/scripts/build-deb.ps1'
 $debManifest = Join-Path $root 'packaging/dist/usbshield-agent.release.json'
 $phase = 'startup'
 $results = [System.Collections.Generic.List[string]]::new()
-$savedTestVars = @{}
 $savedProdVars = @{}
 
 function Set-Phase([string]$Name) {
@@ -84,46 +83,14 @@ function Protect-ProductionDb() {
         }
     }
 }
-function Import-TestDbSettings() {
-    $file = Join-Path $root '.env'
-    foreach ($name in @('USBSHIELD_TEST_DB_HOST','USBSHIELD_TEST_DB_PORT','USBSHIELD_TEST_DB_USERNAME','USBSHIELD_TEST_DB_PASSWORD')) {
-        $script:savedTestVars[$name] = [System.Environment]::GetEnvironmentVariable($name, 'Process')
-    }
-    if ([string]::IsNullOrWhiteSpace($env:USBSHIELD_TEST_DB_PASSWORD)) {
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) {
-            throw 'Set the isolated test database environment or provide test settings in the local env file.'
-        }
-        Import-TestDbEnvFile $file
-    }
+function Assert-TestDbSettings() {
     Assert-True ($env:USBSHIELD_TEST_DB_USERNAME -ceq 'usbshield_test') 'Isolated test DB role is usbshield_test'
     Assert-True (-not [string]::IsNullOrWhiteSpace($env:USBSHIELD_TEST_DB_PASSWORD) -and
-        $env:USBSHIELD_TEST_DB_PASSWORD -cne 'REPLACE_WITH_YOUR_TEST_PASSWORD') 'Test DB password provided'
+        $env:USBSHIELD_TEST_DB_PASSWORD -cne 'REPLACE_WITH_YOUR_TEST_PASSWORD') 'USBSHIELD_TEST_DB_PASSWORD provided'
     $hostName = if ($env:USBSHIELD_TEST_DB_HOST) { $env:USBSHIELD_TEST_DB_HOST } else { '127.0.0.1' }
     $port = if ($env:USBSHIELD_TEST_DB_PORT) { $env:USBSHIELD_TEST_DB_PORT } else { '5432' }
     Assert-True ($hostName -match '^[A-Za-z0-9_.-]+$' -and $port -match '^\d{1,5}$' -and
         [int]$port -ge 1 -and [int]$port -le 65535) 'Test PostgreSQL host and port format'
-}
-function Import-TestDbEnvFile([string]$File) {
-    $lineNumber = 0
-    foreach ($line in [IO.File]::ReadAllLines($File)) {
-        $lineNumber++
-        $trimmed = $line.Trim()
-        if (-not $trimmed -or $trimmed.StartsWith('#')) { continue }
-        if ($trimmed -notmatch '^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$') {
-            throw "Malformed test .env at line $lineNumber"
-        }
-        $key = $Matches[1]
-        $value = $Matches[2].Trim()
-        if ($value.Length -ge 2 -and (
-            ($value.StartsWith('"') -and $value.EndsWith('"')) -or
-            ($value.StartsWith("'") -and $value.EndsWith("'")))) {
-            $value = $value.Substring(1, $value.Length - 2)
-        }
-        # Do not import application credentials from .env (test only).
-        if ($script:savedTestVars.ContainsKey($key)) {
-            [System.Environment]::SetEnvironmentVariable($key, $value, 'Process')
-        }
-    }
 }
 function Assert-JarContents([string]$JarPath, [string]$JarTool) {
     Assert-True (Test-Path -LiteralPath $JarPath -PathType Leaf) 'Admin executable JAR exists'
@@ -135,7 +102,9 @@ function Assert-JarContents([string]$JarPath, [string]$JarTool) {
         'BOOT-INF/classes/com/group/usbshield/server/UsbShieldServerApplication.class',
         'BOOT-INF/classes/db/migration/V1__initial_postgresql_schema.sql',
         'BOOT-INF/classes/db/migration/V2__admin_session_and_usbguard_health.sql',
-        'BOOT-INF/classes/db/migration/V3__workspace_boundary.sql'
+        'BOOT-INF/classes/db/migration/V3__workspace_boundary.sql',
+        'BOOT-INF/classes/db/migration/V10__remove_file_activity.sql',
+        'BOOT-INF/classes/db/migration/V11__link_usb_events_to_revoke_obligations.sql'
     )) {
         Assert-True ($items -ccontains $required) "JAR includes $required"
     }
@@ -245,8 +214,6 @@ function Assert-DebPackage() {
         @('etc/usbshield-agent/application.yml','packaging/agent-deb/etc/usbshield-agent/application.yml','0640',$true),
         @('etc/usbshield-agent/rules-v0.1.conf','packaging/usbguard/rules-v0.1.conf','0644',$true),
         @('usr/lib/systemd/system/usbshield-agent.service','packaging/systemd/usbshield-agent.service','0644',$true),
-        @('usr/lib/systemd/system/usbshield-file-activity.service','packaging/systemd/usbshield-file-activity.service','0644',$true),
-        @('opt/usbshield-agent/file-monitor.py','packaging/file-monitor/collector.py','0644',$true),
         @('usr/libexec/usbshield/usbshield-revoke-helper',$RevokeHelperPath,'0755',$false),
         @('usr/libexec/usbshield/usbshield-revoke-check','packaging/revoke-helper/usbshield-revoke-check.sh','0755',$true),
         @('usr/libexec/usbshield/usbshield-revoke.acl','packaging/revoke-helper/usbshield-revoke.acl','0644',$true),
@@ -386,7 +353,7 @@ try {
 
     if (-not $SkipTests) {
         Protect-ProductionDb
-        Import-TestDbSettings
+        Assert-TestDbSettings
         Invoke-Checked 'Admin Maven tests/package (isolated PostgreSQL)' $mvn @('-f','admin-server/pom.xml','clean','package')
         if (-not $AdminOnly) {
             Invoke-Checked 'Client Agent Maven tests (Windows applicable)' $mvn @('-f','client-agent/pom.xml','clean','test')
@@ -442,9 +409,6 @@ try {
     [Console]::Error.WriteLine("FAILED [$phase]: $($_.Exception.Message)")
     exit 1
 } finally {
-    foreach ($key in $savedTestVars.Keys) {
-        [System.Environment]::SetEnvironmentVariable($key, $savedTestVars[$key], 'Process')
-    }
     foreach ($key in $savedProdVars.Keys) {
         [System.Environment]::SetEnvironmentVariable($key, $savedProdVars[$key], 'Process')
     }

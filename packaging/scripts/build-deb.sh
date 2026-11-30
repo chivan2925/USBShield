@@ -69,8 +69,6 @@ chmod 0755 "$stage/opt/usbshield-agent/usbshield-agent.jar"
 copy_text "$packaging/agent-deb/etc/usbshield-agent/application.yml" "$stage/etc/usbshield-agent/application.yml" 0640
 copy_text "$packaging/usbguard/rules-v0.1.conf" "$stage/etc/usbshield-agent/rules-v0.1.conf" 0644
 copy_text "$packaging/systemd/usbshield-agent.service" "$stage/usr/lib/systemd/system/usbshield-agent.service" 0644
-copy_text "$packaging/systemd/usbshield-file-activity.service" "$stage/usr/lib/systemd/system/usbshield-file-activity.service" 0644
-copy_text "$packaging/file-monitor/collector.py" "$stage/opt/usbshield-agent/file-monitor.py" 0644
 install -m 0755 "$helper" "$stage/usr/libexec/usbshield/usbshield-revoke-helper"
 copy_text "$packaging/revoke-helper/usbshield-revoke-check.sh" "$stage/usr/libexec/usbshield/usbshield-revoke-check" 0755
 copy_text "$packaging/revoke-helper/usbshield-revoke.acl" "$stage/usr/libexec/usbshield/usbshield-revoke.acl" 0644

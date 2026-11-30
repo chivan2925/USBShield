@@ -10,9 +10,6 @@ if [ "$ACTION" = "remove" ] && ! "$boot_policy" --check-no-allowed-storage; then
 fi
 
 # Stop active service during both remove and upgrade
-if systemctl is-active --quiet usbshield-file-activity.service 2>/dev/null; then
-    systemctl stop usbshield-file-activity.service
-fi
 if systemctl is-active --quiet usbshield-agent.service 2>/dev/null; then
     systemctl stop usbshield-agent.service || true
 fi
@@ -65,7 +62,6 @@ if [ "$ACTION" = "remove" ]; then
         exit 1
     fi
     systemctl disable usbshield-agent.service || true
-    systemctl disable usbshield-file-activity.service 2>/dev/null || true
     systemctl disable --now usbshield-revoke.socket
     helper_acl=/etc/usbguard/IPCAccessControl.d/usbshield-revoke
     if [ -f "$helper_acl" ] && [ ! -L "$helper_acl" ] &&

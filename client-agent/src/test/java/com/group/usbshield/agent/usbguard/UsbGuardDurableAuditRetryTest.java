@@ -55,31 +55,37 @@ class UsbGuardDurableAuditRetryTest {
         verify(notifier, times(1)).notifyBlockedUsb(any(), any());
     }
 
-    @Test void failedInitialEnqueueIsRetriedBeforeFinalAllowedEvent() {
-        doThrow(new IllegalStateException("first spool write failed")).doNothing().doNothing()
+    @Test void failedAllowedInsertionRetriesTheSameVerifiedPayload() {
+        doThrow(new IllegalStateException("first spool write failed")).doNothing()
                 .when(sender).enqueuePayload(any());
         insert(2, "block");
         applied(2, "allow");
         applied(2, "allow");
         ArgumentCaptor<UsbEventPayload> captor = ArgumentCaptor.forClass(UsbEventPayload.class);
-        verify(sender, times(3)).enqueuePayload(captor.capture());
-        assertEquals(List.of("CONNECTED", "CONNECTED", "POLICY_APPLIED"),
+        verify(sender, times(2)).enqueuePayload(captor.capture());
+        assertEquals(List.of("CONNECTED", "CONNECTED"),
                 captor.getAllValues().stream().map(UsbEventPayload::getEventType).toList());
+        assertEquals(List.of("ALLOWED", "ALLOWED"),
+                captor.getAllValues().stream().map(UsbEventPayload::getDecision).toList());
+        assertEquals(captor.getAllValues().getFirst().getEventId(), captor.getAllValues().getLast().getEventId());
+        assertEquals(captor.getAllValues().getFirst().getOccurredAt(), captor.getAllValues().getLast().getOccurredAt());
         verifyNoInteractions(notifier);
     }
 
-    @Test void failedFinalAllowedEnqueuePreservesPendingAndRetriesExactlyOnce() {
-        doNothing().doThrow(new IllegalStateException("final spool write failed")).doNothing()
+    @Test void laterBlockDoesNotChangeTheRetriedInsertionPayload() {
+        doThrow(new IllegalStateException("insertion spool write failed")).doNothing().doNothing()
                 .when(sender).enqueuePayload(any());
         insert(3, "block");
         applied(3, "allow");
-        applied(3, "allow");
-        applied(3, "allow");
+        applied(3, "block");
+        applied(3, "block");
         ArgumentCaptor<UsbEventPayload> captor = ArgumentCaptor.forClass(UsbEventPayload.class);
         verify(sender, times(3)).enqueuePayload(captor.capture());
-        assertEquals(List.of("CONNECTED", "POLICY_APPLIED", "POLICY_APPLIED"),
+        assertEquals(List.of("CONNECTED", "CONNECTED", "POLICY_APPLIED"),
                 captor.getAllValues().stream().map(UsbEventPayload::getEventType).toList());
-        verify(notifier, never()).notifyBlockedUsb(any(), any());
+        assertEquals(List.of("ALLOWED", "ALLOWED", "BLOCKED"),
+                captor.getAllValues().stream().map(UsbEventPayload::getDecision).toList());
+        verify(notifier, times(1)).notifyBlockedUsb(any(), any());
     }
 
     @Test void laterPolicyTransitionFailureDoesNotAdvanceTheObservedTarget() {

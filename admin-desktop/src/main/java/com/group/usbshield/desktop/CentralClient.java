@@ -128,17 +128,6 @@ final class CentralClient implements DesktopBackend {
         return page("/api/admin/audit", page, Map.of(), Audit.class);
     }
 
-    @Override public ActivityPage fileActivity(int page, Map<String, String> filters) throws IOException, InterruptedException {
-        var parameters = new LinkedHashMap<>(filters);
-        parameters.put("page", Integer.toString(page));
-        parameters.put("size", Integer.toString(PAGE_SIZE));
-        return get(query("/api/admin/file-activity", parameters), ActivityPage.class);
-    }
-
-    @Override public FileMonitor fileMonitor(String endpointId) throws IOException, InterruptedException {
-        return get(query("/api/admin/file-monitor-state", Map.of("endpointId", endpointId)), FileMonitor.class);
-    }
-
     @Override public void allow(String endpoint, long device, String reason, long revision, UUID operation) throws IOException, InterruptedException {
         mutate("POST", endpointPath(endpoint) + "/whitelist", Map.of("usbDeviceId", device, "reason", reason,
                 "expectedRevision", revision, "operationId", operation), Void.class);

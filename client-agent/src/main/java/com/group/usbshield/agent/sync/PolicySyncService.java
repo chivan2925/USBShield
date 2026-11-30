@@ -51,10 +51,10 @@ public class PolicySyncService {
      * Kéo desired policy mới từ Admin Server và nạp vào USBGuard Engine
      */
     public boolean syncPolicy(EndpointRegistration registration) {
-        return syncPolicy(registration, 0);
+        return syncPolicy(registration, 0, null);
     }
 
-    synchronized boolean syncPolicy(EndpointRegistration registration, long advertisedVersion) {
+    synchronized boolean syncPolicy(EndpointRegistration registration, long advertisedVersion, String linuxUsername) {
         String endpointId = registration.getEndpointId();
         String agentToken = registration.getAgentToken();
 
@@ -82,15 +82,15 @@ public class PolicySyncService {
         log.info("Reconciling policy revision {} with {} allowed HASHes", newVersion, fingerprints.size());
 
         // Nạp vào USBGuard Engine (qua Adapter của Member 2)
-        boolean applied;
+        boolean applied = false;
         try {
             applied = usbGuardGateway.applyWhitelist(fingerprints);
         } catch (RuntimeException error) {
             log.error("USBGuard reconciliation failed; withholding policy ACK: {}", error.getMessage());
-            return false;
         }
         if (!applied) {
-            log.error("Failed to apply policy to USBGuard. Aborting version update and acknowledgment.");
+            log.error("Failed to apply policy rules to USBGuard; withholding version update and ACK.");
+            if (revokeSync != null) revokeSync.recoverLocally(registration, snapshot);
             return false;
         }
 
@@ -107,7 +107,7 @@ public class PolicySyncService {
 
         if (revokeSync != null) {
             try {
-                revokeSync.reconcile(registration, snapshot);
+                revokeSync.reconcile(registration, snapshot, linuxUsername);
             } catch (RuntimeException failure) {
                 log.warn("Revoke enforcement failed before reporting ({})", failure.getClass().getSimpleName());
             }
@@ -117,6 +117,7 @@ public class PolicySyncService {
         PolicyAckRequest ackRequest = PolicyAckRequest.builder()
                 .appliedPolicyVersion(newVersion)
                 .ruleCount(fingerprints.size())
+                .linuxUsername(linuxUsername)
                 .build();
         boolean ackSuccess = adminServerClient.acknowledgePolicy(endpointId, agentToken, ackRequest);
         if (ackSuccess) {

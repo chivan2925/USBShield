@@ -12,6 +12,7 @@
 .section-heading { -fx-font-size: 16px; -fx-font-weight: bold; }
 .brand { -fx-font-size: 25px; -fx-font-weight: bold; -fx-text-fill: #138065; }
 .muted { -fx-text-fill: #516378; }
+.demo-label { -fx-background-color: #e1f1eb; -fx-background-radius: 6px; -fx-text-fill: #205845; -fx-padding: 6px 10px; }
 .login-backdrop { -fx-background-color: linear-gradient(to bottom right, #e7eff8, #f6f9fc 55%, #dcefe9); }
 .login-card {
     -fx-background-color: white;
@@ -38,19 +39,36 @@
 .button.primary:hover { -fx-background-color: #0d624c; }
 .button.primary:focused { -fx-border-color: #071e17; }
 .button.nav { -fx-alignment: CENTER_LEFT; -fx-background-color: transparent; -fx-border-color: transparent; -fx-text-fill: #e0edf5; }
-.button.nav:hover, .button.nav:focused { -fx-background-color: #284a60; }
+.button.nav:hover { -fx-background-color: #234257; }
+.button.nav:current-page {
+    -fx-background-color: #2d5368;
+    -fx-border-color: #a4ddcf;
+    -fx-font-weight: bold;
+    -fx-text-fill: white;
+}
+.button.nav:focus-visible { -fx-border-color: #c6f7e9; }
+.button.nav:disabled { -fx-opacity: 1; }
 .text-field, .combo-box, .date-picker {
     -fx-background-radius: 6px;
     -fx-border-radius: 6px;
 }
 .text-field { -fx-padding: 7px 9px; }
+.date-picker:focused {
+    -fx-focus-color: transparent;
+    -fx-faint-focus-color: transparent;
+}
+.date-picker:focus-visible {
+    -fx-focus-color: #138568;
+    -fx-faint-focus-color: #178b6840;
+}
 .content { -fx-background-color: #f3f6fa; }
 .table-view { -fx-background-color: white; -fx-border-radius: 7px; -fx-border-color: #d5e0e9; }
 .table-view .column-header { -fx-background-color: #e6edf4; -fx-padding: 7px; }
 .table-view .column-header .label { -fx-alignment: CENTER_LEFT; -fx-text-fill: #20384c; }
-.table-row-cell { -fx-cell-size: 34px; }
+.table-row-cell { -fx-cell-size: 38px; }
+.table-cell { -fx-alignment: CENTER_LEFT; }
 .table-row-cell:selected { -fx-background-color: #1d6957; }
 .metric { -fx-background-color: white; -fx-background-radius: 9px; -fx-border-radius: 9px; -fx-border-color: #d5e0e9; }
 .metric-number { -fx-font-size: 29px; -fx-font-weight: bold; -fx-text-fill: #13775d; }
 .status-bar { -fx-background-color: #e5edf4; }
-.status-bar .error { -fx-text-fill: #a02d2b; }
+.status-bar .error, .login-card .error { -fx-text-fill: #a02d2b; }

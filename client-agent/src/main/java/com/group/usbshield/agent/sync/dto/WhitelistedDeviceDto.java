@@ -15,5 +15,6 @@ public class WhitelistedDeviceDto {
     private String serialNumber;
     private String deviceHash;
     private String deviceName;
+    private String fingerprintType;
     private String fingerprintValue;
 }

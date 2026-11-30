@@ -1,0 +1,17 @@
+[Unit]
+Description=USBShield Revoke socket
+Requires=usbguard.service
+After=usbguard.service
+PartOf=usbguard.service
+
+[Socket]
+ListenStream=/run/usbshield-revoke.sock
+Accept=yes
+SocketUser=root
+SocketGroup=usbshield
+SocketMode=0660
+MaxConnections=1
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

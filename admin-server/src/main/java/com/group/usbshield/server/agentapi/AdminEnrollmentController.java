@@ -1,6 +1,7 @@
 package com.group.usbshield.server.agentapi;
 
 import com.group.usbshield.server.auth.AdminIdentity;
+import com.group.usbshield.server.auth.WorkspaceAudit;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -16,13 +17,15 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AdminEnrollmentController {
     private final EnrollmentService enrollment;
+    private final WorkspaceAudit audit;
 
     public record SlotRequest(@NotNull UUID installationId, @NotBlank @Size(max = 150) String hostname) {}
 
     @PostMapping("/slots")
     @ResponseStatus(HttpStatus.CREATED)
     public EnrollmentService.Slot create(@AuthenticationPrincipal AdminIdentity admin, @Valid @RequestBody SlotRequest request) {
-        return enrollment.createSlot(admin, request.installationId(), request.hostname());
+        return audit.trackRejection(admin, "ENDPOINT_SLOT_CREATED",
+                () -> enrollment.createSlot(admin, request.installationId(), request.hostname()));
     }
 
     @PostMapping("/{endpointId}/ticket")
@@ -30,12 +33,13 @@ public class AdminEnrollmentController {
     public org.springframework.http.ResponseEntity<EnrollmentService.IssuedTicket> issue(
             @AuthenticationPrincipal AdminIdentity admin, @PathVariable String endpointId) {
         return org.springframework.http.ResponseEntity.status(HttpStatus.CREATED)
-                .cacheControl(org.springframework.http.CacheControl.noStore()).body(enrollment.issue(admin, endpointId));
+                .cacheControl(org.springframework.http.CacheControl.noStore()).body(
+                        audit.trackRejection(admin, "ENROLLMENT_TICKET_ISSUED", () -> enrollment.issue(admin, endpointId)));
     }
 
     @DeleteMapping("/{endpointId}/credential")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void revoke(@AuthenticationPrincipal AdminIdentity admin, @PathVariable String endpointId) {
-        enrollment.revoke(admin, endpointId);
+        audit.trackRejection(admin, "ENDPOINT_CREDENTIAL_REVOKED", () -> enrollment.revoke(admin, endpointId));
     }
 }

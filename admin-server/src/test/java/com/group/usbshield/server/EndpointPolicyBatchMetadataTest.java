@@ -8,6 +8,8 @@ import com.group.usbshield.server.event.UsbEventRepository;
 import com.group.usbshield.server.policy.EndpointPolicyService;
 import com.group.usbshield.server.policy.EndpointWhitelistEntry;
 import com.group.usbshield.server.policy.EndpointWhitelistEntryRepository;
+import com.group.usbshield.server.policy.RevokeObligations;
+import com.group.usbshield.server.policy.PolicyCommandReceipts;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -23,7 +25,8 @@ class EndpointPolicyBatchMetadataTest {
         var entries = mock(EndpointWhitelistEntryRepository.class);
         var devices = mock(UsbDeviceRepository.class);
         var events = mock(UsbEventRepository.class);
-        var service = new EndpointPolicyService(endpoints, entries, devices, events);
+        var service = new EndpointPolicyService(endpoints, entries, devices, events, mock(RevokeObligations.class),
+                mock(com.group.usbshield.server.auth.WorkspaceAudit.class), mock(PolicyCommandReceipts.class));
         when(endpoints.findByWorkspaceIdAndEndpointId(2L, "EP-A")).thenReturn(Optional.of(
                 Endpoint.builder().endpointId("EP-A").hostname("lab-a").build()));
         when(endpoints.lockByWorkspaceIdAndEndpointId(2L, "EP-A")).thenReturn(Optional.of(

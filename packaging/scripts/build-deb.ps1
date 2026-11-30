@@ -14,7 +14,8 @@
 #>
 [CmdletBinding()]
 param(
-    [switch]$SkipJavaBuild
+    [switch]$SkipJavaBuild,
+    [string]$RevokeHelperPath = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -35,6 +36,19 @@ $packageVersion = "1.0.0+build$buildStamp"
 $output = Join-Path $outputDir "usbshield-agent_${packageVersion}_amd64.deb"
 $releaseManifest = Join-Path $outputDir 'usbshield-agent.release.json'
 $jar = Join-Path $root 'client-agent/target/usbshield-agent.jar'
+if (-not $RevokeHelperPath) { $RevokeHelperPath = Join-Path $root 'target/usbshield-revoke-helper/usbshield-revoke-helper' }
+if (-not (Test-Path -LiteralPath $RevokeHelperPath -PathType Leaf)) {
+    throw 'Build the Ubuntu 24.04 amd64 Revoke helper with make -C packaging/revoke-helper all, then pass -RevokeHelperPath.'
+}
+$RevokeHelperPath = (Resolve-Path -LiteralPath $RevokeHelperPath).Path
+$elf = [IO.File]::OpenRead($RevokeHelperPath)
+try {
+    $header = [byte[]]::new(20)
+    $elf.ReadExactly($header)
+    if ([Convert]::ToHexString($header[0..5]) -cne '7F454C460201' -or $header[18] -ne 62 -or $header[19] -ne 0) {
+        throw 'Revoke helper must be a Linux amd64 ELF binary.'
+    }
+} finally { $elf.Dispose() }
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 $ascii = [System.Text.Encoding]::ASCII
 $epoch = [System.DateTimeOffset]::FromUnixTimeSeconds(0)
@@ -79,6 +93,14 @@ $data = @(
     @{ Src='packaging/agent-deb/etc/usbshield-agent/application.yml'; Path='etc/usbshield-agent/application.yml'; Mode='0640'; Text=$true },
     @{ Src='packaging/usbguard/rules-v0.1.conf'; Path='etc/usbshield-agent/rules-v0.1.conf'; Mode='0644'; Text=$true },
     @{ Src='packaging/systemd/usbshield-agent.service'; Path='usr/lib/systemd/system/usbshield-agent.service'; Mode='0644'; Text=$true },
+    @{ Src='packaging/systemd/usbshield-file-activity.service'; Path='usr/lib/systemd/system/usbshield-file-activity.service'; Mode='0644'; Text=$true },
+    @{ Src='packaging/file-monitor/collector.py'; Path='opt/usbshield-agent/file-monitor.py'; Mode='0644'; Text=$true },
+    @{ Src='packaging/revoke-helper/usbshield-revoke-check.sh'; Path='usr/libexec/usbshield/usbshield-revoke-check'; Mode='0755'; Text=$true },
+    @{ Src='packaging/revoke-helper/usbshield-revoke.acl'; Path='usr/libexec/usbshield/usbshield-revoke.acl'; Mode='0644'; Text=$true },
+    @{ Src='packaging/revoke-helper/usbshield-revoke@.service'; Path='usr/lib/systemd/system/usbshield-revoke@.service'; Mode='0644'; Text=$true },
+    @{ Src='packaging/revoke-helper/usbshield-revoke.socket'; Path='usr/lib/systemd/system/usbshield-revoke.socket'; Mode='0644'; Text=$true },
+    @{ Src='packaging/usbguard/prepare-boot-policy.sh'; Path='usr/libexec/usbshield/usbshield-boot-policy'; Mode='0755'; Text=$true },
+    @{ Src='packaging/usbguard/40-usbshield-boot-policy.conf'; Path='usr/lib/systemd/system/usbguard.service.d/40-usbshield-boot-policy.conf'; Mode='0644'; Text=$true },
     @{ Src='packaging/desktop/usbshield-notifier.desktop'; Path='etc/xdg/autostart/usbshield-notifier.desktop'; Mode='0644'; Text=$true },
     @{ Src='packaging/desktop/usbshield-notifier-launcher.sh'; Path='opt/usbshield-agent/usbshield-notifier-launcher.sh'; Mode='0755'; Text=$true }
 )
@@ -87,6 +109,10 @@ foreach ($item in $data) {
     $dest = Copy-PackageFile -Source $item.Src -Relative $item.Path -Subdir 'data' -NormalizeLF:([bool]$item.Text)
     $dataEntries += [pscustomobject]@{ Path=$item.Path; File=$dest; Mode=$item.Mode }
 }
+$helperEntry = 'usr/libexec/usbshield/usbshield-revoke-helper'
+$helperDest = Join-Path (Join-Path $stage 'data') $helperEntry
+[IO.File]::Copy($RevokeHelperPath, $helperDest)
+$dataEntries += [pscustomobject]@{ Path=$helperEntry; File=$helperDest; Mode='0755' }
 
 $control = @(
     @{ Src='packaging/agent-deb/DEBIAN/control'; Path='control'; Mode='0644' },

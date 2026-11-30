@@ -39,6 +39,7 @@ public class EndpointManager {
 
     @Getter
     private EndpointRegistration currentRegistration;
+    private PolicyCheckpoint confirmedCheckpoint;
     private Path storageFilePath;
     private static final SecureRandom TOKEN_RANDOM = new SecureRandom();
     private record EnrollmentBinding(UUID installationId, String machineId) {}
@@ -93,6 +94,7 @@ public class EndpointManager {
     }
 
     public synchronized void loadLocalRegistration() {
+        confirmedCheckpoint = null;
         if (storageFilePath == null || !Files.exists(storageFilePath)) {
             log.info("No existing endpoint credentials found. Ready for enrollment.");
             return;
@@ -154,6 +156,7 @@ public class EndpointManager {
             boolean persisted = saveRegistration(newRegistration);
             if (persisted) {
                 this.currentRegistration = newRegistration;
+                this.confirmedCheckpoint = null;
                 try { Files.deleteIfExists(pendingFile()); }
                 catch (Exception cleanup) { log.warn("Staged enrollment cleanup deferred: {}", cleanup.getMessage()); }
                 log.info("Endpoint successfully enrolled! Assigned ID: {}", currentRegistration.getEndpointId());
@@ -175,14 +178,37 @@ public class EndpointManager {
         return "POC-UNENROLLED-" + systemInfoProvider.getHostname();
     }
 
+    public synchronized boolean preparePolicy(EndpointRegistration registration, PolicyCheckpoint incoming) {
+        if (registration == null || currentRegistration != registration) return false;
+        Long applied = registration.getCurrentPolicyVersion();
+        if (applied != null && incoming.version() < applied) return false;
+        var previous = registration.getPolicyCheckpoint();
+        if (previous != null) {
+            if (!previous.accepts(incoming)) return false;
+            if (incoming.equals(previous) && incoming.equals(confirmedCheckpoint)) return true;
+        }
+        registration.setPolicyCheckpoint(incoming);
+        if (savePolicyRegistration()) {
+            confirmedCheckpoint = incoming;
+            return true;
+        }
+        // The rename may already have happened. Keep the observed digest pinned,
+        // but require a successful write before any reconciliation can use it.
+        confirmedCheckpoint = null;
+        return false;
+    }
+
     public synchronized boolean updateAppliedPolicyVersion(long newVersion) {
         if (currentRegistration != null) {
-            long prevVersion = currentRegistration.getCurrentPolicyVersion();
+            Long prevVersion = currentRegistration.getCurrentPolicyVersion();
             Long prevPending = currentRegistration.getPendingAckVersion();
+            var checkpoint = currentRegistration.getPolicyCheckpoint();
+            if (newVersion < 0 || (prevVersion != null && newVersion < prevVersion)
+                    || (checkpoint != null && newVersion != checkpoint.version())) return false;
 
             currentRegistration.setCurrentPolicyVersion(newVersion);
             currentRegistration.setPendingAckVersion(newVersion);
-            boolean saved = saveRegistration();
+            boolean saved = savePolicyRegistration();
             if (saved) {
                 log.info("Updated local applied policy version to {} (marked as pending ACK)", newVersion);
                 return true;
@@ -197,11 +223,18 @@ public class EndpointManager {
         return false;
     }
 
+    public synchronized boolean storeRevokeDelivery(EndpointRegistration registration, RevokeDeliveryState delivery) {
+        if (registration == null || currentRegistration != registration) return false;
+        // A rename can have succeeded before fsync failed. Retain the allocated sequences in memory.
+        registration.setRevokeDelivery(delivery);
+        return savePolicyRegistration();
+    }
+
     public synchronized boolean clearPendingAck() {
         if (currentRegistration != null && currentRegistration.getPendingAckVersion() != null) {
             Long prevPending = currentRegistration.getPendingAckVersion();
             currentRegistration.setPendingAckVersion(null);
-            boolean saved = saveRegistration();
+            boolean saved = savePolicyRegistration();
             if (saved) {
                 log.info("Cleared pending policy ACK");
                 return true;
@@ -311,6 +344,22 @@ public class EndpointManager {
     }
 
     private boolean persistAtomically(Path destination, Object data) {
+        return persistAtomically(destination, data, false);
+    }
+
+    private boolean savePolicyRegistration() {
+        return persistAtomically(storageFilePath, currentRegistration, true);
+    }
+
+    void syncDirectory(Path parent) throws IOException {
+        // Windows tests do not provide POSIX directory fsync semantics.
+        if (!parent.getFileSystem().supportedFileAttributeViews().contains("posix")) return;
+        try (var directory = java.nio.channels.FileChannel.open(parent, java.nio.file.StandardOpenOption.READ)) {
+            directory.force(true);
+        }
+    }
+
+    private boolean persistAtomically(Path destination, Object data, boolean requireDurableRename) {
         if (destination == null) return false;
         try {
             if (destination.getParent() != null && !Files.exists(destination.getParent())) {
@@ -334,14 +383,15 @@ public class EndpointManager {
                     Files.move(temporary, destination,
                             StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                 } catch (AtomicMoveNotSupportedException unsupported) {
+                    if (requireDurableRename) throw unsupported;
                     // A same-directory rename is still safer than writing credentials in place.
                     Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
                 }
-                // Sync the parent directory on Linux to make the rename durable across power loss.
-                try (var directory = java.nio.channels.FileChannel.open(parent, java.nio.file.StandardOpenOption.READ)) {
-                    directory.force(true);
-                } catch (java.io.IOException | UnsupportedOperationException ignored) {
-                    // Some filesystems cannot fsync directories; file contents were fsynced.
+                try {
+                    syncDirectory(parent);
+                } catch (IOException | UnsupportedOperationException failure) {
+                    if (requireDurableRename) throw failure;
+                    // Older enrollment storage may not support directory fsync.
                 }
             } finally {
                 Files.deleteIfExists(temporary);

@@ -1,0 +1,155 @@
+package com.group.usbshield.agent.sync;
+
+import com.group.usbshield.agent.endpoint.EndpointManager;
+import com.group.usbshield.agent.endpoint.EndpointRegistration;
+import com.group.usbshield.agent.endpoint.RevokeDeliveryState;
+import com.group.usbshield.agent.sync.AdminServerClient.EnforcementDelivery;
+import com.group.usbshield.agent.sync.dto.EnforcementReport;
+import com.group.usbshield.agent.sync.dto.PolicyResponse.RevokeObligation;
+import com.group.usbshield.agent.usbguard.AttachedStorageRevoke;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Component;
+
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
+
+/** Called by the serialized policy sync after rule reconciliation and durable application. */
+@Component
+@RequiredArgsConstructor
+@Slf4j
+class RevokeSync {
+    // The native IPC deadline is 8 seconds. Start a durable receipt during long batches
+    // while the observation window is still fresh and without holding up the next helper.
+    private static final int NATIVE_CHECKS_BEFORE_EARLY_REPORT = 4;
+
+    private final AttachedStorageRevoke helper;
+    private final EndpointManager endpoints;
+    private final AdminServerClient server;
+
+    boolean recoverLocally(EndpointRegistration registration, PolicySnapshot policy) {
+        boolean complete = true;
+        for (var item : policy.obligations()) {
+            if (endpoints.getCurrentRegistration() != registration) return false;
+            if (helper.block(item.hash()).outcome() == AttachedStorageRevoke.Outcome.FAILED) complete = false;
+        }
+        return complete;
+    }
+
+    void reconcile(EndpointRegistration registration, PolicySnapshot policy) {
+        var window = policy.observation();
+        if (window == null || endpoints.getCurrentRegistration() != registration) return;
+        var stored = registration.getRevokeDelivery();
+        if (stored != null && stored.credentialGeneration() > window.generation()) return;
+        long sequence = stored != null && stored.credentialGeneration() == window.generation()
+                ? stored.lastSequence() : 0;
+        long version = policy.checkpoint().version();
+        var active = new LinkedHashMap<UUID, RevokeObligation>();
+        policy.obligations().forEach(item -> active.put(UUID.fromString(item.id()), item));
+        var pending = new LinkedHashMap<UUID, EnforcementReport>();
+        if (stored != null && stored.credentialGeneration() == window.generation()) {
+            for (var report : stored.pending()) {
+                if (active.containsKey(report.obligationId())) pending.put(report.obligationId(), report);
+            }
+        }
+        if (active.isEmpty() && (stored == null || stored.pending().isEmpty())) return;
+
+        var order = new LinkedHashSet<>(pending.keySet());
+        order.addAll(active.keySet());
+        FutureTask<EnforcementDelivery> early = null;
+        int observed = 0;
+        try {
+            for (var id : order) {
+                if (endpoints.getCurrentRegistration() != registration) return;
+
+                // Recheck live evidence after a reconnect or restart before replaying a durable observation.
+                var result = helper.block(active.get(id).hash());
+                var report = pending.get(id);
+                if (!sameEvidence(report, result, window, version)) {
+                    report = new EnforcementReport(id, version, window.id(), ++sequence,
+                            result.outcome(), result.matched(), result.verified(), result.failure());
+                }
+                pending.put(id, report);
+                if (++observed == NATIVE_CHECKS_BEFORE_EARLY_REPORT && order.size() > observed
+                        && save(registration, window, sequence, pending)) {
+                    var firstReport = pending.get(order.getFirst());
+                    early = new FutureTask<>(() -> reportIfCurrent(registration, firstReport));
+                    Thread.ofVirtual().name("usbshield-early-revoke-report").start(early);
+                }
+            }
+            if (!save(registration, window, sequence, pending) || pending.isEmpty()) return;
+
+            deliver(registration, window, sequence, pending, order, early);
+        } finally {
+            if (early != null) early.cancel(true);
+        }
+    }
+
+    private void deliver(EndpointRegistration registration, PolicySnapshot.Observation window, long sequence,
+                         Map<UUID, EnforcementReport> pending, Iterable<UUID> order,
+                         FutureTask<EnforcementDelivery> early) {
+        boolean madeProgress = false;
+        for (var id : order) {
+            if (endpoints.getCurrentRegistration() != registration) return;
+            var delivery = early == null ? reportIfCurrent(registration, pending.get(id)) : awaitEarlyReport(early);
+            early = null;
+            switch (delivery) {
+                case ACCEPTED -> {
+                    pending.remove(id);
+                    madeProgress = true;
+                }
+                case REJECTED -> {
+                    pending.remove(id);
+                    madeProgress = true;
+                    log.warn("Central rejected an enforcement report; the next pull will observe the current policy");
+                }
+                case WINDOW_EXPIRED, RETRY -> {
+                    // If one item consumed the entire window, allow another to lead the next retry.
+                    if (!madeProgress) pending.put(id, pending.remove(id));
+                    save(registration, window, sequence, pending);
+                    return;
+                }
+            }
+        }
+        save(registration, window, sequence, pending);
+    }
+
+    private EnforcementDelivery reportIfCurrent(EndpointRegistration registration, EnforcementReport report) {
+        if (endpoints.getCurrentRegistration() != registration) return EnforcementDelivery.RETRY;
+        return server.reportEnforcement(registration.getEndpointId(), registration.getAgentToken(), report);
+    }
+
+    private static EnforcementDelivery awaitEarlyReport(FutureTask<EnforcementDelivery> report) {
+        try {
+            return report.get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException failed) {
+            log.warn("Early Revoke report did not complete; retaining durable evidence for retry");
+        }
+        return EnforcementDelivery.RETRY;
+    }
+
+    private static boolean sameEvidence(EnforcementReport report, AttachedStorageRevoke.Result result,
+                                        PolicySnapshot.Observation window, long version) {
+        return report != null && report.observedPolicyVersion() == version
+                && report.observationWindowId().equals(window.id()) && report.outcome() == result.outcome()
+                && report.matched() == result.matched() && report.verified() == result.verified()
+                && report.failure() == result.failure();
+    }
+
+    private boolean save(EndpointRegistration registration, PolicySnapshot.Observation window, long sequence,
+                         Map<UUID, EnforcementReport> pending) {
+        boolean saved = endpoints.storeRevokeDelivery(registration,
+                new RevokeDeliveryState(window.generation(), sequence, List.copyOf(pending.values())));
+        if (!saved) {
+            log.warn("Could not persist Revoke results; withholding pending enforcement reports");
+        }
+        return saved;
+    }
+}

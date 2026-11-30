@@ -46,7 +46,17 @@ This runbook is **only for an existing unversioned application database** (for e
 
 ## Fresh database
 
-On a fresh PostgreSQL database, boot runs Flyway V1 for base tables, V2 for credential version and USBGuard health fields, and V3 for workspace, enrollment and composite foreign keys. Hibernate then validates the schema. Keep `spring.flyway.baseline-on-migrate=false` and `spring.jpa.hibernate.ddl-auto=validate`.
+On a fresh PostgreSQL database, boot runs Flyway V1 for base tables, V2 for credential version and USBGuard health fields, V3 for workspace boundaries, V4 for Revoke obligations, V5 for observation windows and enforcement receipts, and V6 for policy audit and policy integrity constraints. Hibernate then validates the schema. Keep `spring.flyway.baseline-on-migrate=false` and `spring.jpa.hibernate.ddl-auto=validate`.
+
+## Upgrade an existing V5 database to V6
+
+Back up the database and stop earlier Central writers before deploying V6. V6 preserves valid data and validates existing policy versions, Revoke relationships and enforcement receipts during migration. If Flyway reports invalid rows, inspect and resolve the reported constraint before retrying. Use a V6-capable writer to keep policy mutations and audit history in one transaction. Historic audit rows created before V6 have no stored username snapshot.
+
+## Upgrade an existing V3 database to V4
+
+Back up the V3 database and stop all pre-V4 Central processes before starting the V4 build. From that point, run only Central builds that maintain the V4 whitelist and Revoke obligation together. Select a V4-compatible build for rollback and preserve the Revoke v1 policy response for Agents that have already saved that contract. A pre-V4 writer can enable a HASH while leaving its Revoke obligation active. The Agent rejects the resulting contradictory policy snapshot.
+
+For enforcement reporting, deploy a V5-capable Central before the reporting Agent. Use a build that supports the V5 report contract for rollback when the fleet relies on enforcement results.
 
 ## Why V1 + V2
 

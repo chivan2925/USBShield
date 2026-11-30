@@ -88,27 +88,24 @@ fi
 env_file='/etc/usbshield-agent/agent.env'
 env_meta="$(sudo stat -c '%U:%a' "$env_file" 2>/dev/null || true)"
 if [[ "$env_meta" == 'root:600' ]]; then pass 'agent.env is root-owned 0600'; else fail "agent.env ownership/mode invalid: ${env_meta:-missing}"; fi
-if sudo grep -qxF 'USBSHIELD_SERVER_URL=https://usbprotection.lab' "$env_file" 2>/dev/null; then
-    pass 'Agent HTTPS URL is usbprotection.lab'
+if sudo grep -qxF 'USBSHIELD_SERVER_URL=https://usbshield.lab' "$env_file" 2>/dev/null; then
+    pass 'Agent HTTPS URL is usbshield.lab'
 else
     fail 'Wrong/missing USBSHIELD_SERVER_URL (check privately; do not display tokens)'
 fi
-if getent ahostsv4 usbprotection.lab >/dev/null 2>&1; then
-    pass 'usbprotection.lab resolves on this VM'
+if getent ahostsv4 usbshield.lab >/dev/null 2>&1; then
+    pass 'usbshield.lab resolves on this VM'
 else
-    fail 'usbprotection.lab cannot be resolved'
+    fail 'usbshield.lab cannot be resolved'
 fi
 ca='/etc/usbshield-agent/usbshield-ca.pem'
-curl_params=(--silent --show-error --output /dev/null --max-time 10 --write-out '%{http_code}')
+curl_params=(--silent --show-error --noproxy '*' --output /dev/null --max-time 10 --write-out '%{http_code}')
+curl_command=(curl)
 if sudo test -f "$ca"; then
-    if [[ -r "$ca" ]]; then
-        curl_params+=(--cacert "$ca")
-        pass 'Lab CA public PEM readable'
-    else
-        fail 'Lab CA is not readable by the current user; cannot test TLS'
-    fi
+    curl_params+=(--cacert "$ca")
+    curl_command=(sudo curl)
 fi
-http_status="$(curl "${curl_params[@]}" --header 'X-USBShield-Protocol: 2' 'https://usbprotection.lab/api/agent/policy' 2>/dev/null)" || http_status='TLS/CONNECT ERROR'
+http_status="$("${curl_command[@]}" "${curl_params[@]}" --header 'X-USBShield-Protocol: 2' 'https://usbshield.lab/api/agent/policy' 2>/dev/null)" || http_status='TLS/CONNECT ERROR'
 if [[ "$http_status" == '401' ]]; then
     pass 'HTTPS/CA/Agent path: unauthenticated request returned 401'
 else

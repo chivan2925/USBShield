@@ -6,6 +6,9 @@ import com.group.usbshield.server.device.*;
 import com.group.usbshield.server.endpoint.*;
 import com.group.usbshield.server.agentapi.dto.AgentUsbDeviceDto;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Root;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.*;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,7 +22,7 @@ public class AdminEventController {
     private final UsbEventRepository events;
     private final UsbDeviceRepository devices;
     private final EndpointRepository endpoints;
-    public record EventResponse(Long id,String endpointId,String hostname,String linuxUsername,Long linuxUid,String sessionId,String sessionType,String seat,Long usbDeviceId,AgentUsbDeviceDto device,String eventType,String decision,Instant occurredAt,Instant receivedAt){}
+    public record EventResponse(Long id,String endpointId,String hostname,String linuxUsername,Long linuxUid,String sessionId,String sessionType,String seat,Long usbDeviceId,AgentUsbDeviceDto device,String eventType,String decision,String decisionReason,Instant occurredAt,Instant receivedAt){}
     public record EventPage(List<EventResponse> content,int page,int size,long totalElements,int totalPages){}
     private static AgentUsbDeviceDto deviceDto(UsbDevice d) {
         return AgentUsbDeviceDto.builder().vendorId(d.getVendorId()).productId(d.getProductId())
@@ -34,7 +37,8 @@ public class AdminEventController {
         return new EventResponse(e.getId(), e.getEndpointId(), hostname, e.getLinuxUsername(),
             e.getLinuxUid(), e.getSessionId(), e.getSessionType(), e.getSeat(),
             e.getUsbDeviceId(), d == null ? null : deviceDto(d), e.getEventType(),
-            e.getDecision(), e.getOccurredAt(), e.getReceivedAt());
+            e.getDecision(), "BLOCKED".equals(e.getDecision()) ? "USB_POLICY_BLOCKED" : null,
+            e.getOccurredAt(), e.getReceivedAt());
     }
 
     // Batch metadata on one page: O(1) extra queries, not one lookup per event.
@@ -60,14 +64,16 @@ public class AdminEventController {
         @RequestParam(required=false) String decision,@RequestParam(required=false) String eventType,
         @RequestParam(required=false) Long deviceId,@RequestParam(required=false) Instant from,@RequestParam(required=false) Instant to,
         @RequestParam(required=false) String endpoint,@RequestParam(required=false) String device,
-        @RequestParam(required=false) String username){
+        @RequestParam(required=false) String username, @RequestParam(required=false) String q,
+        @RequestParam(required=false) String outcome){
         if (page < 0 || page > 100_000 || size < 1 || size > 100 ||
                 (from != null && to != null && from.isAfter(to)) ||
                 (decision != null && !Set.of("ALLOWED", "BLOCKED").contains(decision)) ||
+                (outcome != null && !Set.of("ALLOWED", "BLOCKED", "SUCCEEDED").contains(outcome)) ||
                 (eventType != null && !Set.of("CONNECTED", "DISCONNECTED", "POLICY_APPLIED").contains(eventType)) ||
                 exceedsFilterLimit(endpointId, 100) || exceedsFilterLimit(linuxUsername, 100) ||
                 exceedsFilterLimit(endpoint, 200) || exceedsFilterLimit(device, 200) ||
-                exceedsFilterLimit(username, 200)) {
+                exceedsFilterLimit(username, 200) || exceedsFilterLimit(q, 200)) {
             throw new ResponseStatusException(BAD_REQUEST, "Invalid query range, enum or filter length");
         }
         var result=events.findAll((root,query,cb)->{
@@ -78,40 +84,58 @@ public class AdminEventController {
             if(username!=null && !username.isBlank())
                 p.add(cb.like(cb.lower(root.get("linuxUsername")), containsPattern(username), '\\'));
             if(decision!=null)p.add(cb.equal(root.get("decision"),decision));
+            if (outcome != null) {
+                p.add("SUCCEEDED".equals(outcome) ? cb.equal(root.get("eventType"), "POLICY_APPLIED")
+                        : cb.and(cb.equal(root.get("eventType"), "CONNECTED"), cb.equal(root.get("decision"), outcome)));
+            }
             if(eventType!=null)p.add(cb.equal(root.get("eventType"),eventType));
             if(deviceId!=null)p.add(cb.equal(root.get("usbDeviceId"),deviceId));
             if(endpoint!=null && !endpoint.isBlank()) {
-                String pattern = containsPattern(endpoint);
-                var registeredName = query.subquery(Integer.class);
-                var registered = registeredName.from(Endpoint.class);
-                registeredName.select(cb.literal(1)).where(
-                    cb.equal(registered.get("workspaceId"), admin.workspaceId()),
-                    cb.equal(registered.get("endpointId"), root.get("endpointId")),
-                    cb.like(cb.lower(registered.get("hostname")), pattern, '\\'));
-                // Match the hostname displayed by view(): captured event name,
-                // with registry fallback only for legacy rows missing that name.
-                p.add(cb.or(
-                    cb.like(cb.lower(root.get("endpointId")), pattern, '\\'),
-                    cb.like(cb.lower(root.get("hostname")), pattern, '\\'),
-                    cb.and(cb.isNull(root.get("hostname")), cb.exists(registeredName))));
+                p.add(workstationMatch(root, query, cb, admin.workspaceId(), containsPattern(endpoint)));
             }
             if(device!=null && !device.isBlank()) {
-                var matchingDevice = query.subquery(Integer.class);
-                var usb = matchingDevice.from(UsbDevice.class);
-                matchingDevice.select(cb.literal(1)).where(
-                    cb.equal(usb.get("workspaceId"), admin.workspaceId()),
-                    cb.equal(usb.get("id"), root.get("usbDeviceId")),
-                    cb.like(cb.lower(usb.get("deviceName")), containsPattern(device), '\\'));
-                Long id = numericDeviceId(device);
-                // Historical rows can retain an ID after device details disappear.
-                p.add(id == null ? cb.exists(matchingDevice)
-                    : cb.or(cb.exists(matchingDevice), cb.equal(root.get("usbDeviceId"), id)));
+                p.add(deviceMatch(root, query, cb, admin.workspaceId(), device, containsPattern(device)));
+            }
+            if (q != null && !q.isBlank()) {
+                String pattern = containsPattern(q);
+                var kindLabel = cb.<String, String>selectCase(root.get("eventType"))
+                        .when("CONNECTED", "đã cắm").when("DISCONNECTED", "đã rút")
+                        .when("POLICY_APPLIED", "áp dụng policy").otherwise("");
+                p.add(cb.or(workstationMatch(root, query, cb, admin.workspaceId(), pattern),
+                        deviceMatch(root, query, cb, admin.workspaceId(), q, pattern),
+                        cb.like(cb.lower(root.get("linuxUsername")), pattern, '\\'),
+                        cb.like(cb.lower(root.get("eventType")), pattern, '\\'), cb.like(kindLabel, pattern, '\\')));
             }
             if(from!=null)p.add(cb.greaterThanOrEqualTo(root.get("occurredAt"),from));
             if(to!=null)p.add(cb.lessThanOrEqualTo(root.get("occurredAt"),to));
             return cb.and(p.toArray(Predicate[]::new));
         },PageRequest.of(page,size,Sort.by(Sort.Direction.DESC,"occurredAt","ingestOrder")));
         return new EventPage(views(admin.workspaceId(), result.getContent()),page,size,result.getTotalElements(),result.getTotalPages());
+    }
+
+    private static Predicate workstationMatch(Root<UsbEvent> root, CriteriaQuery<?> query, CriteriaBuilder cb,
+                                              long workspaceId, String pattern) {
+        var registeredName = query.subquery(Integer.class);
+        var registered = registeredName.from(Endpoint.class);
+        registeredName.select(cb.literal(1)).where(
+                cb.equal(registered.get("workspaceId"), workspaceId),
+                cb.equal(registered.get("endpointId"), root.get("endpointId")),
+                cb.like(cb.lower(registered.get("hostname")), pattern, '\\'));
+        return cb.or(cb.like(cb.lower(root.get("endpointId")), pattern, '\\'),
+                cb.like(cb.lower(root.get("hostname")), pattern, '\\'),
+                cb.and(cb.isNull(root.get("hostname")), cb.exists(registeredName)));
+    }
+
+    private static Predicate deviceMatch(Root<UsbEvent> root, CriteriaQuery<?> query, CriteriaBuilder cb,
+                                         long workspaceId, String search, String pattern) {
+        var matchingDevice = query.subquery(Integer.class);
+        var usb = matchingDevice.from(UsbDevice.class);
+        matchingDevice.select(cb.literal(1)).where(cb.equal(usb.get("workspaceId"), workspaceId),
+                cb.equal(usb.get("id"), root.get("usbDeviceId")),
+                cb.like(cb.lower(usb.get("deviceName")), pattern, '\\'));
+        Long id = numericDeviceId(search);
+        return id == null ? cb.exists(matchingDevice)
+                : cb.or(cb.exists(matchingDevice), cb.equal(root.get("usbDeviceId"), id));
     }
     private static boolean exceedsFilterLimit(String value, int limit) {
         return value != null && value.length() > limit;

@@ -205,7 +205,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--usb-id", required=True, type=str.lower, metavar="VID:PID")
     parser.add_argument("--hash", help="exact USBGuard HASH when VID:PID is shared")
-    parser.add_argument("--revoke", choices=("replug", "direct"), default="replug")
+    parser.add_argument("--revoke", choices=("replug", "direct"), default="direct")
     parser.add_argument("--timeout", type=int, default=90, metavar="SECONDS")
     args = parser.parse_args()
     if not USB_ID.fullmatch(args.usb_id) or not 1 <= args.timeout <= 300:

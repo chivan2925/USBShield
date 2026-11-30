@@ -1,4 +1,6 @@
 package com.group.usbshield.server.policy;
+import com.group.usbshield.server.auth.AdminIdentity;
+import com.group.usbshield.server.auth.WorkspaceAudit;
 import com.group.usbshield.server.endpoint.*;
 import com.group.usbshield.server.device.*;
 import com.group.usbshield.server.event.UsbEventRepository;
@@ -9,14 +11,20 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 import java.util.*;
 import java.time.Instant;
+import java.util.regex.Pattern;
 import static org.springframework.http.HttpStatus.*;
 @Service @RequiredArgsConstructor
 public class EndpointPolicyService {
+    private static final Pattern REASON_EDGE_SPACES = Pattern.compile("(?U)^\\s+|\\s+$");
     private final EndpointRepository endpoints;
     private final EndpointWhitelistEntryRepository entries;
     private final UsbDeviceRepository devices;
     private final UsbEventRepository events;
-    public record AllowRequest(Long usbDeviceId){}
+    private final RevokeObligations revocations;
+    private final WorkspaceAudit audit;
+    private final PolicyCommandReceipts receipts;
+    public record AllowRequest(Long usbDeviceId, String reason, Long expectedRevision, UUID operationId) {}
+    public record RevokeRequest(String reason, Long expectedRevision, UUID operationId) {}
     public record EntryResponse(Long id,String endpointId,Long usbDeviceId,String fingerprintType,String fingerprintValue,Boolean enabled,String name,String vendorId,String productId,String serial,Instant createdAt){}
     private EntryResponse view(EndpointWhitelistEntry e, UsbDevice device){
         return new EntryResponse(e.getId(),e.getEndpointId(),e.getUsbDeviceId(),e.getFingerprintType(),e.getFingerprintValue(),e.getEnabled(),
@@ -42,9 +50,14 @@ public class EndpointPolicyService {
         var byId = loadDevices(workspaceId, whitelist);
         return whitelist.stream().map(e -> view(e, e.getUsbDeviceId() == null ? null : byId.get(e.getUsbDeviceId()))).toList();
     }
-    @Transactional public EntryResponse allow(long workspaceId, String id,AllowRequest request){
+    @Transactional public EntryResponse allow(AdminIdentity admin, String id, AllowRequest request){
+        long workspaceId = admin.workspaceId();
+        String reason = normalizeReason(request.reason());
         var endpoint=lock(workspaceId, id);
-        if(request.usbDeviceId()==null)throw new ResponseStatusException(BAD_REQUEST,"usbDeviceId required");
+        var command = command("ALLOW", request.usbDeviceId(), request.expectedRevision(), request.operationId(), reason);
+        var previous = receipts.replay(workspaceId, id, command);
+        if (previous.isPresent()) return receipts.response(previous.get());
+        checkRevision(endpoint, command);
         var device=devices.findByWorkspaceIdAndId(workspaceId, request.usbDeviceId()).orElseThrow(()->new ResponseStatusException(NOT_FOUND,"Device not found"));
         // Explicit contract: this endpoint must have actually reported this USB.
         if (!events.existsByWorkspaceIdAndEndpointIdAndUsbDeviceId(workspaceId, id, device.getId())) {
@@ -55,17 +68,66 @@ public class EndpointPolicyService {
         if (!UsbHashIdentity.valid(device.getDeviceHash()))
             throw new ResponseStatusException(CONFLICT,"Invalid USBGuard HASH identity; manual review required");
         var entry=entries.findByWorkspaceIdAndEndpointIdAndFingerprintValue(workspaceId, id,device.getDeviceHash()).orElse(null);
-        if(entry!=null && Boolean.TRUE.equals(entry.getEnabled()))return view(entry);
+        if (entry != null && Boolean.TRUE.equals(entry.getEnabled())) {
+            var result = view(entry);
+            receipts.save(workspaceId, id, command, result);
+            return result;
+        }
         if(entry==null)entry=EndpointWhitelistEntry.builder().workspaceId(workspaceId).endpointId(id).usbDeviceId(device.getId()).fingerprintType("HASH").fingerprintValue(device.getDeviceHash()).build();
-        entry.setEnabled(true);entries.save(entry);endpoint.setPolicyVersion(endpoint.getPolicyVersion()+1);
-        return view(entry);
+        long revision = endpoint.getPolicyVersion() + 1;
+        entry.setEnabled(true);
+        entries.save(entry);
+        revocations.supersede(workspaceId, id, entry.getFingerprintValue(), revision);
+        endpoint.setPolicyVersion(revision);
+        audit.recordPolicy(admin, WorkspaceAudit.PolicyAction.POLICY_ALLOW, id, entry.getId(), entry.getFingerprintValue(),
+                revision, reason);
+        var result = view(entry);
+        receipts.save(workspaceId, id, command, result);
+        return result;
     }
-    @Transactional public void revoke(long workspaceId, String id,Long entryId){
+    @Transactional public void revoke(AdminIdentity admin, String id, Long entryId, RevokeRequest request){
+        long workspaceId = admin.workspaceId();
+        String reason = normalizeReason(request.reason());
         var endpoint=lock(workspaceId, id);
+        var command = command("REVOKE", entryId, request.expectedRevision(), request.operationId(), reason);
+        if (receipts.replay(workspaceId, id, command).isPresent()) return;
+        checkRevision(endpoint, command);
         var e=entries.findByWorkspaceIdAndEndpointIdAndId(workspaceId, id, entryId).orElseThrow(()->new ResponseStatusException(NOT_FOUND,"Whitelist entry not found"));
-        if(Boolean.TRUE.equals(e.getEnabled())){e.setEnabled(false);endpoint.setPolicyVersion(endpoint.getPolicyVersion()+1);}
+        if (Boolean.TRUE.equals(e.getEnabled())) {
+            long revision = endpoint.getPolicyVersion() + 1;
+            e.setEnabled(false);
+            revocations.record(workspaceId, id, e.getFingerprintValue(), revision);
+            endpoint.setPolicyVersion(revision);
+            audit.recordPolicy(admin, WorkspaceAudit.PolicyAction.POLICY_REVOKE, id, entryId, e.getFingerprintValue(),
+                    revision, reason);
+        }
+        receipts.save(workspaceId, id, command, null);
+    }
+
+    private static String normalizeReason(String raw) {
+        String reason = raw == null ? "" : REASON_EDGE_SPACES.matcher(raw).replaceAll("");
+        if (reason.isEmpty() || reason.length() > 240 || raw.codePoints().anyMatch(Character::isISOControl)) {
+            throw new ResponseStatusException(BAD_REQUEST, "Policy reason must have 1–240 printable characters");
+        }
+        return reason;
+    }
+
+    private static PolicyCommandReceipts.Command command(String action, Long target, Long revision, UUID id, String reason) {
+        if (target == null || target < 1 || revision == null || revision < 0 || id == null) {
+            throw new ResponseStatusException(BAD_REQUEST, "Policy command requires target, expectedRevision and operationId");
+        }
+        return new PolicyCommandReceipts.Command(id, action, target, revision, reason);
+    }
+
+    private static void checkRevision(Endpoint endpoint, PolicyCommandReceipts.Command command) {
+        if (endpoint.getPolicyVersion() != command.revision()) {
+            throw new ResponseStatusException(CONFLICT, "Policy revision has changed");
+        }
     }
     @Transactional public AgentPolicyResponse policy(long workspaceId, String id){
+        return policy(workspaceId, id, false);
+    }
+    @Transactional public AgentPolicyResponse policy(long workspaceId, String id, boolean includeRevokes){
         var endpoint=lock(workspaceId, id);
         var whitelist = entries.findByWorkspaceIdAndEndpointIdAndEnabledTrue(workspaceId, id);
         var byId = loadDevices(workspaceId, whitelist);
@@ -82,7 +144,9 @@ public class EndpointPolicyService {
                     .serialNumber(device.getSerialNumber()).deviceName(device.getDeviceName());
             return b.build();
         }).toList();
-        return AgentPolicyResponse.builder().policyVersion(endpoint.getPolicyVersion()).whitelistedDevices(rules).build();
+        var response = AgentPolicyResponse.builder().policyVersion(endpoint.getPolicyVersion()).whitelistedDevices(rules);
+        if (includeRevokes) response.revokeContract(1).revokeObligations(revocations.active(workspaceId, id));
+        return response.build();
     }
     @Transactional public Map<String,Object> ack(long workspaceId, String id,long version){
         var e=lock(workspaceId, id);

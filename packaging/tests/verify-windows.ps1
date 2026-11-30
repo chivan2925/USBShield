@@ -23,7 +23,8 @@ param(
     [switch]$AdminOnly,
     [string]$NginxPath = 'C:/nginx/nginx.exe',
     [string]$OpenSslPath = 'C:/Program Files/Git/usr/bin/openssl.exe',
-    [string]$PsqlPath = 'C:/Program Files/PostgreSQL/18/bin/psql.exe'
+    [string]$PsqlPath = 'C:/Program Files/PostgreSQL/18/bin/psql.exe',
+    [string]$RevokeHelperPath
 )
 
 Set-StrictMode -Version Latest
@@ -33,6 +34,7 @@ if (-not $IsWindows -or $PSVersionTable.PSEdition -ne 'Core') {
     throw 'Run with PowerShell 7.6+ on Windows.'
 }
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+if (-not $RevokeHelperPath) { $RevokeHelperPath = Join-Path $root 'target/usbshield-revoke-helper/usbshield-revoke-helper' }
 $serverJar = Join-Path $root 'admin-server/target/usbshield-admin-server.jar'
 $builder = Join-Path $root 'packaging/scripts/build-deb.ps1'
 $debManifest = Join-Path $root 'packaging/dist/usbshield-agent.release.json'
@@ -194,7 +196,7 @@ function Get-TarEntries([byte[]]$Compressed) {
     return $files
 }
 function Expected-DebBytes([string]$Source, [bool]$Text, [string]$Version) {
-    $path = Join-Path $root $Source
+    $path = if ([IO.Path]::IsPathFullyQualified($Source)) { $Source } else { Join-Path $root $Source }
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing DEB input: $Source" }
     if (-not $Text) { return ,([System.IO.File]::ReadAllBytes($path)) }
     $value = [System.IO.File]::ReadAllText($path).Replace("`r`n", "`n").Replace("`r", "`n")
@@ -243,6 +245,15 @@ function Assert-DebPackage() {
         @('etc/usbshield-agent/application.yml','packaging/agent-deb/etc/usbshield-agent/application.yml','0640',$true),
         @('etc/usbshield-agent/rules-v0.1.conf','packaging/usbguard/rules-v0.1.conf','0644',$true),
         @('usr/lib/systemd/system/usbshield-agent.service','packaging/systemd/usbshield-agent.service','0644',$true),
+        @('usr/lib/systemd/system/usbshield-file-activity.service','packaging/systemd/usbshield-file-activity.service','0644',$true),
+        @('opt/usbshield-agent/file-monitor.py','packaging/file-monitor/collector.py','0644',$true),
+        @('usr/libexec/usbshield/usbshield-revoke-helper',$RevokeHelperPath,'0755',$false),
+        @('usr/libexec/usbshield/usbshield-revoke-check','packaging/revoke-helper/usbshield-revoke-check.sh','0755',$true),
+        @('usr/libexec/usbshield/usbshield-revoke.acl','packaging/revoke-helper/usbshield-revoke.acl','0644',$true),
+        @('usr/lib/systemd/system/usbshield-revoke.socket','packaging/revoke-helper/usbshield-revoke.socket','0644',$true),
+        @('usr/lib/systemd/system/usbshield-revoke@.service','packaging/revoke-helper/usbshield-revoke@.service','0644',$true),
+        @('usr/libexec/usbshield/usbshield-boot-policy','packaging/usbguard/prepare-boot-policy.sh','0755',$true),
+        @('usr/lib/systemd/system/usbguard.service.d/40-usbshield-boot-policy.conf','packaging/usbguard/40-usbshield-boot-policy.conf','0644',$true),
         @('etc/xdg/autostart/usbshield-notifier.desktop','packaging/desktop/usbshield-notifier.desktop','0644',$true)
     )
     Assert-True ($control.Count -eq $controlExpected.Count + 1) 'Control archive has exact expected number of entries'
@@ -411,7 +422,7 @@ try {
         if (-not $SkipDebBuild) {
             $pwsh = Join-Path $PSHOME 'pwsh.exe'
             Invoke-Checked 'Build Windows-native Agent .deb' $pwsh @(
-                '-NoProfile','-NonInteractive','-File',$builder)
+                '-NoProfile','-NonInteractive','-File',$builder,'-RevokeHelperPath',$RevokeHelperPath)
         } else {
             Write-Warning 'DEB build skipped; inspecting existing package only.'
         }

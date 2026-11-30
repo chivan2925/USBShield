@@ -1,5 +1,6 @@
 package com.group.usbshield.desktop;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpExchange;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,10 +41,21 @@ class CentralClientTest {
                 assertEquals(9, client.devices(0, "", "EP-TEST", "").content().getFirst().usbDeviceId());
                 assertEquals(12, client.whitelist(0, "", "EP-TEST").content().getFirst().id());
                 assertEquals("usb-user", client.events(0, Map.of("username", "usb-user")).content().getFirst().linuxUsername());
-                assertEquals("BLOCKED", client.event(4).decision());
-                assertEquals("test-admin", client.audit(0).content().getFirst().actorUsername());
-                client.allow("EP-TEST", 9);
-                client.revoke("EP-TEST", 12);
+                assertEquals("USB_POLICY_BLOCKED", client.event(4).decisionReason());
+                assertNull(client.event(4).demoPolicy());
+                var audit = client.audit(0).content().getFirst();
+                assertEquals("test-admin", audit.actorUsername());
+                assertEquals("EP-TEST", audit.endpointId());
+                assertEquals(3L, audit.policyVersion());
+                assertEquals("Kết thúc sao lưu", audit.reason());
+                var observed = client.fileActivity(1, Map.of("endpointId", "EP-TEST", "direction", "UNKNOWN"));
+                assertTrue(observed.hasMore());
+                assertEquals("UNKNOWN", observed.content().getFirst().event().result());
+                var monitor = client.fileMonitor("EP-TEST");
+                assertEquals("DEGRADED", monitor.status());
+                assertEquals("nested/tệp.txt", monitor.sample().volumes().getFirst().items().getFirst().relativePath());
+                client.allow("EP-TEST", 9, "Sao lưu định kỳ", 1, UUID.randomUUID());
+                client.revoke("EP-TEST", 12, "Kết thúc sao lưu", 2, UUID.randomUUID());
                 assertEquals("EP-TEST", client.allocateSlot(UUID.randomUUID(), "Fixture").endpointId());
                 assertEquals("synthetic-ticket", client.issueTicket("EP-TEST").enrollmentToken());
                 client.revokeCredential("EP-TEST");
@@ -51,9 +63,10 @@ class CentralClientTest {
                 assertEquals(401, assertThrows(CentralClient.RequestFailure.class,
                         () -> client.endpoint("EP-TEST")).status());
             }
-            assertTrue(requests.stream().anyMatch(r -> r.contains("q=c%C3%A1p%20%26%20USB") && r.contains("size=20")));
+            assertTrue(requests.stream().anyMatch(r -> r.contains("q=c%C3%A1p%20%26%20USB") && r.contains("size=15")));
             assertTrue(requests.stream().anyMatch(r -> r.contains("endpointId=EP-TEST")));
             assertTrue(requests.stream().anyMatch(r -> r.contains("username=usb-user")));
+            assertTrue(requests.stream().anyMatch(r -> r.contains("direction=UNKNOWN") && r.contains("page=1") && r.contains("size=15")));
             assertEquals(7, requests.stream().filter(r -> r.equals("GET /api/auth/csrf")).count());
         }
     }
@@ -136,8 +149,8 @@ class CentralClientTest {
             return;
         }
 
-        String endpoint = "{\"endpointId\":\"EP-TEST\",\"hostname\":\"Máy thử\",\"status\":\"ONLINE\"}";
-        String event = "{\"id\":4,\"endpointId\":\"EP-TEST\",\"linuxUsername\":\"usb-user\",\"decision\":\"BLOCKED\"}";
+        String endpoint = "{\"endpointId\":\"EP-TEST\",\"hostname\":\"Máy thử\",\"status\":\"ONLINE\",\"policyVersion\":2}";
+        String event = "{\"id\":4,\"endpointId\":\"EP-TEST\",\"linuxUsername\":\"usb-user\",\"decision\":\"BLOCKED\",\"decisionReason\":\"USB_POLICY_BLOCKED\"}";
         switch (path) {
             case "/api/auth/me" -> respond(exchange, 200, "{\"username\":\"test-admin\"}");
             case "/api/auth/logout" -> respond(exchange, 200, "{\"success\":true}");
@@ -148,15 +161,38 @@ class CentralClientTest {
                 respond(exchange, 200, result);
             }
             case "/api/admin/endpoints/EP-TEST" -> respond(exchange, 200, endpoint);
+            case "/api/admin/endpoints/EP-TEST/policy-enforcement" -> respond(exchange, 200,
+                    "[{\"hash\":\"hash-synthetic\",\"revokeRevision\":2,\"status\":\"PENDING\"}]");
             case "/api/admin/device-states" -> respond(exchange, 200,
                     page("{\"usbDeviceId\":9,\"hash\":\"hash-synthetic\",\"endpointId\":\"EP-TEST\"}", 1));
-            case "/api/admin/whitelist/page" -> respond(exchange, 200, page("{\"id\":12}", 1));
+            case "/api/admin/whitelist/page" -> respond(exchange, 200,
+                    page("{\"id\":12,\"endpointId\":\"EP-TEST\",\"name\":\"USB thử\",\"fingerprintValue\":\"hash-synthetic\"}", 1));
             case "/api/admin/events" -> respond(exchange, 200, page(event, 1));
             case "/api/admin/events/4" -> respond(exchange, 200, event);
-            case "/api/admin/audit" -> respond(exchange, 200, page("{\"actorUsername\":\"test-admin\"}", 1));
-            case "/api/admin/endpoints/EP-TEST/whitelist" -> respond(exchange, method.equals("POST") ? 200 : 404, "{}");
-            case "/api/admin/endpoints/EP-TEST/whitelist/12", "/api/admin/enrollment/EP-TEST/credential" ->
-                    respond(exchange, method.equals("DELETE") ? 204 : 404, "");
+            case "/api/admin/file-activity" -> respond(exchange, 200, """
+                    {"content":[{"endpointId":"EP-TEST","direction":"UNKNOWN",
+                    "event":{"operation":"COPY","result":"UNKNOWN","evidence":"UNKNOWN"}}],"hasMore":true}
+                    """);
+            case "/api/admin/file-monitor-state" -> respond(exchange, 200, """
+                    {"status":"DEGRADED","gaps":2,"sample":{"volumes":[{"volumeId":"8:4","partial":true,
+                    "items":[{"relativePath":"nested/tệp.txt","kind":"FILE","size":31}]}]}}
+                    """);
+            case "/api/admin/audit" -> respond(exchange, 200, page("""
+                    {"actorUsername":"test-admin","action":"POLICY_REVOKE","endpointId":"EP-TEST",
+                     "deviceHash":"hash-synthetic","policyVersion":3,"reason":"Kết thúc sao lưu","outcome":"SUCCEEDED"}
+                    """, 1));
+            case "/api/admin/endpoints/EP-TEST/whitelist" -> {
+                var body = new ObjectMapper().readTree(exchange.getRequestBody().readAllBytes());
+                respond(exchange, method.equals("POST") && body.path("usbDeviceId").asLong() == 9
+                        && body.path("expectedRevision").asInt() == 1 && body.hasNonNull("operationId")
+                        && "Sao lưu định kỳ".equals(body.path("reason").asText()) ? 200 : 400, "{}");
+            }
+            case "/api/admin/endpoints/EP-TEST/whitelist/12" -> {
+                var body = new ObjectMapper().readTree(exchange.getRequestBody().readAllBytes());
+                respond(exchange, method.equals("DELETE") && body.path("expectedRevision").asInt() == 2
+                        && body.hasNonNull("operationId") && "Kết thúc sao lưu".equals(body.path("reason").asText()) ? 204 : 400, "");
+            }
+            case "/api/admin/enrollment/EP-TEST/credential" -> respond(exchange, method.equals("DELETE") ? 204 : 404, "");
             case "/api/admin/enrollment/slots" -> respond(exchange, 201, "{\"endpointId\":\"EP-TEST\"}");
             case "/api/admin/enrollment/EP-TEST/ticket" -> respond(exchange, 201, "{\"enrollmentToken\":\"synthetic-ticket\"}");
             default -> respond(exchange, 404, "{}");

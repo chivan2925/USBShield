@@ -30,6 +30,7 @@ class PolicyAckRecoveryTest {
         adminServerClient = mock(AdminServerClient.class);
         usbGuardGateway = mock(UsbGuardGateway.class);
         endpointManager = mock(EndpointManager.class);
+        when(endpointManager.preparePolicy(any(), any())).thenReturn(true);
         policySyncService = new PolicySyncService(adminServerClient, usbGuardGateway, endpointManager);
     }
 
@@ -117,6 +118,26 @@ class PolicyAckRecoveryTest {
         assertTrue(synced);
         verify(endpointManager).updateAppliedPolicyVersion(3L);
         verify(endpointManager).clearPendingAck();
+    }
+
+    @Test
+    void durableCheckpointPrecedesUsbGuardAndAckCleanupMayBeRetried() {
+        var registration = EndpointRegistration.builder().endpointId("EP-01").agentToken("tok-01")
+                .currentPolicyVersion(1L).build();
+        when(adminServerClient.fetchPolicy("EP-01", "tok-01")).thenReturn(Optional.of(
+                PolicyResponse.builder().policyVersion(2L).whitelistedDevices(List.of()).build()));
+        when(usbGuardGateway.applyWhitelist(List.of())).thenReturn(true);
+        when(endpointManager.updateAppliedPolicyVersion(2L)).thenReturn(true);
+        when(adminServerClient.acknowledgePolicy(eq("EP-01"), eq("tok-01"), any())).thenReturn(true);
+        when(endpointManager.clearPendingAck()).thenReturn(false);
+
+        assertTrue(policySyncService.syncPolicy(registration));
+        var order = inOrder(endpointManager, usbGuardGateway, adminServerClient);
+        order.verify(endpointManager).preparePolicy(eq(registration), any());
+        order.verify(usbGuardGateway).applyWhitelist(List.of());
+        order.verify(endpointManager).updateAppliedPolicyVersion(2L);
+        order.verify(adminServerClient).acknowledgePolicy(eq("EP-01"), eq("tok-01"), any());
+        order.verify(endpointManager).clearPendingAck();
     }
 
     @Test

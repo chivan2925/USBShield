@@ -29,6 +29,7 @@ class PolicySyncServiceTest {
         adminServerClient = mock(AdminServerClient.class);
         usbGuardGateway = mock(UsbGuardGateway.class);
         endpointManager = mock(EndpointManager.class);
+        when(endpointManager.preparePolicy(any(), any())).thenReturn(true);
 
         policySyncService = new PolicySyncService(adminServerClient, usbGuardGateway, endpointManager);
     }
@@ -177,6 +178,34 @@ class PolicySyncServiceTest {
         assertTrue(service.syncPolicy(reg));
         verify(probe).recordAppliedHashes(List.of(hash));
         verify(endpointManager).updateAppliedPolicyVersion(2L);
+    }
+
+    @Test
+    void missingRulesOrSnapshotBelowHeartbeatRevisionNeverReachesUsbGuard() {
+        var registration = EndpointRegistration.builder().endpointId("EP-001").agentToken("token-123")
+                .currentPolicyVersion(1L).build();
+        for (var snapshot : List.of(
+                PolicyResponse.builder().policyVersion(3L).build(),
+                PolicyResponse.builder().policyVersion(2L).whitelistedDevices(List.of()).build(),
+                PolicyResponse.builder().policyVersion(3L).whitelistedDevices(List.of(
+                        WhitelistedDeviceDto.builder().fingerprintType("SERIAL").deviceHash("ValidHash123").build())).build())) {
+            when(adminServerClient.fetchPolicy("EP-001", "token-123")).thenReturn(Optional.of(snapshot));
+            assertFalse(policySyncService.syncPolicy(registration, 3L));
+        }
+        verify(endpointManager, never()).preparePolicy(any(), any());
+        verifyNoInteractions(usbGuardGateway);
+        verify(adminServerClient, never()).acknowledgePolicy(any(), any(), any());
+    }
+
+    @Test
+    void failedCheckpointPreventsUsbGuardMutationAndAck() {
+        var registration = EndpointRegistration.builder().endpointId("EP-001").agentToken("token-123").build();
+        when(adminServerClient.fetchPolicy("EP-001", "token-123")).thenReturn(Optional.of(
+                PolicyResponse.builder().policyVersion(2L).whitelistedDevices(List.of()).build()));
+        when(endpointManager.preparePolicy(eq(registration), any())).thenReturn(false);
+        assertFalse(policySyncService.syncPolicy(registration));
+        verifyNoInteractions(usbGuardGateway);
+        verify(adminServerClient, never()).acknowledgePolicy(any(), any(), any());
     }
 
 }

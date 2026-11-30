@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 646" width="920" height="646" role="img" aria-labelledby="policy-sync-title policy-sync-desc" id="policy-sync-root">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 724" width="920" height="724" role="img" aria-labelledby="policy-sync-title policy-sync-desc" id="policy-sync-root">
   <title id="policy-sync-title">Allow, Revoke và đồng bộ policy</title>
-  <desc id="policy-sync-desc">Baseline từ desired version đến ACK của USBGuard rules.</desc>
+  <desc id="policy-sync-desc">Luồng đồng bộ USBGuard rules, ACK và báo kết quả Revoke riêng.</desc>
   <defs>
     <marker id="policy-sync-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M 0 1 L 8 5 L 0 9 Z" fill="#526b75" />
     </marker>
   </defs>
-  <rect width="920" height="646" fill="#f3f7f7" />
+  <rect width="920" height="724" fill="#f3f7f7" />
   <text x="40" y="37" font-size="21" font-weight="700" fill="#142f39">Allow, Revoke và đồng bộ policy</text>
   <g fill="none" stroke="#526b75" stroke-width="1.8" marker-end="url(#policy-sync-arrow)">
     <path d="M 250 120 V 144" />
@@ -15,6 +15,8 @@
     <path d="M 250 296 V 320" />
     <path d="M 250 396 V 420" />
     <path d="M 250 496 V 520" />
+    <path d="M 250 508 H 716 V 520" />
+    <path d="M 716 596 V 620" />
     <path d="M 460 264 H 552" />
     <path d="M 460 358 H 552" />
     <path d="M 460 458 H 552" />
@@ -27,12 +29,12 @@
   <g>
     <rect x="40" y="56" width="420" height="64" rx="6" fill="#ffffff" stroke="#8ba5ab" />
     <text x="56" y="80" font-size="18" font-weight="700" fill="#142f39">Central · Admin Allow hoặc Revoke</text>
-    <text x="56" y="102" font-size="15" fill="#274b58">Chọn endpoint và thiết bị đã quan sát.</text>
+    <text x="56" y="102" font-size="15" fill="#274b58">Chọn máy trạm, USB và nhập lý do.</text>
   </g>
   <g>
     <rect x="40" y="144" width="420" height="64" rx="6" fill="#ffffff" stroke="#8ba5ab" />
-    <text x="56" y="168" font-size="18" font-weight="700" fill="#142f39">Central · Desired whitelist</text>
-    <text x="56" y="190" font-size="15" fill="#274b58">Mục HASH thay đổi thì tăng desired version.</text>
+    <text x="56" y="168" font-size="18" font-weight="700" fill="#142f39">Central · Whitelist và yêu cầu Revoke</text>
+    <text x="56" y="190" font-size="15" fill="#274b58">Lưu policy, audit và revision cùng giao dịch.</text>
   </g>
   <g>
     <rect x="40" y="232" width="420" height="64" rx="6" fill="#ffffff" stroke="#8ba5ab" />
@@ -42,20 +44,20 @@
   <g>
     <rect x="40" y="320" width="420" height="76" rx="6" fill="#e5f1f2" stroke="#397680" />
     <text x="56" y="344" font-size="18" font-weight="700" fill="#142f39">Ubuntu · Pull và reconcile</text>
-    <text x="56" y="366" font-size="15" fill="#274b58">Khi version mới hoặc đến kỳ verify.</text>
-    <text x="56" y="386" font-size="15" fill="#274b58">Validate snapshot và kiểm tra USBGuard rules.</text>
+    <text x="56" y="366" font-size="15" fill="#274b58">Kiểm whitelist và yêu cầu Revoke, lưu checkpoint.</text>
+    <text x="56" y="386" font-size="15" fill="#274b58">Reconcile và kiểm USBGuard rules.</text>
   </g>
   <g>
     <rect x="40" y="420" width="420" height="76" rx="6" fill="#e5f1f2" stroke="#397680" />
-    <text x="56" y="444" font-size="18" font-weight="700" fill="#142f39">Ubuntu · Lưu applied version và gửi ACK</text>
-    <text x="56" y="466" font-size="15" fill="#274b58">Lưu pending ACK trước khi POST.</text>
-    <text x="56" y="486" font-size="15" fill="#274b58">Chờ server xác nhận revision.</text>
+    <text x="56" y="444" font-size="18" font-weight="700" fill="#142f39">Ubuntu · Lưu applied version</text>
+    <text x="56" y="466" font-size="15" fill="#274b58">Lưu applied rules và pending ACK.</text>
+    <text x="56" y="486" font-size="15" fill="#274b58">ACK và kết quả Revoke đi theo hai luồng.</text>
   </g>
   <g>
     <rect x="40" y="520" width="420" height="80" rx="6" fill="#ffffff" stroke="#8ba5ab" />
-    <text x="56" y="544" font-size="18" font-weight="700" fill="#142f39">Central · Ghi applied version</text>
-    <text x="56" y="566" font-size="15" fill="#274b58">ACK xác nhận rules, không xác nhận direct block.</text>
-    <text x="56" y="586" font-size="15" fill="#274b58">Kiểm tra kết quả baseline sau khi cắm lại.</text>
+    <text x="56" y="544" font-size="18" font-weight="700" fill="#142f39">Central · Nhận ACK và ghi applied version</text>
+    <text x="56" y="566" font-size="15" fill="#274b58">ACK xác nhận revision rules.</text>
+    <text x="56" y="586" font-size="15" fill="#274b58">Agent giữ pending ACK cho đến HTTP 2xx.</text>
   </g>
   <g>
     <rect x="552" y="232" width="328" height="64" rx="6" fill="#ffffff" stroke="#8ba5ab" />
@@ -64,8 +66,8 @@
   </g>
   <g>
     <rect x="552" y="320" width="328" height="76" rx="6" fill="#ffffff" stroke="#8ba5ab" />
-    <text x="568" y="344" font-size="18" font-weight="700" fill="#142f39">Lỗi pull, validate hoặc reconcile</text>
-    <text x="568" y="366" font-size="15" fill="#274b58">Ghi lỗi và thử lại.</text>
+    <text x="568" y="344" font-size="18" font-weight="700" fill="#142f39">Lỗi trước ACK</text>
+    <text x="568" y="366" font-size="15" fill="#274b58">Pull, checkpoint hoặc reconcile lỗi.</text>
     <text x="568" y="386" font-size="15" fill="#274b58">Không ACK revision mới.</text>
   </g>
   <g>
@@ -73,5 +75,17 @@
     <text x="568" y="444" font-size="18" font-weight="700" fill="#142f39">Lỗi lưu state hoặc gửi ACK</text>
     <text x="568" y="466" font-size="15" fill="#274b58">Lưu lỗi → dừng trước POST.</text>
     <text x="568" y="486" font-size="15" fill="#274b58">Gửi lỗi → giữ pending ACK, verify rồi retry.</text>
+  </g>
+  <g>
+    <rect x="552" y="520" width="328" height="76" rx="6" fill="#e5f1f2" stroke="#397680" />
+    <text x="568" y="544" font-size="18" font-weight="700" fill="#142f39">Agent · Helper và lưu kết quả</text>
+    <text x="568" y="566" font-size="15" fill="#274b58">Gửi HASH qua Unix socket đến helper.</text>
+    <text x="568" y="586" font-size="15" fill="#274b58">Xác minh kernel, lưu rồi gửi lại khi cần.</text>
+  </g>
+  <g>
+    <rect x="552" y="620" width="328" height="76" rx="6" fill="#ffffff" stroke="#8ba5ab" />
+    <text x="568" y="644" font-size="18" font-weight="700" fill="#142f39">Central · Nhận kết quả Revoke</text>
+    <text x="568" y="666" font-size="15" fill="#274b58">Kiểm credential, revision và deadline.</text>
+    <text x="568" y="686" font-size="15" fill="#274b58">Bằng chứng hết hạn → chờ kết quả mới.</text>
   </g>
 </svg>

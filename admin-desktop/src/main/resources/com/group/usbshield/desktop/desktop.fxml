@@ -20,7 +20,8 @@
                         <PasswordField fx:id="password" onAction="#signIn" accessibleText="Mật khẩu"/>
                     </VBox>
                     <Button text="Đăng nhập" maxWidth="Infinity" onAction="#signIn" defaultButton="true" styleClass="primary"/>
-                    <Label text="Kết nối HTTPS trên máy Central" styleClass="muted"/>
+                    <Button fx:id="createAccountButton" text="Tạo tài khoản" maxWidth="Infinity" onAction="#openAccountCreation"/>
+                    <Label fx:id="demoLogin" text="Chế độ demo · Dữ liệu mô phỏng" styleClass="demo-label" visible="false" managed="false"/>
                 </VBox>
             </VBox>
             <BorderPane fx:id="workspace" visible="false" managed="false">
@@ -29,16 +30,18 @@
                         <padding><Insets top="25" right="17" bottom="20" left="17"/></padding>
                         <Label text="USBShield" styleClass="brand"/>
                         <Label text="Quản trị trung tâm" styleClass="sidebar-caption"/>
+                        <Label fx:id="demoSidebar" text="Chế độ demo" styleClass="sidebar-caption" visible="false" managed="false"/>
                         <Separator/>
-                        <Button text="Tổng quan" maxWidth="Infinity" onAction="#openDashboard" styleClass="nav"/>
-                        <Button text="Máy trạm" maxWidth="Infinity" onAction="#openEndpoints" styleClass="nav"/>
-                        <Button text="Thiết bị USB" maxWidth="Infinity" onAction="#openDevices" styleClass="nav"/>
-                        <Button text="Danh sách cho phép" maxWidth="Infinity" onAction="#openWhitelist" styleClass="nav"/>
-                        <Button text="Sự kiện USB" maxWidth="Infinity" onAction="#openEvents" styleClass="nav"/>
-                        <Button text="Nhật ký quản trị" maxWidth="Infinity" onAction="#openAudit" styleClass="nav"/>
+                        <Button fx:id="dashboardNav" text="Tổng quan" maxWidth="Infinity" onAction="#openDashboard" styleClass="nav"/>
+                        <Button fx:id="endpointsNav" text="Máy trạm" maxWidth="Infinity" onAction="#openEndpoints" styleClass="nav"/>
+                        <Button fx:id="devicesNav" text="USB" maxWidth="Infinity" onAction="#openDevices" styleClass="nav"/>
+                        <Button fx:id="whitelistNav" text="Danh sách cho phép" maxWidth="Infinity" onAction="#openWhitelist" styleClass="nav"/>
+                        <Button fx:id="eventsNav" text="Sự kiện USB" maxWidth="Infinity" onAction="#openEvents" styleClass="nav"/>
+                        <Button fx:id="fileActivityNav" text="Hoạt động tệp" maxWidth="Infinity" onAction="#openFileActivity" styleClass="nav"/>
+                        <Button fx:id="auditNav" text="Nhật ký quản trị" maxWidth="Infinity" onAction="#openAudit" styleClass="nav"/>
                         <Region VBox.vgrow="ALWAYS"/>
                         <Label fx:id="identity" styleClass="sidebar-account" wrapText="true"/>
-                        <Button text="Cài đặt tài khoản" maxWidth="Infinity" onAction="#openSettings" styleClass="nav"/>
+                        <Button fx:id="settingsNav" text="Cài đặt tài khoản" maxWidth="Infinity" onAction="#openSettings" styleClass="nav"/>
                         <Button text="Đăng xuất" maxWidth="Infinity" onAction="#signOut" styleClass="nav"/>
                     </VBox>
                 </left>
@@ -46,39 +49,36 @@
                     <VBox spacing="15" styleClass="content">
                         <padding><Insets top="25" right="25" bottom="18" left="25"/></padding>
                         <HBox alignment="CENTER_LEFT" spacing="10">
-                            <Label fx:id="title" styleClass="page-heading"/>
-                            <Region HBox.hgrow="ALWAYS"/>
+                            <Label fx:id="title" styleClass="page-heading" minWidth="0" maxWidth="Infinity" HBox.hgrow="ALWAYS"/>
                             <HBox fx:id="dataToolbar" spacing="10">
-                                <Button text="Tải lại" onAction="#refresh"/>
-                                <Button text="Tạo slot đăng ký" onAction="#createSlot" styleClass="primary"/>
+                                <Button fx:id="refreshButton" text="Tải lại" onAction="#refresh"/>
+                                <Button fx:id="createSlotButton" text="Tạo slot đăng ký" onAction="#createSlot" styleClass="primary"/>
                             </HBox>
                         </HBox>
+                        <VBox fx:id="scopeHeader" spacing="8" visible="false" managed="false">
+                            <Button text="Quay lại" onAction="#backFromDetail"/>
+                            <Label fx:id="scopeSummary" wrapText="true" styleClass="muted"/>
+                            <FlowPane fx:id="scopeActions" hgap="7" vgap="6"/>
+                        </VBox>
                         <VBox fx:id="dataPane" spacing="15" VBox.vgrow="ALWAYS">
-                            <HBox fx:id="searchBar" alignment="CENTER_LEFT" spacing="7">
-                                <TextField fx:id="query" promptText="Tìm kiếm" HBox.hgrow="ALWAYS" onAction="#search"/>
-                                <TextField fx:id="endpointFilter" promptText="Máy trạm / endpoint" onAction="#search"/>
-                                <TextField fx:id="deviceFilter" promptText="Tên hoặc ID USB" onAction="#search"/>
-                                <TextField fx:id="userFilter" promptText="Người dùng Ubuntu" onAction="#search"/>
-                                <ComboBox fx:id="stateFilter" promptText="Trạng thái"/>
-                                <Button text="Tìm" onAction="#search" styleClass="primary"/>
-                            </HBox>
-                            <HBox fx:id="dateBar" alignment="CENTER_LEFT" spacing="8">
-                                <Label text="Từ ngày"/>
+                            <FlowPane fx:id="searchBar" alignment="CENTER_LEFT" hgap="7" vgap="6">
+                                <TextField fx:id="query" promptText="Tìm kiếm" onAction="#search"/>
+                                <ComboBox fx:id="stateFilter" promptText="Tất cả" minWidth="115"/>
+                                <ComboBox fx:id="eventType" promptText="Tất cả" minWidth="115" accessibleText="Loại sự kiện"/>
+                                <Label fx:id="fromLabel" text="Từ ngày"/>
                                 <DatePicker fx:id="fromDate" promptText="Ngày bắt đầu" editable="false"/>
-                                <Label text="Đến ngày"/>
+                                <Label fx:id="toLabel" text="Đến ngày"/>
                                 <DatePicker fx:id="toDate" promptText="Ngày kết thúc" editable="false"/>
-                                <ComboBox fx:id="eventType" promptText="Loại sự kiện" accessibleText="Loại sự kiện"/>
-                                <Button text="Áp dụng" onAction="#search"/>
-                                <Button fx:id="clearDates" text="Xóa ngày" onAction="#clearEventDates"/>
-                            </HBox>
+                                <Button fx:id="findButton" text="Tìm" onAction="#search" styleClass="primary"/>
+                            </FlowPane>
                             <FlowPane fx:id="dashboard" hgap="13" vgap="13"/>
                             <HBox fx:id="dashboardCaption" alignment="CENTER_LEFT" spacing="8">
                                 <Label text="Hoạt động USB gần nhất" styleClass="section-heading"/>
                                 <Region HBox.hgrow="ALWAYS"/>
-                                <Label fx:id="endpointCounts" styleClass="muted"/>
+                                <Label text="15 sự kiện mới nhất · Mọi ngày" styleClass="muted"/>
+                                <Button text="Xem tất cả" onAction="#openEvents"/>
                             </HBox>
                             <TableView fx:id="table" VBox.vgrow="ALWAYS"/>
-                            <HBox fx:id="actions" alignment="CENTER_LEFT" spacing="7"/>
                             <HBox fx:id="paging" alignment="CENTER_RIGHT" spacing="8">
                                 <Label fx:id="pageLabel" styleClass="muted"/>
                                 <Button fx:id="previous" text="Trang trước" onAction="#previousPage"/>

@@ -2,16 +2,19 @@ package com.group.usbshield.agent.sync;
 
 import com.group.usbshield.agent.endpoint.EndpointManager;
 import com.group.usbshield.agent.endpoint.EndpointRegistration;
+import com.group.usbshield.agent.event.EventSenderService;
 import com.group.usbshield.agent.outbox.OutboxSpoolService;
 import com.group.usbshield.agent.sync.dto.HeartbeatRequest;
 import com.group.usbshield.agent.sync.dto.HeartbeatResponse;
-import com.group.usbshield.agent.sync.dto.PolicyAckRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -22,7 +25,7 @@ class HeartbeatCoordinatorTest {
     private EndpointManager endpointManager;
     private AdminServerClient adminServerClient;
     private PolicySyncService policySyncService;
-    private OutboxSpoolService outboxSpoolService;
+    private EventSenderService eventSenderService;
     private HeartbeatCoordinator coordinator;
 
     @BeforeEach
@@ -30,14 +33,14 @@ class HeartbeatCoordinatorTest {
         endpointManager = mock(EndpointManager.class);
         adminServerClient = mock(AdminServerClient.class);
         policySyncService = mock(PolicySyncService.class);
-        outboxSpoolService = mock(OutboxSpoolService.class);
-        when(policySyncService.syncPolicy(any())).thenReturn(true);
+        eventSenderService = mock(EventSenderService.class);
+        when(policySyncService.syncPolicy(any(), anyLong())).thenReturn(true);
 
         coordinator = new HeartbeatCoordinator(
                 endpointManager,
                 adminServerClient,
                 policySyncService,
-                outboxSpoolService
+                eventSenderService
         );
     }
 
@@ -49,8 +52,8 @@ class HeartbeatCoordinatorTest {
         coordinator.performHeartbeatCycle();
 
         verify(adminServerClient, never()).sendHeartbeat(any(), any());
-        verify(policySyncService, never()).syncPolicy(any());
-        verify(outboxSpoolService, never()).drainOutbox(any(), any(), any());
+        verify(policySyncService, never()).syncPolicy(any(), anyLong());
+        verify(eventSenderService, never()).requestOutboxDrain();
     }
 
     @Test
@@ -74,8 +77,41 @@ class HeartbeatCoordinatorTest {
 
         coordinator.performHeartbeatCycle();
 
-        verify(policySyncService, times(1)).syncPolicy(reg);
-        verify(outboxSpoolService, times(1)).drainOutbox("EP-01", "tok-01", adminServerClient);
+        verify(policySyncService, times(1)).syncPolicy(reg, 2L);
+        verify(eventSenderService, times(1)).requestOutboxDrain();
+    }
+
+    @Test
+    void policyPullContinuesWhileTheEventBacklogIsSending() throws Exception {
+        var registration = EndpointRegistration.builder().endpointId("EP-01").agentToken("fixture-token")
+                .currentPolicyVersion(1L).build();
+        when(endpointManager.ensureEnrolled()).thenReturn(true);
+        when(endpointManager.getCurrentRegistration()).thenReturn(registration);
+        when(adminServerClient.sendHeartbeat(any(), eq("fixture-token"))).thenReturn(
+                Optional.of(HeartbeatResponse.builder().status("ONLINE").serverPolicyVersion(2L).build()),
+                Optional.of(HeartbeatResponse.builder().status("ONLINE").serverPolicyVersion(3L).build()));
+        var spool = mock(OutboxSpoolService.class);
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            entered.countDown();
+            release.await();
+            return null;
+        }).when(spool).drainOutbox("EP-01", "fixture-token", adminServerClient);
+        var events = new EventSenderService(endpointManager, null, null, adminServerClient, spool);
+        var heartbeat = new HeartbeatCoordinator(endpointManager, adminServerClient, policySyncService, events);
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            try {
+                executor.submit(heartbeat::performHeartbeatCycle).get(3, TimeUnit.SECONDS);
+                assertTrue(entered.await(3, TimeUnit.SECONDS));
+                executor.submit(heartbeat::performHeartbeatCycle).get(3, TimeUnit.SECONDS);
+                verify(policySyncService).syncPolicy(registration, 3L);
+            } finally {
+                release.countDown();
+                events.stopTransportWorker();
+            }
+        }
     }
 
     @Test
@@ -99,99 +135,80 @@ class HeartbeatCoordinatorTest {
 
         coordinator.performHeartbeatCycle();
 
-        verify(policySyncService).syncPolicy(reg);
+        verify(policySyncService).syncPolicy(reg, 3L);
         coordinator.performHeartbeatCycle();
-        verify(policySyncService, times(1)).syncPolicy(reg);
-        verify(outboxSpoolService, times(2)).drainOutbox("EP-01", "tok-01", adminServerClient);
+        verify(policySyncService, times(1)).syncPolicy(reg, 3L);
+        verify(eventSenderService, times(2)).requestOutboxDrain();
     }
 
     @Test
-    @DisplayName("performHeartbeatCycle retries pending ACK if previous ACK failed")
-    void retryPendingAckDuringHeartbeat() {
-        EndpointRegistration reg = EndpointRegistration.builder()
-                .endpointId("EP-01")
-                .agentToken("tok-01")
-                .currentPolicyVersion(4L)
-                .pendingAckVersion(4L)
-                .build();
-
+    void pendingAckRetriesOnlyThroughFreshReconciliationAfterBackoff() {
+        var clock = new java.util.concurrent.atomic.AtomicLong(1);
+        coordinator = new HeartbeatCoordinator(endpointManager, adminServerClient, policySyncService,
+                eventSenderService, null, null, null, clock::get);
+        var reg = EndpointRegistration.builder().endpointId("EP-01").agentToken("tok-01")
+                .currentPolicyVersion(4L).pendingAckVersion(4L).build();
         when(endpointManager.ensureEnrolled()).thenReturn(true);
         when(endpointManager.getCurrentRegistration()).thenReturn(reg);
-
-        HeartbeatResponse hbResp = HeartbeatResponse.builder()
-                .status("ONLINE")
-                .serverPolicyVersion(4L)
-                .build();
-        when(adminServerClient.sendHeartbeat(any(), eq("tok-01")))
-                .thenReturn(Optional.of(hbResp));
-        when(adminServerClient.acknowledgePolicy(eq("EP-01"), eq("tok-01"), any(PolicyAckRequest.class)))
-                .thenReturn(true);
-        when(endpointManager.clearPendingAck()).thenReturn(true);
+        when(adminServerClient.sendHeartbeat(any(), eq("tok-01"))).thenReturn(Optional.of(
+                HeartbeatResponse.builder().serverPolicyVersion(4L).build()));
 
         coordinator.performHeartbeatCycle();
+        coordinator.performHeartbeatCycle();
+        verify(policySyncService, times(1)).syncPolicy(reg, 4L);
+        clock.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(15));
+        coordinator.performHeartbeatCycle();
 
-        ArgumentCaptor<PolicyAckRequest> captor = ArgumentCaptor.forClass(PolicyAckRequest.class);
-        verify(adminServerClient).acknowledgePolicy(eq("EP-01"), eq("tok-01"), captor.capture());
-        assertEquals(4L, captor.getValue().getAppliedPolicyVersion());
-        verify(endpointManager).clearPendingAck();
+        verify(policySyncService, times(2)).syncPolicy(reg, 4L);
+        verify(adminServerClient, never()).acknowledgePolicy(any(), any(), any());
+        verify(eventSenderService, times(3)).requestOutboxDrain();
     }
 
     @Test
-    @DisplayName("performHeartbeatCycle handles clearPendingAck failure gracefully when server ACK succeeded")
-    void retryPendingAckHandlesClearFailureGracefully() {
-        EndpointRegistration reg = EndpointRegistration.builder()
-                .endpointId("EP-01")
-                .agentToken("tok-01")
-                .currentPolicyVersion(4L)
-                .pendingAckVersion(4L)
-                .build();
-
+    void aNewDesiredRevisionCanBeTriedDuringBackoffForThePreviousRevision() {
+        var clock = new java.util.concurrent.atomic.AtomicLong(1);
+        coordinator = new HeartbeatCoordinator(endpointManager, adminServerClient, policySyncService,
+                eventSenderService, null, null, null, clock::get);
+        var reg = EndpointRegistration.builder().endpointId("EP-01").agentToken("tok-01")
+                .currentPolicyVersion(4L).build();
         when(endpointManager.ensureEnrolled()).thenReturn(true);
         when(endpointManager.getCurrentRegistration()).thenReturn(reg);
+        var first = Optional.of(HeartbeatResponse.builder().serverPolicyVersion(5L).build());
+        var second = Optional.of(HeartbeatResponse.builder().serverPolicyVersion(6L).build());
+        when(adminServerClient.sendHeartbeat(any(), eq("tok-01"))).thenReturn(first, first, second);
+        when(policySyncService.syncPolicy(reg, 5L)).thenReturn(false);
 
-        HeartbeatResponse hbResp = HeartbeatResponse.builder()
-                .status("ONLINE")
-                .serverPolicyVersion(4L)
-                .build();
-        when(adminServerClient.sendHeartbeat(any(), eq("tok-01")))
-                .thenReturn(Optional.of(hbResp));
-        when(adminServerClient.acknowledgePolicy(eq("EP-01"), eq("tok-01"), any(PolicyAckRequest.class)))
-                .thenReturn(true);
-        // Clear pending ACK fails on disk
-        when(endpointManager.clearPendingAck()).thenReturn(false);
+        coordinator.performHeartbeatCycle();
+        coordinator.performHeartbeatCycle();
+        coordinator.performHeartbeatCycle();
 
-        assertDoesNotThrow(() -> coordinator.performHeartbeatCycle());
-
-        verify(adminServerClient).acknowledgePolicy(eq("EP-01"), eq("tok-01"), any(PolicyAckRequest.class));
-        verify(endpointManager).clearPendingAck();
+        verify(policySyncService).syncPolicy(reg, 5L);
+        verify(policySyncService).syncPolicy(reg, 6L);
+        verify(adminServerClient, never()).acknowledgePolicy(any(), any(), any());
     }
 
     @Test
-    @DisplayName("performHeartbeatCycle retains pending ACK when retry ACK fails")
-    void retainPendingAckIfRetryFails() {
-        EndpointRegistration reg = EndpointRegistration.builder()
-                .endpointId("EP-01")
-                .agentToken("tok-01")
-                .currentPolicyVersion(4L)
-                .pendingAckVersion(4L)
-                .build();
-
+    void olderHeartbeatAfterFailedPullCannotApplyAnIntermediateRevision() {
+        var clock = new java.util.concurrent.atomic.AtomicLong(1);
+        coordinator = new HeartbeatCoordinator(endpointManager, adminServerClient, policySyncService,
+                eventSenderService, null, null, null, clock::get);
+        var reg = EndpointRegistration.builder().endpointId("EP-01").agentToken("tok-01")
+                .currentPolicyVersion(4L).build();
         when(endpointManager.ensureEnrolled()).thenReturn(true);
         when(endpointManager.getCurrentRegistration()).thenReturn(reg);
-
-        HeartbeatResponse hbResp = HeartbeatResponse.builder()
-                .status("ONLINE")
-                .serverPolicyVersion(4L)
-                .build();
-        when(adminServerClient.sendHeartbeat(any(), eq("tok-01")))
-                .thenReturn(Optional.of(hbResp));
-        when(adminServerClient.acknowledgePolicy(eq("EP-01"), eq("tok-01"), any(PolicyAckRequest.class)))
-                .thenReturn(false);
+        var newest = Optional.of(HeartbeatResponse.builder().serverPolicyVersion(6L).build());
+        var stale = Optional.of(HeartbeatResponse.builder().serverPolicyVersion(5L).build());
+        when(adminServerClient.sendHeartbeat(any(), eq("tok-01"))).thenReturn(newest, stale, newest);
+        when(policySyncService.syncPolicy(reg, 6L)).thenReturn(false, true);
 
         coordinator.performHeartbeatCycle();
+        clock.addAndGet(java.util.concurrent.TimeUnit.SECONDS.toNanos(15));
+        coordinator.performHeartbeatCycle();
+        coordinator.performHeartbeatCycle();
 
-        verify(adminServerClient).acknowledgePolicy(eq("EP-01"), eq("tok-01"), any(PolicyAckRequest.class));
-        verify(endpointManager, never()).clearPendingAck();
+        verify(policySyncService, never()).syncPolicy(reg, 5L);
+        verify(policySyncService, times(2)).syncPolicy(reg, 6L);
+        verify(eventSenderService, times(3)).requestOutboxDrain();
     }
 
     @Test
@@ -203,7 +220,7 @@ class HeartbeatCoordinatorTest {
         when(endpointManager.getCurrentRegistration()).thenReturn(reg);
         when(adminServerClient.sendHeartbeat(any(), eq("tok-01"))).thenReturn(Optional.of(
                 HeartbeatResponse.builder().serverPolicyVersion(4L).build()));
-        when(policySyncService.syncPolicy(reg)).thenReturn(false);
+        when(policySyncService.syncPolicy(reg, 4L)).thenReturn(false);
 
         coordinator.performHeartbeatCycle();
 
@@ -226,8 +243,8 @@ class HeartbeatCoordinatorTest {
 
         assertDoesNotThrow(() -> coordinator.performHeartbeatCycle());
 
-        verify(policySyncService, never()).syncPolicy(any());
-        verify(outboxSpoolService, never()).drainOutbox(any(), any(), any());
+        verify(policySyncService, never()).syncPolicy(any(), anyLong());
+        verify(eventSenderService, never()).requestOutboxDrain();
     }
     @Test
     void heartbeatIncludesLiveHealthEvidenceWithoutConflatingPolicyAck() {
@@ -235,7 +252,7 @@ class HeartbeatCoordinatorTest {
         when(health.measure(false)).thenReturn("DEGRADED");
         when(health.measure(true)).thenReturn("HEALTHY");
         coordinator = new HeartbeatCoordinator(endpointManager, adminServerClient,
-                policySyncService, outboxSpoolService, null, null, health);
+                policySyncService, eventSenderService, null, null, health);
         var reg = EndpointRegistration.builder().endpointId("EP-H").agentToken("tok-H")
                 .currentPolicyVersion(2L).build();
         when(endpointManager.ensureEnrolled()).thenReturn(true);

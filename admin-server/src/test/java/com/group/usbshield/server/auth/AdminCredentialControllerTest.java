@@ -23,7 +23,7 @@ class AdminCredentialControllerTest {
         var session = mock(HttpSession.class);
         doReturn(session).when(request).getSession(false);
         doThrow(new IllegalStateException("already invalidated")).when(session).invalidate();
-        var controller = new AdminCredentialController(credentials, new ObjectMapper());
+        var controller = new AdminCredentialController(credentials, new ObjectMapper(), mock(WorkspaceAudit.class));
         var identity = new AdminIdentity(1L, 2L, "original");
         request.setContent("""
                 {"currentPassword":"synthetic-secret","newUsername":"renamed"}

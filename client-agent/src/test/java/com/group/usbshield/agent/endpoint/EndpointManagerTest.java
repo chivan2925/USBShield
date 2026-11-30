@@ -3,16 +3,22 @@ package com.group.usbshield.agent.endpoint;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.group.usbshield.agent.config.AgentProperties;
 import com.group.usbshield.agent.sync.AdminServerClient;
+import com.group.usbshield.agent.sync.PolicySyncService;
 import com.group.usbshield.agent.sync.dto.EnrollmentRequest;
 import com.group.usbshield.agent.sync.dto.EnrollmentResponse;
+import com.group.usbshield.agent.sync.dto.PolicyResponse;
+import com.group.usbshield.agent.sync.dto.WhitelistedDeviceDto;
 import com.group.usbshield.agent.system.SystemInfoProvider;
+import com.group.usbshield.agent.usbguard.UsbGuardGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -202,6 +208,52 @@ class EndpointManagerTest {
                 "In-memory policy version must rollback to previous version on disk failure");
         assertNull(endpointManager.getCurrentRegistration().getPendingAckVersion(),
                 "In-memory pending ACK must rollback to previous state on disk failure");
+    }
+
+    @Test
+    void directorySyncFailurePinsCheckpointUntilOriginalSnapshotIsDurable() throws Exception {
+        objectMapper.writeValue(tempDir.resolve("endpoint.json").toFile(), EndpointRegistration.builder()
+                .endpointId("EP-1").agentToken("fixture").currentPolicyVersion(1L).build());
+        endpointManager.loadLocalRegistration();
+        var manager = spy(endpointManager);
+        doThrow(new IOException("directory force failed")).doCallRealMethod()
+                .when(manager).syncDirectory(tempDir.toAbsolutePath());
+        var usbGuard = mock(UsbGuardGateway.class);
+        var original = PolicyResponse.builder().policyVersion(2L).whitelistedDevices(List.of()).build();
+        var conflicting = PolicyResponse.builder().policyVersion(2L).whitelistedDevices(List.of(
+                WhitelistedDeviceDto.builder().deviceHash("DifferentHash").build())).build();
+        when(adminServerClient.fetchPolicy("EP-1", "fixture")).thenReturn(
+                Optional.of(original), Optional.of(conflicting), Optional.of(original));
+
+        var registration = manager.getCurrentRegistration();
+        var service = new PolicySyncService(adminServerClient, usbGuard, manager);
+        assertFalse(service.syncPolicy(registration));
+        assertEquals(1L, registration.getCurrentPolicyVersion());
+        assertNull(registration.getPendingAckVersion());
+        assertEquals(2L, registration.getPolicyCheckpoint().version());
+        assertFalse(service.syncPolicy(registration));
+        verifyNoInteractions(usbGuard);
+        verify(adminServerClient, never()).acknowledgePolicy(any(), any(), any());
+        verify(manager, times(1)).syncDirectory(tempDir.toAbsolutePath());
+
+        when(usbGuard.applyWhitelist(List.of())).thenReturn(true);
+        assertTrue(service.syncPolicy(registration));
+        assertEquals(2L, registration.getCurrentPolicyVersion());
+        assertEquals(2L, registration.getPendingAckVersion());
+        verify(usbGuard).applyWhitelist(List.of());
+        verify(adminServerClient).acknowledgePolicy(eq("EP-1"), eq("fixture"), any());
+    }
+
+    @Test
+    void reloadedCheckpointMustBeMadeDurableBeforeReuse() throws Exception {
+        var checkpoint = new PolicyCheckpoint(2, "a".repeat(64));
+        objectMapper.writeValue(tempDir.resolve("endpoint.json").toFile(), EndpointRegistration.builder()
+                .endpointId("EP-1").agentToken("fixture").currentPolicyVersion(1L)
+                .policyCheckpoint(checkpoint).build());
+        endpointManager.loadLocalRegistration();
+        var manager = spy(endpointManager);
+        doThrow(new IOException("directory force failed")).when(manager).syncDirectory(tempDir.toAbsolutePath());
+        assertFalse(manager.preparePolicy(manager.getCurrentRegistration(), checkpoint));
     }
 
     @Test

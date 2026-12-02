@@ -111,7 +111,7 @@ class CentralClientTest {
         var second = new CentralData.Device(22L, "hash-2", "Same model", "EP-TEST", null, null, null, null, null, null);
         assertTrue(DesktopController.deviceIdentity(first).contains("USB ID: 11\nHASH: hash-1"));
         assertTrue(DesktopController.deviceIdentity(second).contains("USB ID: 22\nHASH: hash-2"));
-        var rule = new CentralData.Rule(33L, "EP-TEST", "hash-1", "Same model", null, null, null, null);
+        var rule = new CentralData.Rule(33L, "EP-TEST", "Máy thử", "hash-1", "Same model", null, null, null, null);
         assertTrue(DesktopController.ruleIdentity(rule).contains("Rule ID: 33\nHASH: hash-1"));
     }
 
@@ -159,7 +159,10 @@ class CentralClientTest {
             case "/api/admin/device-states" -> respond(exchange, 200,
                     page("{\"usbDeviceId\":9,\"hash\":\"hash-synthetic\",\"endpointId\":\"EP-TEST\"}", 1));
             case "/api/admin/whitelist/page" -> respond(exchange, 200,
-                    page("{\"id\":12,\"endpointId\":\"EP-TEST\",\"name\":\"USB thử\",\"fingerprintValue\":\"hash-synthetic\"}", 1));
+                    page("""
+                            {"id":12,"endpointId":"EP-TEST","endpointName":"Máy thử",
+                             "name":"USB thử","fingerprintValue":"hash-synthetic"}
+                            """, 1));
             case "/api/admin/events" -> respond(exchange, 200, page(event, 1));
             case "/api/admin/events/4" -> respond(exchange, 200, event);
             case "/api/admin/audit" -> respond(exchange, 200, page("""

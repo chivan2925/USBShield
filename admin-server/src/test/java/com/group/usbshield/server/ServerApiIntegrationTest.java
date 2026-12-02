@@ -409,6 +409,10 @@ class ServerApiIntegrationTest {
         long entryId = entry.path("id").asLong();
         var workspaceASession = session;
         var workspaceACsrf = csrf;
+        mvc.perform(get("/api/admin/whitelist/page").session(workspaceASession).param("q", "LAB"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].endpointId").value(a.id()))
+                .andExpect(jsonPath("$.content[0].endpointName").value("LAB"));
 
         login("scope-admin-b");
         var b = enroll();

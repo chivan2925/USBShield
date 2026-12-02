@@ -391,7 +391,7 @@ final class DesktopController implements AutoCloseable {
 
     private void presentWhitelist(Page<Rule> page) {
         present(page, List.of("USB", "Máy trạm", "VID:PID", "Serial", "Thời điểm cấp"),
-                w -> cells(w.name(), w.endpointId(), vidPid(w.vendorId(), w.productId()), w.serial(), time(w.createdAt())));
+                w -> cells(w.name(), w.endpointName(), vidPid(w.vendorId(), w.productId()), w.serial(), time(w.createdAt())));
     }
 
     private void loadDashboard() {

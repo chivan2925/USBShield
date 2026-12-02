@@ -26,12 +26,15 @@ import java.util.Locale;
 @RequiredArgsConstructor
 public class AdminWhitelistPageController {
     private final NamedParameterJdbcTemplate jdbc;
-    public record WhitelistPage(List<EndpointPolicyService.EntryResponse> content,
+    public record WhitelistPage(List<WhitelistRow> content,
                                 int page, int size, long totalElements, int totalPages) {}
+    public record WhitelistRow(Long id, String endpointId, String endpointName, Long usbDeviceId,
+                               String fingerprintType, String fingerprintValue, boolean enabled,
+                               String name, String vendorId, String productId, String serial, Instant createdAt) {}
 
-    private static EndpointPolicyService.EntryResponse row(ResultSet rs, int index) throws SQLException {
+    private static WhitelistRow row(ResultSet rs, int index) throws SQLException {
         var stamp = rs.getTimestamp("created_at");
-        return new EndpointPolicyService.EntryResponse(rs.getLong("id"), rs.getString("endpoint_id"),
+        return new WhitelistRow(rs.getLong("id"), rs.getString("endpoint_id"), rs.getString("endpoint_name"),
                 rs.getObject("usb_device_id", Long.class), rs.getString("fingerprint_type"),
                 rs.getString("fingerprint_value"), true, rs.getString("device_name"),
                 rs.getString("vendor_id"), rs.getString("product_id"),
@@ -90,7 +93,7 @@ public class AdminWhitelistPageController {
                  JOIN endpoints ep ON ep.workspace_id = w.workspace_id AND ep.endpoint_id = w.endpoint_id
                 """;
         long total = jdbc.queryForObject("SELECT COUNT(*)" + tables + where, values, Long.class);
-        String select = "SELECT w.id, w.endpoint_id, w.usb_device_id, w.fingerprint_type, "
+        String select = "SELECT w.id, w.endpoint_id, ep.hostname AS endpoint_name, w.usb_device_id, w.fingerprint_type, "
                 + "w.fingerprint_value, w.created_at, d.device_name, d.vendor_id, "
                 + "d.product_id, d.serial_number" + tables + where
                 + " ORDER BY w.created_at DESC, w.id DESC LIMIT :size OFFSET :offset";

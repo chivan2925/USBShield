@@ -200,7 +200,7 @@ final class DemoBackend implements DesktopBackend {
         return page(page, account.rules.stream().filter(r -> equal(endpoint, r.endpointId()))
                 .filter(r -> hash.isEmpty() || hash.equals(r.fingerprintValue()))
                 .filter(r -> within(r.createdAt(), dates))
-                .filter(r -> matches(search, r.name(), r.endpointId(), account.endpoints.get(r.endpointId()).hostname(),
+                .filter(r -> matches(search, r.name(), r.endpointId(), r.endpointName(),
                         r.serial(), usbModel(r.vendorId(), r.productId())))
                 .sorted(Comparator.comparing((Rule r) -> Instant.parse(r.createdAt())).reversed()).toList());
     }
@@ -342,7 +342,8 @@ final class DemoBackend implements DesktopBackend {
     }
 
     private static Rule rule(Device d, long id, Instant when) {
-        return new Rule(id, d.endpointId(), d.hash(), d.name(), d.vendorId(), d.productId(), d.serialNumber(), when.toString());
+        return new Rule(id, d.endpointId(), d.endpointName(), d.hash(), d.name(), d.vendorId(), d.productId(),
+                d.serialNumber(), when.toString());
     }
 
     private static Event usbEvent(Device d, long id, String kind, String decision, Instant time) {

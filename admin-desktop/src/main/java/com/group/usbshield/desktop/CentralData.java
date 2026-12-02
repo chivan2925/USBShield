@@ -43,7 +43,7 @@ final class CentralData {
                     status, detectedAt, null, null);
         }
     }
-    record Rule(Long id, String endpointId, String fingerprintValue, String name,
+    record Rule(Long id, String endpointId, String endpointName, String fingerprintValue, String name,
                 String vendorId, String productId, String serial, String createdAt) {}
     record EventDevice(String name, String hash, String vendorId, String productId, String serial) {}
     record Event(Long id, String endpointId, String hostname, String linuxUsername, Long linuxUid,

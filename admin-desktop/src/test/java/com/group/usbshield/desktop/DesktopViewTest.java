@@ -130,6 +130,12 @@ class DesktopViewTest {
                 fx(() -> { button(view, target.getKey()).fire(); return null; });
                 await(() -> !view.lookup("#workspace").isDisabled());
                 fx(() -> {
+                    if (target.getKey().equals("Danh sách cho phép")) {
+                        var table = (TableView<?>) view.lookup("#table");
+                        var workstation = table.getColumns().stream().filter(c -> c.getText().equals("Máy trạm"))
+                                .findFirst().orElseThrow();
+                        assertEquals("Máy thử", workstation.getCellData(0));
+                    }
                     assertTrue(view.lookup("#fromDate").isVisible());
                     assertTrue(view.lookup("#toDate").isVisible());
                     ((DatePicker) view.lookup("#fromDate")).setValue(day);

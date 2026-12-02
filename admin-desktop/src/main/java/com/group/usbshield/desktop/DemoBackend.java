@@ -359,7 +359,7 @@ final class DemoBackend implements DesktopBackend {
         return new Event(id, d.endpointId(), d.endpointName(), "lab-user", 1000L, "demo-session", "wayland", "seat0",
                 new EventDevice(d.name(), d.hash(), d.vendorId(), d.productId(), d.serialNumber()), kind, decision,
                 "BLOCKED".equals(decision) && demoPolicy == null ? "USB_POLICY_BLOCKED" : null,
-                time.toString(), time.toString(), d.usbDeviceId(), null, demoPolicy);
+                time.toString(), time.toString(), d.usbDeviceId(), null, false, demoPolicy);
     }
 
     private static Enforcement enforcement(String hash, long revision, String outcome, Instant time) {

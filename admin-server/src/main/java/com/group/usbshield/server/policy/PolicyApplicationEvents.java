@@ -8,11 +8,16 @@ import org.springframework.stereotype.Component;
 
 @Component
 @RequiredArgsConstructor
-public class AllowApplicationEvents {
+public class PolicyApplicationEvents {
     private final JdbcTemplate db;
 
     // Caller holds the endpoint lock and commits these events together with its ACK.
     void recordAcknowledged(Endpoint endpoint, long version, String linuxUsername) {
+        recordAllow(endpoint, version, linuxUsername);
+        recordRevoke(endpoint, version, linuxUsername);
+    }
+
+    private void recordAllow(Endpoint endpoint, long version, String linuxUsername) {
         db.update("""
                 INSERT INTO usb_events (workspace_id, endpoint_id, event_id, hostname, usb_device_id,
                                         linux_username, event_type, decision, occurred_at, received_at)
@@ -32,6 +37,25 @@ public class AllowApplicationEvents {
                             AND later.policy_version > a.policy_version AND later.policy_version <= ?)
                 ON CONFLICT (workspace_id, endpoint_id, event_id) DO NOTHING
                 """, endpoint.getHostname(), linuxUsername, UsbEvent.POLICY_ALLOW_APPLIED,
+                endpoint.getWorkspaceId(), endpoint.getEndpointId(), endpoint.getAppliedPolicyVersion(), version, version);
+    }
+
+    private void recordRevoke(Endpoint endpoint, long version, String linuxUsername) {
+        db.update("""
+                INSERT INTO usb_events (workspace_id, endpoint_id, event_id, hostname, usb_device_id,
+                                        linux_username, event_type, decision, occurred_at, received_at, revoke_obligation_id)
+                SELECT o.workspace_id, o.endpoint_id, 'revoke-ack:' || o.revoke_revision, ?, w.usb_device_id,
+                       COALESCE(NULLIF(BTRIM(?), ''), 'UNKNOWN'), ?, 'BLOCKED',
+                       statement_timestamp(), statement_timestamp(), o.id
+                FROM policy_revoke_obligations o
+                JOIN endpoint_whitelist_entries w ON w.workspace_id = o.workspace_id
+                    AND w.endpoint_id = o.endpoint_id AND w.fingerprint_value = o.device_hash
+                WHERE o.workspace_id = ? AND o.endpoint_id = ?
+                    AND o.revoke_revision > ? AND o.revoke_revision <= ?
+                    AND (o.superseded_revision IS NULL OR o.superseded_revision > ?)
+                    AND w.usb_device_id IS NOT NULL
+                ON CONFLICT (revoke_obligation_id) DO NOTHING
+                """, endpoint.getHostname(), linuxUsername, UsbEvent.POLICY_REVOKE_APPLIED,
                 endpoint.getWorkspaceId(), endpoint.getEndpointId(), endpoint.getAppliedPolicyVersion(), version, version);
     }
 }

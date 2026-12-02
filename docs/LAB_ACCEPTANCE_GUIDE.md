@@ -19,18 +19,18 @@ Nếu dùng thêm adapter NAT cho tải gói, ngắt adapter đó khi nghiệm t
 Trên Central, dùng [lệnh triển khai Agent qua SSH](IT_SETUP_GUIDE.md#2-chuẩn-bị-ubuntu-và-triển-khai-agent-từ-windows) và chờ `ONLINE_ENDPOINT`. Kiểm **Trực tuyến** ở **Máy trạm**. Dùng USB thử riêng có dữ liệu có thể mất.
 
 1. Cắm USB chưa được cấp phép vào guest. Kiểm **Đã cắm · Bị chặn** và thông báo Ubuntu nếu Agent nhận diện được phiên.
-2. Trên Central bấm **Cho phép**, nhập lý do, chờ **Áp dụng Allow** và đối chiếu **Policy/ACK**. Rút rồi cắm lại. Kiểm **Đã cắm · Được phép**, USB sử dụng được và lần cắm lại không sinh thêm dòng **Áp dụng Allow**.
-3. Giữ USB đang cắm, bấm **Thu hồi** và nhập lý do. Kiểm USB mất quyền truy cập và sự kiện **Áp dụng Revoke** xuất hiện sau khi Central nhận xác nhận chặn. Đọc trạng thái của đúng lần Revoke trong **Nhật ký quản trị**.
+2. Trên Central bấm **Cho phép**, nhập lý do, chờ **Áp dụng Allow** và đối chiếu **Policy/ACK**. Giữ USB đang cắm. Kiểm **Được phép** trên trang **USB**, xác nhận Ubuntu có thiết bị khối cùng kết nối USB, rồi thử đọc tệp mẫu nếu filesystem hỗ trợ.
+3. Giữ USB đang cắm, bấm **Thu hồi** và nhập lý do. Kiểm **Áp dụng Revoke** sau ACK. Kiểm USB mất quyền truy cập và đối chiếu **Trạng thái thực thi Revoke** trong **Nhật ký quản trị**. Lặp riêng khi USB đã rút để kiểm sự kiện ACK và trạng thái **USB không còn hiện diện** nếu Agent xác minh được.
 4. Có thể lặp lại với phiên Linux thứ hai. Cột **Người dùng** trong sự kiện phản ánh phiên Agent quan sát; cột **Tài khoản** trong audit phản ánh tài khoản USBShield đã thao tác. Dòng **Đã rút** hiện `—` ở **Quyết định / Kết quả**.
 
 
 Xác định VID:PID từ USB rồi chạy lệnh sau từ repository root. Dùng Python 3 và quyền sudo để đọc USBGuard. Script hướng dẫn rút/cắm, Allow và Revoke, tự chờ trạng thái ở từng bước.
 
 ```bash
-python3 -B packaging/tests/verify-vmware-usb.py --usb-id 0951:1665
+python3 -B packaging/tests/verify-vmware-usb.py --usb-id 0951:1665 --allow direct
 ```
 
-Thay VID:PID trong ví dụ bằng ID thiết bị thử từ `lsusb`. Thêm `--hash` để chọn đúng HASH khi có thiết bị cùng VID:PID. Mặc định là `--revoke direct`. Giữ USB gắn vào cùng guest trong bước Revoke. Chỉ dùng `--revoke replug` với bản cũ. Script kiểm HASH/cổng USBGuard, managed Allow, kernel authorization và thiết bị khối. Ở bước giữ nguyên kết nối, script cũng đối chiếu runtime ID và địa chỉ bus/device của Linux. Script chỉ đọc. Nó thoát mã 1 nếu không có quan sát đạt trong thời gian chờ.
+Thay VID:PID trong ví dụ bằng ID thiết bị thử từ `lsusb`. Thêm `--hash` để chọn đúng HASH khi có thiết bị cùng VID:PID. Dùng `--allow-only` để dừng sau khi quan sát Allow. Mặc định là `--revoke direct`. Dùng chế độ `replug` cho từng thao tác tương ứng khi kiểm bản cũ. Script kiểm HASH/cổng USBGuard, managed Allow, kernel authorization và thiết bị khối. Ở bước giữ nguyên kết nối, script cũng đối chiếu runtime ID và địa chỉ bus/device của Linux. Script chỉ đọc. Nó thoát mã 1 nếu không có quan sát đạt trong thời gian chờ.
 
 ## Adapter Revoke dành cho lab Ubuntu
 

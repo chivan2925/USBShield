@@ -283,9 +283,19 @@ helper_acl="$ipc_acl_dir/usbshield-revoke"
 helper_acl_source=/usr/libexec/usbshield/usbshield-revoke.acl
 if [ -e "$helper_acl" ] || [ -L "$helper_acl" ]; then
     if [ -L "$helper_acl" ] || [ ! -f "$helper_acl" ] ||
-            [ "$(stat -c '%u:%a' "$helper_acl")" != '0:600' ] || ! cmp -s "$helper_acl" "$helper_acl_source"; then
+            [ "$(stat -c '%u:%a' "$helper_acl")" != '0:600' ]; then
         echo 'ERROR: Existing Revoke helper IPC ACL requires administrator review.' >&2
         exit 1
+    fi
+    if ! cmp -s "$helper_acl" "$helper_acl_source"; then
+        if ! cmp -s "$helper_acl" <(printf 'Devices=list,modify\n'); then
+            echo 'ERROR: Existing Revoke helper IPC ACL requires administrator review.' >&2
+            exit 1
+        fi
+        temp_acl="$(mktemp "$ipc_acl_dir/.usbshield-helper.XXXXXX")"
+        install -o root -g root -m 0600 "$helper_acl_source" "$temp_acl"
+        mv -T -- "$temp_acl" "$helper_acl"
+        usbguard_acl_updated=1
     fi
 else
     install -o root -g root -m 0600 "$helper_acl_source" "$helper_acl"
@@ -352,7 +362,9 @@ fi
 systemctl daemon-reload
 if systemctl is-enabled usbguard.service >/dev/null 2>&1 || systemctl enable usbguard.service; then
     if [ "$usbguard_conf_updated" -eq 1 ] || [ "$usbguard_acl_updated" -eq 1 ] ||
-            { systemctl is-active --quiet usbguard.service && ! /usr/libexec/usbshield/usbshield-revoke-check; }; then
+            { systemctl is-active --quiet usbguard.service &&
+                { ! /usr/libexec/usbshield/usbshield-revoke-check ||
+                    ! runuser -u usbshield-revoke -- usbguard list-rules >/dev/null 2>&1; }; }; then
         if systemctl is-active --quiet usbguard.service &&
                 ! /usr/libexec/usbshield/usbshield-boot-policy --check-no-allowed-storage; then
             echo 'ERROR: USBGuard needs a restart. Safely detach allowed USB storage, then retry with dpkg --configure usbshield-agent.' >&2
@@ -385,6 +397,10 @@ fi
 
 if ! /usr/libexec/usbshield/usbshield-revoke-check; then
     echo 'ERROR: Revoke helper requires the verified Ubuntu 24.04 amd64 USBGuard backend. See the setup guide.' >&2
+    exit 1
+fi
+if ! runuser -u usbshield-revoke -- usbguard list-rules >/dev/null 2>&1; then
+    echo 'ERROR: USBShield helper cannot verify the active USBGuard rules.' >&2
     exit 1
 fi
 if [ "$migrate_plugdev" -eq 1 ]; then

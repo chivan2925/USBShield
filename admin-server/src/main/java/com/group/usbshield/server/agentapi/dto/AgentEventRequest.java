@@ -1,6 +1,8 @@
 package com.group.usbshield.server.agentapi.dto;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.group.usbshield.server.event.UsbEvent;
+import com.group.usbshield.server.policy.UsbHashIdentity;
 import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -46,7 +48,7 @@ public class AgentEventRequest {
     private AgentUsbDeviceDto device;
 
     @NotBlank(message = "eventType is required (e.g. CONNECTED, DISCONNECTED)")
-    @jakarta.validation.constraints.Pattern(regexp="CONNECTED|DISCONNECTED|POLICY_APPLIED")
+    @jakarta.validation.constraints.Pattern(regexp="CONNECTED|DISCONNECTED|POLICY_APPLIED|" + UsbEvent.POLICY_ALLOW_VERIFIED)
     private String eventType;
 
     @NotBlank(message = "decision is required (ALLOWED, BLOCKED, or DETECTED)")
@@ -60,6 +62,14 @@ public class AgentEventRequest {
     @com.fasterxml.jackson.annotation.JsonIgnore
     public boolean isDetectionDecisionValid() {
         return !"DETECTED".equals(decision) || "CONNECTED".equals(eventType);
+    }
+
+    @AssertTrue(message = "Verified Allow requires an event ID, an allowed decision and a USB HASH")
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public boolean isVerifiedAllowValid() {
+        return !UsbEvent.POLICY_ALLOW_VERIFIED.equals(eventType)
+                || ("ALLOWED".equals(decision) && eventId != null && device != null
+                    && UsbHashIdentity.valid(device.getHash()));
     }
 
     public String getLinuxUsername() {

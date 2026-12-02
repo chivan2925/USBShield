@@ -76,10 +76,6 @@ final class DesktopLabels {
         return status(event.eventType());
     }
 
-    static boolean isRevokeConfirmation(Event event) {
-        return "POLICY_REVOKE_APPLIED".equals(event.eventType());
-    }
-
     static String eventUser(Event event) {
         String user = event.linuxUsername();
         return "UNKNOWN".equals(user) ? "Chưa xác định" : user;
@@ -93,7 +89,7 @@ final class DesktopLabels {
 
     static boolean isPolicyApplication(Event event) {
         return "POLICY_APPLIED".equals(event.eventType()) || "POLICY_ALLOW_APPLIED".equals(event.eventType())
-                || isRevokeConfirmation(event);
+                || "POLICY_REVOKE_APPLIED".equals(event.eventType());
     }
 
     static String adminOutcome(String outcome) {

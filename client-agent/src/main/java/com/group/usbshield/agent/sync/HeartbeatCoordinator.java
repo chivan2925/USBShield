@@ -155,7 +155,8 @@ public class HeartbeatCoordinator {
                     && (lastRequestedVersion == null || desiredVersion > lastRequestedVersion);
             var revoke = registration.getRevokeDelivery();
             boolean needsRetry = lastVerificationSuccess == 0 || registration.getPendingAckVersion() != null
-                    || (revoke != null && !revoke.pending().isEmpty());
+                    || (revoke != null && !revoke.pending().isEmpty())
+                    || (registration.getAttachedAllows() != null && !registration.getAttachedAllows().isEmpty());
             long interval = needsRetry ? FAILURE_RETRY_NANOS : SUCCESS_VERIFY_NANOS;
             if (newer || lastRequestedVersion == null || now - lastVerificationAttempt >= interval) {
                 lastRequestedVersion = desiredVersion;

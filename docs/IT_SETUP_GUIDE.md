@@ -44,7 +44,9 @@ Khi kết nối lần đầu, xác minh khóa SSH của Ubuntu trước khi ch�
 1. Giữ cửa sổ PowerShell đang chạy. Khi script in tên máy Ubuntu và **Installation ID**, đối chiếu với đúng máy cần đăng ký.
 2. Trong USBShield, vào **Máy trạm → Tạo slot đăng ký**, nhập tên máy và dán Installation ID. Mở **Xem chi tiết** của máy vừa tạo rồi bấm **Cấp vé đăng ký**.
 3. Dán vé vào lời nhắc đang chờ trong PowerShell và nhấn Enter trong vòng **15 phút**. Khi script báo `ONLINE_ENDPOINT=...`, mở trang **Máy trạm** và xác nhận đúng máy đang **Trực tuyến**. Khi chạy lại trên máy đã đăng ký, script dùng credential hiện có.
-4. Dùng USB thử chưa có quyền để xác nhận **Đã cắm · Bị chặn**. Làm thử Allow, rút/cắm lại và Revoke khi USB đang cắm theo [hướng dẫn Admin](ADMIN_GUIDE.md#cho-phép-và-thu-hồi-quyền-usb).
+4. Dùng USB thử chưa có quyền để xác nhận **Đã cắm · Bị chặn**. Giữ USB đang cắm để kiểm Allow và Revoke theo [hướng dẫn Admin](ADMIN_GUIDE.md#cho-phép-và-thu-hồi-quyền-usb).
+
+Allow trực tiếp cần cả Central và Agent hỗ trợ. Nếu lab đang chạy bản cũ, cập nhật Central trước rồi triển khai Agent tương ứng. Tháo an toàn USB lưu trữ trước khi nâng cấp Agent nếu USBGuard cần khởi động lại.
 
 ## Khi cài hoặc đăng ký chưa xong
 

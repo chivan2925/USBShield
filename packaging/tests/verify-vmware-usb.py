@@ -175,14 +175,22 @@ def guided_check(args):
         return managed_allow == rule_present and current.state == state and kernel.matches(state)
 
     prompt("Trong Desktop, cấp Allow cho USB mẫu tại endpoint này. Giữ USB đang cắm.")
-    wait_for("managed Allow đã xuất hiện và instance cũ vẫn bị block",
-             lambda: rule_and_state(initial, True, "block"), args.timeout)
-    prompt("Rút USB mẫu khỏi Ubuntu guest.")
-    wait_for("instance ban đầu đã rút", lambda: matched() is None, args.timeout)
-    prompt("Cắm lại cùng USB vào Ubuntu guest.")
+    if args.allow == "direct":
+        wait_for("Allow trên cùng instance, kernel authorize và xuất hiện thiết bị khối",
+                 lambda: rule_and_state(initial, True, "allow"), args.timeout)
+        attached = initial
+    else:
+        wait_for("managed Allow đã xuất hiện và instance cũ vẫn bị block",
+                 lambda: rule_and_state(initial, True, "block"), args.timeout)
+        prompt("Rút USB mẫu khỏi Ubuntu guest.")
+        wait_for("instance ban đầu đã rút", lambda: matched() is None, args.timeout)
+        prompt("Cắm lại cùng USB vào Ubuntu guest.")
+        attached = wait_for("sau khi cắm lại, USB được authorize và có thiết bị khối",
+                            lambda: observed_attachment(matched(), "allow"), args.timeout)
 
-    attached = wait_for("sau khi cắm lại, USB được authorize và có thiết bị khối",
-                        lambda: observed_attachment(matched(), "allow"), args.timeout)
+    if args.allow_only:
+        print("[MANUAL] Đối chiếu ACK và sự kiện xác minh Allow trên Central.")
+        return
     if args.revoke == "direct":
         prompt("Giữ nguyên kết nối. Nhấn Enter rồi bấm Revoke trong Desktop để script theo dõi cùng instance.")
         wait_for("Revoke trực tiếp trên cùng instance, kernel deauthorize và không còn thiết bị khối",
@@ -205,6 +213,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--usb-id", required=True, type=str.lower, metavar="VID:PID")
     parser.add_argument("--hash", help="exact USBGuard HASH when VID:PID is shared")
+    parser.add_argument("--allow", choices=("replug", "direct"), default="replug")
+    parser.add_argument("--allow-only", action="store_true", help="stop after observing Allow")
     parser.add_argument("--revoke", choices=("replug", "direct"), default="direct")
     parser.add_argument("--timeout", type=int, default=90, metavar="SECONDS")
     args = parser.parse_args()

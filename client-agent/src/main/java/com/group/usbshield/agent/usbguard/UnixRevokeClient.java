@@ -16,14 +16,17 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
 /** The Linux helper runs separately with its own USBGuard permissions. */
 @Component
 @ConditionalOnProperty(prefix = "usbshield.agent", name = "native-revoke-enabled", havingValue = "true")
-final class UnixRevokeClient implements AttachedStorageRevoke.NativeOperation {
+final class UnixRevokeClient implements AttachedStorageRevoke.NativeOperation, AttachedStorageAllow.NativeOperation {
     private static final Pattern REPLY = Pattern.compile("REVOKE1 ([A-Z_]+) ([0-9]{1,7}) ([0-9]{1,7}) ([A-Z_]+|-)\n");
+    private static final Pattern ALLOW_REPLY = Pattern.compile("ALLOW1 CONFIRMED ([1-9][0-9]{0,9}) ([1-9][0-9]{0,14})\n");
     private final UnixDomainSocketAddress address;
     private final Duration timeout;
 
@@ -38,6 +41,26 @@ final class UnixRevokeClient implements AttachedStorageRevoke.NativeOperation {
 
     @Override
     public Result block(String hash) throws IOException {
+        return decode(exchange("REVOKE1 ", hash));
+    }
+
+    @Override
+    public Optional<AttachedStorageAllow.Confirmation> activate(String hash) throws IOException {
+        String response = exchange("ALLOW1 ", hash);
+        if ("ALLOW1 UNVERIFIED\n".equals(response)) return Optional.empty();
+        var fields = ALLOW_REPLY.matcher(response);
+        if (fields.matches()) {
+            try {
+                return Optional.of(new AttachedStorageAllow.Confirmation(Integer.parseInt(fields.group(1)),
+                        Instant.ofEpochMilli(Long.parseLong(fields.group(2)))));
+            } catch (NumberFormatException invalidId) {
+                throw new IOException("Invalid Allow device ID", invalidId);
+            }
+        }
+        throw new IOException("Malformed Allow helper reply");
+    }
+
+    private String exchange(String prefix, String hash) throws IOException {
         if (!UsbGuardHash.valid(hash)) throw new IllegalArgumentException("Invalid USBGuard HASH");
         long deadline = System.nanoTime() + timeout.toNanos();
         try (var socket = SocketChannel.open(StandardProtocolFamily.UNIX); var selector = Selector.open()) {
@@ -46,7 +69,7 @@ final class UnixRevokeClient implements AttachedStorageRevoke.NativeOperation {
             if (!socket.connect(address)) {
                 while (!socket.finishConnect()) await(selector, key, SelectionKey.OP_CONNECT, deadline);
             }
-            var request = StandardCharsets.US_ASCII.encode("REVOKE1 " + hash + "\n");
+            var request = StandardCharsets.US_ASCII.encode(prefix + hash + "\n");
             while (request.hasRemaining()) {
                 if (socket.write(request) == 0) await(selector, key, SelectionKey.OP_WRITE, deadline);
             }
@@ -55,7 +78,7 @@ final class UnixRevokeClient implements AttachedStorageRevoke.NativeOperation {
             var reply = ByteBuffer.allocate(128);
             while (reply.hasRemaining()) {
                 int read = socket.read(reply);
-                if (read < 0) return decode(StandardCharsets.US_ASCII.decode(reply.flip()).toString());
+                if (read < 0) return StandardCharsets.US_ASCII.decode(reply.flip()).toString();
                 if (read == 0) await(selector, key, SelectionKey.OP_READ, deadline);
             }
             throw new IOException("USB helper reply exceeds its limit");

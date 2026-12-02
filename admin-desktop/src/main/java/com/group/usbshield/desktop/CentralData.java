@@ -50,6 +50,7 @@ final class CentralData {
                  String sessionId, String sessionType, String seat, EventDevice device, String eventType,
                  String decision, String decisionReason, String occurredAt, String receivedAt, Long usbDeviceId,
                  String revokeRequestedBy,
+                   boolean revokeRuleAcknowledged,
                  @JsonIgnore DemoPolicyApplication demoPolicy) {}
     record DemoPolicyApplication(Action action, boolean succeeded) {
         enum Action { ALLOW, REVOKE }

@@ -107,5 +107,17 @@ public:
         assertCurrent();
         return attribute("authorized") == "0";
     }
+
+    bool verifiesAllow() const {
+        assertCurrent();
+        if (attribute("authorized") != "1") return false;
+        for (const auto& node : fs::directory_iterator(root_ / "class/block")) {
+            if (beneath(device_path_, fs::canonical(node.path()))) {
+                assertCurrent();
+                return attribute("authorized") == "1";
+            }
+        }
+        return false;
+    }
 };
 } // namespace usbshield

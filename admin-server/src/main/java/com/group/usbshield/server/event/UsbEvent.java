@@ -23,7 +23,9 @@ public class UsbEvent {
 
     public static final String POLICY_APPLIED = "POLICY_APPLIED";
     public static final String POLICY_ALLOW_APPLIED = "POLICY_ALLOW_APPLIED";
+    public static final String POLICY_ALLOW_VERIFIED = "POLICY_ALLOW_VERIFIED";
     public static final String POLICY_REVOKE_APPLIED = "POLICY_REVOKE_APPLIED";
+    public static final String REVOKE_ACK_ID_PREFIX = "revoke-ack:";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

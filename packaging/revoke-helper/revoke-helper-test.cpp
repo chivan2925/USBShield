@@ -57,9 +57,14 @@ struct Fixture {
 
 int main() {
     std::istringstream request("REVOKE1 ValidHash+=\n");
-    expect(readRequest(request) == "ValidHash+=", "Helper must accept one framed HASH");
+    const auto revoke = readRequest(request);
+    expect(!revoke.allow && revoke.hash == "ValidHash+=", "Helper must accept one framed Revoke HASH");
+    std::istringstream allow_request("ALLOW1 ValidHash+=\n");
+    const auto allow = readRequest(allow_request);
+    expect(allow.allow && allow.hash == "ValidHash+=", "Helper must accept one framed Allow HASH");
     for (const auto& invalid : {"REVOKE1 0951:1666\n", "REVOKE1 ../usb\nextra", "REVOKE1 A\nREVOKE1 B\n",
-                                "REVOKE1 A", "REVOKE1 A B\n", "ALLOW A\n"}) {
+                                "REVOKE1 A", "REVOKE1 A B\n", "ALLOW A\n", "ALLOW1 0951:1666\n",
+                                "ALLOW1 A\nREVOKE1 B\n", "ALLOW1 A B\n"}) {
         expectRefusal([&] { std::istringstream input(invalid); readRequest(input); });
     }
     expectRefusal([] { std::istringstream input("REVOKE1 " + std::string(256, 'A') + "\n"); readRequest(input); });
@@ -79,6 +84,7 @@ int main() {
     expect(observed.verifiesBlock(), "Unauthorized device with no block nodes must verify");
     std::ofstream(fixture.device / "authorized") << "1\n";
     expect(!observed.verifiesBlock(), "Cannot verify an authorized device");
+    expect(!observed.verifiesAllow(), "Authorization without visible storage must not confirm Allow");
     std::ofstream(fixture.device / "authorized") << "0\n";
 
     const auto disk = fixture.device / "1-1:1.0/host/block/sdx";
@@ -86,7 +92,14 @@ int main() {
     const auto block = fixture.root / "class/block/sdx";
     fs::create_directory_symlink(disk, block);
     expect(!observed.verifiesBlock(), "A surviving block device must prevent confirmation");
+    expect(!observed.verifiesAllow(), "A block node by itself must not confirm Allow");
+    std::ofstream(fixture.device / "authorized") << "1\n";
+    expect(observed.verifiesAllow(), "Authorized device with its own storage must confirm Allow");
     fs::remove(block);
+    const auto other = fixture.root / "devices/usb1/1-2/host/block/sdx";
+    fs::create_directories(other);
+    fs::create_directory_symlink(other, block);
+    expect(!observed.verifiesAllow(), "Storage from a different USB must not confirm Allow");
 
     expectRefusal([&] { KernelDevice invalid(fixture.root, "../1-1", "1234", "abcd"); });
     expectRefusal([&] { KernelDevice mismatch(fixture.root, "1-1", "9999", "abcd"); });
@@ -96,5 +109,6 @@ int main() {
     KernelDevice replacement(fixture.root, "1-1", "1234", "abcd");
     expect(!observed.sameAttachment(replacement), "Replacement must have a different attachment identity");
     expectRefusal([&] { observed.assertCurrent(); });
+    expectRefusal([&] { observed.verifiesAllow(); });
     std::cout << "PASS request framing, kernel evidence, surviving block node and same-port replacement\n";
 }

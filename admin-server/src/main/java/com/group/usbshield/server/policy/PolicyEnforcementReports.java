@@ -3,7 +3,6 @@ package com.group.usbshield.server.policy;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.group.usbshield.server.endpoint.Endpoint;
 import com.group.usbshield.server.endpoint.EndpointRepository;
-import com.group.usbshield.server.event.UsbEvent;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -125,25 +124,6 @@ public class PolicyEnforcementReports {
                 """, report.obligationId(), endpoint.getCredentialGeneration(), report.sequence(),
                 report.observedPolicyVersion(), report.observationWindowId(), report.outcome().name(), report.matched(),
                 report.verified(), report.failure() == null ? null : report.failure().name(), now, window.expiresAt());
-        if (report.outcome() == Outcome.CONFIRMED) {
-            recordConfirmedRevoke(endpoint, report, now);
-        }
-    }
-
-    private void recordConfirmedRevoke(Endpoint endpoint, Report report, OffsetDateTime now) {
-        db.update("""
-                INSERT INTO usb_events (workspace_id, endpoint_id, hostname, usb_device_id, linux_username,
-                                        event_type, decision, occurred_at, received_at, revoke_obligation_id)
-                SELECT obligation.workspace_id, obligation.endpoint_id, ?, entry.usb_device_id,
-                       COALESCE(NULLIF(BTRIM(?), ''), 'UNKNOWN'),
-                       ?, 'BLOCKED', ?, ?, obligation.id
-                FROM policy_revoke_obligations obligation
-                JOIN endpoint_whitelist_entries entry ON entry.workspace_id = obligation.workspace_id
-                    AND entry.endpoint_id = obligation.endpoint_id AND entry.fingerprint_value = obligation.device_hash
-                WHERE obligation.id = ? AND obligation.workspace_id = ? AND obligation.endpoint_id = ?
-                ON CONFLICT (revoke_obligation_id) DO NOTHING
-                """, endpoint.getHostname(), report.linuxUsername(), UsbEvent.POLICY_REVOKE_APPLIED, now, now,
-                report.obligationId(), endpoint.getWorkspaceId(), endpoint.getEndpointId());
     }
 
     @Transactional

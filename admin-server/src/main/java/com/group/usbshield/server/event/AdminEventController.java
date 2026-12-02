@@ -19,13 +19,14 @@ import java.util.*;
 import static org.springframework.http.HttpStatus.*;
 import static com.group.usbshield.server.event.UsbEvent.POLICY_APPLIED;
 import static com.group.usbshield.server.event.UsbEvent.POLICY_ALLOW_APPLIED;
+import static com.group.usbshield.server.event.UsbEvent.POLICY_ALLOW_VERIFIED;
 import static com.group.usbshield.server.event.UsbEvent.POLICY_REVOKE_APPLIED;
 @RestController @RequestMapping("/api/admin/events") @RequiredArgsConstructor
 public class AdminEventController {
     private final UsbEventRepository events;
     private final UsbDeviceRepository devices;
     private final EndpointRepository endpoints;
-    public record EventResponse(Long id,String endpointId,String hostname,String linuxUsername,Long linuxUid,String sessionId,String sessionType,String seat,Long usbDeviceId,AgentUsbDeviceDto device,String eventType,String decision,String decisionReason,Instant occurredAt,Instant receivedAt,String revokeRequestedBy){}
+    public record EventResponse(Long id,String endpointId,String hostname,String linuxUsername,Long linuxUid,String sessionId,String sessionType,String seat,Long usbDeviceId,AgentUsbDeviceDto device,String eventType,String decision,String decisionReason,Instant occurredAt,Instant receivedAt,String revokeRequestedBy,boolean revokeRuleAcknowledged){}
     public record EventPage(List<EventResponse> content,int page,int size,long totalElements,int totalPages){}
     private static AgentUsbDeviceDto deviceDto(UsbDevice d) {
         return AgentUsbDeviceDto.builder().vendorId(d.getVendorId()).productId(d.getProductId())
@@ -37,11 +38,13 @@ public class AdminEventController {
                                Map<String, String> fallbackHostnames) {
         UsbDevice d = e.getUsbDeviceId() == null ? null : byDevice.get(e.getUsbDeviceId());
         String hostname = e.getHostname() == null ? fallbackHostnames.get(e.getEndpointId()) : e.getHostname();
+        boolean revokeAck = POLICY_REVOKE_APPLIED.equals(e.getEventType())
+                && e.getEventId() != null && e.getEventId().startsWith(UsbEvent.REVOKE_ACK_ID_PREFIX);
         return new EventResponse(e.getId(), e.getEndpointId(), hostname, e.getLinuxUsername(),
             e.getLinuxUid(), e.getSessionId(), e.getSessionType(), e.getSeat(),
             e.getUsbDeviceId(), d == null ? null : deviceDto(d), e.getEventType(),
-            e.getDecision(), "BLOCKED".equals(e.getDecision()) ? "USB_POLICY_BLOCKED" : null,
-            e.getOccurredAt(), e.getReceivedAt(), e.getRevokeRequestedBy());
+            e.getDecision(), !revokeAck && "BLOCKED".equals(e.getDecision()) ? "USB_POLICY_BLOCKED" : null,
+            e.getOccurredAt(), e.getReceivedAt(), e.getRevokeRequestedBy(), revokeAck);
     }
 
     // Batch metadata on one page: O(1) extra queries, not one lookup per event.
@@ -73,7 +76,8 @@ public class AdminEventController {
                 (from != null && to != null && from.isAfter(to)) ||
                 (decision != null && !Set.of("ALLOWED", "BLOCKED", "DETECTED").contains(decision)) ||
                 (outcome != null && !Set.of("ALLOWED", "BLOCKED", "DETECTED", "SUCCEEDED").contains(outcome)) ||
-                (eventType != null && !Set.of("CONNECTED", "DISCONNECTED", POLICY_APPLIED, POLICY_ALLOW_APPLIED, POLICY_REVOKE_APPLIED).contains(eventType)) ||
+                (eventType != null && !Set.of("CONNECTED", "DISCONNECTED", POLICY_APPLIED,
+                        POLICY_ALLOW_APPLIED, POLICY_ALLOW_VERIFIED, POLICY_REVOKE_APPLIED).contains(eventType)) ||
                 exceedsFilterLimit(endpointId, 100) || exceedsFilterLimit(linuxUsername, 100) ||
                 exceedsFilterLimit(endpoint, 200) || exceedsFilterLimit(device, 200) ||
                 exceedsFilterLimit(username, 200) || exceedsFilterLimit(q, 200)) {

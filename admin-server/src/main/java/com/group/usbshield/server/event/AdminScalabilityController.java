@@ -62,6 +62,7 @@ public class AdminScalabilityController {
           JOIN usb_devices d ON d.workspace_id = e.workspace_id AND d.id = e.usb_device_id
           LEFT JOIN endpoints ep ON ep.workspace_id = e.workspace_id AND ep.endpoint_id = e.endpoint_id
           WHERE e.workspace_id = :workspaceId AND e.event_type NOT IN ('POLICY_REVOKE_APPLIED', 'POLICY_ALLOW_APPLIED')
+            AND NOT (e.event_type = 'POLICY_APPLIED' AND e.decision = 'ALLOWED')
         ), current_devices AS (
           SELECT *, CASE WHEN event_type = 'DISCONNECTED' THEN 'disconnected'
                          WHEN decision = 'BLOCKED' THEN 'blocked'

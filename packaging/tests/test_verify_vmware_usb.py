@@ -71,7 +71,7 @@ class ProbeTest(unittest.TestCase):
                 (usb / "authorized").unlink()
                 self.assertIsNone(PROBE["observed_attachment"](blocked, "block", sysfs))
 
-    def run_flow(self, mode, phases):
+    def run_flow(self, mode, phases, allow="replug", allow_only=False):
         by_phase = iter(phases)
         state = None
 
@@ -91,7 +91,8 @@ class ProbeTest(unittest.TestCase):
         output = io.StringIO()
         with patch.dict(namespace, prompt=set_phase, usbguard=fake_usbguard, kernel_observation=kernel):
             with patch("subprocess.run"), redirect_stdout(output):
-                PROBE["guided_check"](argparse.Namespace(usb_id=VID_PID, hash=None, timeout=1, revoke=mode))
+                PROBE["guided_check"](argparse.Namespace(usb_id=VID_PID, hash=None, timeout=1, revoke=mode,
+                                                        allow=allow, allow_only=allow_only))
         return output.getvalue()
 
     def test_guided_replug_and_direct(self):
@@ -111,6 +112,13 @@ class ProbeTest(unittest.TestCase):
         with patch("time.monotonic", side_effect=[0, 0, 2, 2]):
             with self.assertRaisesRegex(PROBE["CheckFailed"], "Hết thời gian"):
                 PROBE["wait_for"]("test", lambda: True, 1)
+
+    def test_direct_allow_accepts_only_the_original_attachment(self):
+        start = [("", "", None), (usb_line(), "", "block")]
+        self.assertIn("Allow trên cùng instance", self.run_flow("direct",
+                      start + [(usb_line(state="allow"), rule(), "allow")], "direct", allow_only=True))
+        with self.assertRaisesRegex(PROBE["CheckFailed"], "đổi địa chỉ kernel"):
+            self.run_flow("direct", start + [(usb_line(state="allow"), rule(), "allow", 16)], "direct", allow_only=True)
 
 
 if __name__ == "__main__":

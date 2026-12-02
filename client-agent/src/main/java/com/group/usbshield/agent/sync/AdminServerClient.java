@@ -225,30 +225,45 @@ public class AdminServerClient {
         return Optional.ofNullable(decoded);
     }
 
-    /**
-     * Xác nhận đã áp dụng phiên bản policy mới thành công (POST /api/agent/policy/ack)
-     */
-    public boolean acknowledgePolicy(String endpointId, String agentToken, PolicyAckRequest request) {
+    public record Acknowledgment(boolean canActivateAttachedUsb) {}
+
+    /** A successful HTTP acknowledgment and permission to open an attached USB are distinct. */
+    public Optional<Acknowledgment> acknowledgePolicy(String endpointId, String agentToken, PolicyAckRequest request) {
         try {
-            var response = restClient.post()
+            return restClient.post()
                     .uri("/api/agent/policy/ack")
                     .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
                     .header("X-Endpoint-Id", endpointId)
                     .header("X-Agent-Token", agentToken != null ? agentToken : "")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(request)
-                    .retrieve()
-                    .toBodilessEntity();
-            if (!response.getStatusCode().is2xxSuccessful()) {
-                log.warn("Policy ACK not confirmed (HTTP {})", response.getStatusCode().value());
-                return false;
-            }
-            log.info("Acknowledged policy version {} to server", request.getAppliedPolicyVersion());
-            return true;
+                    .exchange((sent, response) -> {
+                        if (!response.getStatusCode().is2xxSuccessful()) {
+                            log.warn("Policy ACK not confirmed (HTTP {})", response.getStatusCode().value());
+                            return Optional.empty();
+                        }
+                        try {
+                            var body = SYNC_JSON.readTree(response.getBody());
+                            return Optional.of(new Acknowledgment(currentAllowAck(body, request.getAppliedPolicyVersion())));
+                        } catch (IOException unsupportedResponse) {
+                            // Older servers acknowledged rules with an empty body.
+                            return Optional.of(new Acknowledgment(false));
+                        }
+                    });
         } catch (Exception e) {
-            log.warn("Failed to acknowledge policy: {}", e.getMessage());
-            return false;
+            log.warn("Policy ACK unavailable ({})", e.getClass().getSimpleName());
+            return Optional.empty();
         }
+    }
+
+    private static boolean currentAllowAck(com.fasterxml.jackson.databind.JsonNode body, long version) {
+        if (body == null || !body.path("acknowledged").isBoolean() || !body.path("acknowledged").booleanValue()) return false;
+        var capable = body.path("attachedAllowSupported");
+        var applied = body.path("appliedPolicyVersion");
+        var desired = body.path("desiredPolicyVersion");
+        return capable.isBoolean() && capable.booleanValue()
+                && applied.isIntegralNumber() && applied.canConvertToLong() && applied.longValue() == version
+                && desired.isIntegralNumber() && desired.canConvertToLong() && desired.longValue() == version;
     }
 
     public enum EnforcementDelivery { ACCEPTED, REJECTED, WINDOW_EXPIRED, RETRY }

@@ -195,8 +195,8 @@ class AdminServerClientContractTest {
     void redirectDoesNotConfirmPolicyAck() {
         mockServer.expect(requestTo("http://localhost:8080/api/agent/policy/ack"))
                 .andRespond(withStatus(HttpStatus.FOUND));
-        assertFalse(client.acknowledgePolicy("EP-TEST-001", "token-secret-123",
-                PolicyAckRequest.builder().appliedPolicyVersion(5L).build()));
+        assertTrue(client.acknowledgePolicy("EP-TEST-001", "token-secret-123",
+                PolicyAckRequest.builder().appliedPolicyVersion(5L).build()).isEmpty());
         mockServer.verify();
     }
 
@@ -215,8 +215,24 @@ class AdminServerClientContractTest {
                 .ruleCount(1)
                 .build();
 
-        boolean ok = client.acknowledgePolicy("EP-TEST-001", "token-secret-123", ack);
-        assertTrue(ok);
+        var result = client.acknowledgePolicy("EP-TEST-001", "token-secret-123", ack).orElseThrow();
+        assertFalse(result.canActivateAttachedUsb());
+        mockServer.verify();
+    }
+
+    @Test
+    void onlyCurrentAckFromSupportingCentralAllowsInPlaceActivation() {
+        var route = "http://localhost:8080/api/agent/policy/ack";
+        mockServer.expect(requestTo(route)).andRespond(withSuccess("""
+                {"acknowledged":true,"attachedAllowSupported":true,"appliedPolicyVersion":5,"desiredPolicyVersion":6}
+                """, MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo(route)).andRespond(withSuccess("""
+                {"acknowledged":true,"attachedAllowSupported":true,"appliedPolicyVersion":5,"desiredPolicyVersion":5}
+                """, MediaType.APPLICATION_JSON));
+        var request = PolicyAckRequest.builder().appliedPolicyVersion(5L).build();
+
+        assertFalse(client.acknowledgePolicy("EP-1", "token", request).orElseThrow().canActivateAttachedUsb());
+        assertTrue(client.acknowledgePolicy("EP-1", "token", request).orElseThrow().canActivateAttachedUsb());
         mockServer.verify();
     }
 
@@ -299,7 +315,7 @@ class AdminServerClientContractTest {
     }
 
     @Test
-    @DisplayName("acknowledgePolicy() should return false when server returns error or is unreachable")
+    @DisplayName("acknowledgePolicy() should return no result when server returns an error")
     void acknowledgePolicyFailure() {
         mockServer.expect(requestTo("http://localhost:8080/api/agent/policy/ack"))
                 .andExpect(header("X-USBShield-Protocol", "2"))
@@ -311,8 +327,7 @@ class AdminServerClientContractTest {
                 .ruleCount(1)
                 .build();
 
-        boolean ok = client.acknowledgePolicy("EP-TEST-001", "token-secret-123", ack);
-        assertFalse(ok);
+        assertTrue(client.acknowledgePolicy("EP-TEST-001", "token-secret-123", ack).isEmpty());
         mockServer.verify();
     }
 

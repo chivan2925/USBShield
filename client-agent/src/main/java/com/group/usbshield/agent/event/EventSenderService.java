@@ -7,6 +7,7 @@ import com.group.usbshield.agent.session.ActiveUserInfo;
 import com.group.usbshield.agent.session.ActiveUserResolver;
 import com.group.usbshield.agent.sync.AdminServerClient;
 import com.group.usbshield.agent.system.SystemInfoProvider;
+import com.group.usbshield.agent.usbguard.UsbDeviceInfo;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -97,6 +98,20 @@ public class EventSenderService {
         if (registration != null && registration.getEndpointId() != null) {
             requestOutboxDrain();
         }
+    }
+
+    public UsbEventPayload verifiedAllow(EndpointRegistration registration, UsbDeviceInfo device,
+                                         String linuxUsername, Instant observed, UUID eventId) {
+        return UsbEventPayload.builder()
+                .eventId(eventId.toString())
+                .endpointId(registration.getEndpointId())
+                .hostname(systemInfoProvider.getHostname())
+                .linuxUsername(linuxUsername == null || linuxUsername.isBlank() ? "UNKNOWN" : linuxUsername)
+                .eventType("POLICY_ALLOW_VERIFIED")
+                .decision("ALLOWED")
+                .device(device.toContractDeviceMap())
+                .occurredAt(observed)
+                .build();
     }
 
     public void requestOutboxDrain() {

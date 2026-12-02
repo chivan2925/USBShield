@@ -1,6 +1,6 @@
 # USBShield
 
-USBShield quản lý USB Mass Storage trên Ubuntu từ ứng dụng JavaFX trên Windows. Mỗi máy trạm thuộc một workspace và mặc định chặn USB lưu trữ chưa được cấp phép. Khi **Sự kiện USB** ghi **Áp dụng Allow**, rút USB rồi cắm lại để sử dụng. Khi nhận Revoke, Agent chặn trực tiếp USB đang cắm và báo kết quả xác minh riêng. Sau khi cài đặt và đăng ký, Central và Agent trao đổi qua LAN khi mất Internet.
+USBShield quản lý USB Mass Storage trên Ubuntu từ ứng dụng JavaFX trên Windows. Mỗi máy trạm thuộc một workspace và mặc định chặn USB lưu trữ chưa được cấp phép. Trên cấu hình Ubuntu được hỗ trợ, Agent có thể mở quyền cho USB đang cắm sau khi đồng bộ Allow. **Sự kiện USB** ghi **Áp dụng Allow** và **Áp dụng Revoke** khi Agent ACK. Trạng thái thiết bị nằm ở trang **USB**. Khi nhận Revoke, Agent chặn trực tiếp USB đang cắm và báo kết quả kiểm chứng trong **Nhật ký quản trị**. Sau khi cài đặt và đăng ký, Central và Agent trao đổi qua LAN khi mất Internet.
 
 ## Bắt đầu
 

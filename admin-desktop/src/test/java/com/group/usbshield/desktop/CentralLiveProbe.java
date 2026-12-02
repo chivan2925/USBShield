@@ -124,7 +124,9 @@ public final class CentralLiveProbe {
         require("PENDING".equals(desktop.endpointDetail(endpoint).enforcement().getFirst().status()), "ACK alone remains pending");
         var eventFilters = Map.of("endpointId", endpoint, "deviceId", usb.usbDeviceId().toString(),
                 "eventType", "POLICY_REVOKE_APPLIED", "outcome", "SUCCEEDED", "q", "Áp dụng Revoke");
-        require(desktop.events(0, eventFilters).totalElements() == 0, "ACK alone emits no Revoke event");
+        var acknowledged = desktop.events(0, eventFilters);
+        require(acknowledged.totalElements() == 1 && acknowledged.content().getFirst().revokeRuleAcknowledged(),
+                "ACK produces a Revoke event while enforcement is pending");
         post(agent, origin, "/api/agent/policy/enforcement", endpoint, token, Map.of(
                 "observedPolicyVersion", revision, "sequence", 1, "outcome", "CONFIRMED", "matched", 1, "verified", 1,
                 "obligationId", snapshot.required("revokeObligations").get(0).required("id").asText(),
@@ -137,8 +139,9 @@ public final class CentralLiveProbe {
                 "eventType", "POLICY_APPLIED"));
         require(block.totalElements() == 0, "generic policy block is hidden from the USB event list");
         var revoke = desktop.events(0, eventFilters);
-        require(revoke.totalElements() == 1 && "Áp dụng Revoke".equals(DesktopLabels.eventType(revoke.content().getFirst())),
-                "confirmed Revoke event visible and searchable for exact USB");
+        require(revoke.totalElements() == 1 && "Áp dụng Revoke".equals(DesktopLabels.eventType(revoke.content().getFirst()))
+                && revoke.content().getFirst().id().equals(acknowledged.content().getFirst().id()),
+                "enforcement confirmation preserves the single Revoke ACK event");
         require("CONFIRMED".equals(desktop.endpointDetail(endpoint).enforcement().getFirst().status()), "current enforcement receipt");
         require(desktop.audit(0).content().stream().anyMatch(row -> endpoint.equals(row.endpointId())
                 && Long.valueOf(revision).equals(row.policyVersion()) && Long.valueOf(revision).equals(row.currentAppliedRevision())

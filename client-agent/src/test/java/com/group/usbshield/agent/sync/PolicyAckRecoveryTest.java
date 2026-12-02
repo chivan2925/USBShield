@@ -58,7 +58,8 @@ class PolicyAckRecoveryTest {
         when(usbGuardGateway.applyWhitelist(anyList())).thenReturn(true);
         when(endpointManager.updateAppliedPolicyVersion(2L)).thenReturn(true);
         // ACK network failure
-        when(adminServerClient.acknowledgePolicy(eq("EP-01"), eq("tok-01"), any(PolicyAckRequest.class))).thenReturn(false);
+        when(adminServerClient.acknowledgePolicy(eq("EP-01"), eq("tok-01"), any(PolicyAckRequest.class)))
+                .thenReturn(Optional.empty());
 
         boolean synced = policySyncService.syncPolicy(reg);
 
@@ -111,7 +112,8 @@ class PolicyAckRecoveryTest {
         when(usbGuardGateway.applyWhitelist(anyList())).thenReturn(true);
         when(endpointManager.updateAppliedPolicyVersion(3L)).thenReturn(true);
         when(endpointManager.clearPendingAck()).thenReturn(true);
-        when(adminServerClient.acknowledgePolicy(eq("EP-01"), eq("tok-01"), any(PolicyAckRequest.class))).thenReturn(true);
+        when(adminServerClient.acknowledgePolicy(eq("EP-01"), eq("tok-01"), any(PolicyAckRequest.class)))
+                .thenReturn(Optional.of(new AdminServerClient.Acknowledgment(false)));
 
         boolean synced = policySyncService.syncPolicy(reg);
 
@@ -128,7 +130,8 @@ class PolicyAckRecoveryTest {
                 PolicyResponse.builder().policyVersion(2L).whitelistedDevices(List.of()).build()));
         when(usbGuardGateway.applyWhitelist(List.of())).thenReturn(true);
         when(endpointManager.updateAppliedPolicyVersion(2L)).thenReturn(true);
-        when(adminServerClient.acknowledgePolicy(eq("EP-01"), eq("tok-01"), any())).thenReturn(true);
+        when(adminServerClient.acknowledgePolicy(eq("EP-01"), eq("tok-01"), any()))
+                .thenReturn(Optional.of(new AdminServerClient.Acknowledgment(false)));
         when(endpointManager.clearPendingAck()).thenReturn(false);
 
         assertTrue(policySyncService.syncPolicy(registration));

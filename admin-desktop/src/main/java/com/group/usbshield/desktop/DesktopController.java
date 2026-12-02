@@ -612,7 +612,7 @@ final class DesktopController implements AutoCloseable {
 
     private static String whitelistStatus(Device usb) {
         if (usb.whitelisted() == null) return "Chưa xác định quyền";
-        return usb.whitelisted() ? "Có quyền · cần cắm lại nếu vừa cấp" : "Chưa cấp quyền";
+        return usb.whitelisted() ? "Có quyền" : "Chưa cấp quyền";
     }
 
     private static String vidPid(String vendor, String product) {
@@ -659,24 +659,27 @@ final class DesktopController implements AutoCloseable {
         String reason = "CONNECTED".equals(e.eventType()) && "USB_POLICY_BLOCKED".equals(e.decisionReason())
                 ? lines("Lý do", "Agent ghi nhận quyết định chặn USB trong sự kiện này.") : "";
         boolean application = DesktopLabels.isPolicyApplication(e);
-        boolean confirmation = DesktopLabels.isRevokeConfirmation(e);
+        boolean revoke = "POLICY_REVOKE_APPLIED".equals(e.eventType());
+        boolean revokeAck = revoke && e.revokeRuleAcknowledged();
         boolean allowAck = "POLICY_ALLOW_APPLIED".equals(e.eventType());
-        String timestamps = confirmation
+        String timestamps = revoke && !revokeAck
                 ? lines("Central nhận xác nhận chặn", time(e.receivedAt()))
                 : lines("Thời điểm", time(e.occurredAt()), "Central nhận", time(e.receivedAt()));
         String workstationUser = DesktopLabels.eventUser(e);
-        String attribution = confirmation
+        String attribution = revoke
                 ? lines("Người dùng máy trạm trong chu kỳ áp dụng", workstationUser,
-                        "Admin yêu cầu", e.revokeRequestedBy(), "Nguồn xác nhận", "Agent")
+                        "Admin yêu cầu", e.revokeRequestedBy(), "Nguồn xác nhận",
+                        revokeAck ? "Agent đã áp dụng quy tắc Revoke. Xem trạng thái chặn trong Nhật ký quản trị."
+                                : "Agent đã xác minh chặn USB.")
                 : allowAck ? lines("Người dùng máy trạm trong chu kỳ áp dụng", workstationUser,
-                        "Nguồn xác nhận", "Agent đã áp dụng quy tắc Allow. Cần rút và cắm lại USB.")
+                        "Nguồn xác nhận", "Agent đã áp dụng quy tắc Allow.")
                 : lines("Người dùng", workstationUser, "UID", e.linuxUid(),
                         "Phiên", e.sessionId(), "Loại phiên", e.sessionType(), "Seat", e.seat());
         String content = lines("Máy trạm", e.hostname(), "ID máy trạm", e.endpointId(),
                 "USB", d == null ? null : d.name(), "HASH", d == null ? null : d.hash(),
                 "Sự kiện", DesktopLabels.eventType(e), "Mã sự kiện", e.eventType(), application ? "Kết quả áp dụng" : "Quyết định", DesktopLabels.eventResult(e))
                 + timestamps + attribution + reason;
-        if (application && !allowAck) content += lines("Trạng thái USB ghi nhận", status(e.decision()));
+        if (application && !allowAck && !revokeAck) content += lines("Trạng thái USB ghi nhận", status(e.decision()));
         var dialog = detailDialog("Sự kiện USB", content);
         var endpointLink = new ButtonType("Mở máy trạm", ButtonBar.ButtonData.OTHER);
         if (e.endpointId() != null) dialog.getDialogPane().getButtonTypes().addFirst(endpointLink);
@@ -688,7 +691,8 @@ final class DesktopController implements AutoCloseable {
                 policyReason("Cho phép USB", deviceIdentity(value)
                                 + "\nRevision hiện tại: " + endpoint.policyVersion()
                                 + (demo ? "\nDemo lưu quyền cho phép và giữ quyết định USB đã ghi nhận."
-                                        : "\nÁp dụng sau khi Agent đồng bộ và USB được rút/cắm lại."),
+                                        : "\nSau khi đồng bộ, Agent thử mở quyền cho USB đang cắm. "
+                                        + "Xem trạng thái trên trang USB."),
                         "Cho phép").ifPresent(reason -> {
                     UUID operation = UUID.randomUUID();
                     change(() -> client.allow(value.endpointId(), value.usbDeviceId(), reason, endpoint.policyVersion(), operation));

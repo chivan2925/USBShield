@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 736" width="920" height="736" font-family="Segoe UI, Arial, sans-serif" role="img" aria-labelledby="policy-sync-title policy-sync-desc" id="policy-sync-root">
   <title id="policy-sync-title">Allow, Revoke và đồng bộ policy</title>
-  <desc id="policy-sync-desc">Luồng Central và Agent từ thay đổi policy đến ACK quy tắc, sự kiện Allow và xác minh chặn Revoke trên thiết bị đang cắm.</desc>
+  <desc id="policy-sync-desc">Luồng Central và Agent từ thay đổi policy đến ACK quy tắc và kết quả xác minh Allow hoặc Revoke trên thiết bị đang cắm.</desc>
   <defs>
     <marker id="policy-sync-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M 0 1 L 8 5 L 0 9 Z" fill="#526b75" />
@@ -16,6 +16,7 @@
     <path d="M 250 396 V 420" />
     <path d="M 250 496 V 520" />
     <path d="M 250 508 H 716 V 520" />
+    <path d="M 250 620 V 640" />
     <path d="M 716 596 V 620" />
     <path d="M 460 264 H 552" />
     <path d="M 460 358 H 552" />
@@ -57,8 +58,14 @@
     <rect x="40" y="520" width="420" height="100" rx="6" fill="#ffffff" stroke="#8ba5ab" />
     <text x="56" y="544" font-size="18" font-weight="700" fill="#142f39">Central · Nhận ACK quy tắc</text>
     <text x="56" y="566" font-size="15" fill="#274b58">Cập nhật applied version của máy trạm.</text>
-    <text x="56" y="586" font-size="15" fill="#274b58">Ghi sự kiện cho từng revision Allow đủ điều kiện.</text>
-    <text x="56" y="606" font-size="15" fill="#274b58">Quyền Allow dùng sau khi rút và cắm lại USB.</text>
+    <text x="56" y="586" font-size="15" fill="#274b58">Ghi Áp dụng Allow hoặc Revoke khi có ACK.</text>
+    <text x="56" y="606" font-size="15" fill="#274b58">ACK xác nhận quy tắc đã đồng bộ.</text>
+  </g>
+  <g>
+    <rect x="40" y="640" width="420" height="76" rx="6" fill="#e5f1f2" stroke="#397680" />
+    <text x="56" y="664" font-size="18" font-weight="700" fill="#142f39">Agent · Mở quyền USB đang cắm</text>
+    <text x="56" y="686" font-size="15" fill="#274b58">Helper kiểm đúng HASH và thiết bị lưu trữ.</text>
+    <text x="56" y="706" font-size="15" fill="#274b58">Đã xác minh → cập nhật trạng thái trên trang USB.</text>
   </g>
   <g>
     <rect x="552" y="232" width="328" height="64" rx="6" fill="#ffffff" stroke="#8ba5ab" />
@@ -86,8 +93,8 @@
   <g>
     <rect x="552" y="620" width="328" height="96" rx="6" fill="#ffffff" stroke="#8ba5ab" />
     <text x="568" y="644" font-size="18" font-weight="700" fill="#142f39">Central · Nhận kết quả Revoke</text>
-    <text x="568" y="666" font-size="15" fill="#274b58">Xác minh chặn → ghi Áp dụng Revoke.</text>
-    <text x="568" y="686" font-size="15" fill="#274b58">Lưu tên Linux theo báo cáo của Agent.</text>
+    <text x="568" y="666" font-size="15" fill="#274b58">Hiện bằng chứng trong chi tiết Revoke.</text>
+    <text x="568" y="686" font-size="15" fill="#274b58">Lưu kết quả theo từng lần thu hồi.</text>
     <text x="568" y="706" font-size="15" fill="#274b58">Chờ kết quả mới nếu bằng chứng hết hạn.</text>
   </g>
 </svg>

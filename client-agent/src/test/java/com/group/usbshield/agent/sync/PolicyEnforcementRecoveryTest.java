@@ -55,7 +55,8 @@ class PolicyEnforcementRecoveryTest {
                 {"endpointId":"EP-1","agentToken":"fixture-token","currentPolicyVersion":1}
                 """);
         when(rules.applyWhitelist(anyList())).thenReturn(true);
-        when(server.acknowledgePolicy(eq(ENDPOINT), eq(TOKEN), any())).thenReturn(true);
+        when(server.acknowledgePolicy(eq(ENDPOINT), eq(TOKEN), any()))
+                .thenReturn(Optional.of(new AdminServerClient.Acknowledgment(false)));
         when(backend.observe()).thenReturn(List.of(before), List.of(after));
     }
 

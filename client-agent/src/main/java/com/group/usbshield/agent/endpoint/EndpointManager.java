@@ -27,6 +27,7 @@ import java.security.NoSuchAlgorithmException;
 import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.Optional;
+import java.util.List;
 
 @Slf4j
 @Component
@@ -227,6 +228,13 @@ public class EndpointManager {
         if (registration == null || currentRegistration != registration) return false;
         // A rename can have succeeded before fsync failed. Retain the allocated sequences in memory.
         registration.setRevokeDelivery(delivery);
+        return savePolicyRegistration();
+    }
+
+    public synchronized boolean storeAttachedAllows(EndpointRegistration registration, List<AttachedAllowAttempt> attempts) {
+        if (registration == null || currentRegistration != registration) return false;
+        // Preserve allocated event IDs even if the rename succeeded but fsync failed.
+        registration.setAttachedAllows(List.copyOf(attempts));
         return savePolicyRegistration();
     }
 

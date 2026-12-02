@@ -6,6 +6,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace usbshield {
 inline bool requestConnected(int socket) {
@@ -26,15 +27,23 @@ inline bool isHash(std::string_view value) {
             && value.substr(5).find_first_not_of(hex) == value.npos);
 }
 
-inline std::string readRequest(std::istream& input) {
-    const std::string prefix = "REVOKE1 ";
+struct Request {
+    bool allow;
+    std::string hash;
+};
+
+inline Request readRequest(std::istream& input) {
+    constexpr std::string_view revoke = "REVOKE1 ";
+    constexpr std::string_view allow = "ALLOW1 ";
     std::string line;
     char ch;
-    while (line.size() <= prefix.size() + 255 && input.get(ch)) {
+    while (line.size() <= revoke.size() + 255 && input.get(ch)) {
         if (ch == '\n') {
-            if (input.get(ch) || !input.eof() || line.compare(0, prefix.size(), prefix) != 0) break;
-            auto hash = line.substr(prefix.size());
-            if (isHash(hash)) return hash;
+            if (input.get(ch) || !input.eof()) break;
+            bool is_allow = line.compare(0, allow.size(), allow) == 0;
+            if (!is_allow && line.compare(0, revoke.size(), revoke) != 0) break;
+            auto hash = line.substr(is_allow ? allow.size() : revoke.size());
+            if (isHash(hash)) return {is_allow, std::move(hash)};
             break;
         }
         line.push_back(ch);

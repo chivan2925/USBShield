@@ -4,6 +4,7 @@ import com.group.usbshield.agent.endpoint.EndpointManager;
 import com.group.usbshield.agent.endpoint.EndpointRegistration;
 import com.group.usbshield.agent.sync.dto.PolicyResponse;
 import com.group.usbshield.agent.sync.dto.WhitelistedDeviceDto;
+import com.group.usbshield.agent.usbguard.AttachedStorageAllow;
 import com.group.usbshield.agent.usbguard.UsbGuardGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -35,6 +36,33 @@ class PolicySyncServiceTest {
     }
 
     @Test
+    void attachedAllowRunsOnlyAfterRulesAndAppliedRevisionAreSaved() {
+        var attachedAllow = mock(AttachedStorageAllow.class);
+        var service = new PolicySyncService(adminServerClient, usbGuardGateway, endpointManager, null, null, attachedAllow);
+        var registration = EndpointRegistration.builder().endpointId("EP-A").agentToken("test-token").build();
+        var hashes = List.of("granted-hash");
+        var snapshot = PolicyResponse.builder().policyVersion(2L).whitelistedDevices(List.of(
+                WhitelistedDeviceDto.builder().deviceHash(hashes.getFirst()).build())).build();
+        when(adminServerClient.fetchPolicy("EP-A", "test-token")).thenReturn(Optional.of(snapshot));
+        when(usbGuardGateway.applyWhitelist(hashes)).thenReturn(true);
+        when(endpointManager.updateAppliedPolicyVersion(2L)).thenReturn(false, true);
+        when(adminServerClient.acknowledgePolicy(eq("EP-A"), eq("test-token"), any())).thenReturn(
+                Optional.empty(), Optional.of(new AdminServerClient.Acknowledgment(true)));
+
+        assertFalse(service.syncPolicy(registration));
+        verifyNoInteractions(attachedAllow);
+
+        assertTrue(service.syncPolicy(registration));
+        verifyNoInteractions(attachedAllow);
+        clearInvocations(adminServerClient);
+
+        assertTrue(service.syncPolicy(registration));
+        var order = inOrder(endpointManager, adminServerClient, attachedAllow);
+        order.verify(adminServerClient).acknowledgePolicy(eq("EP-A"), eq("test-token"), any());
+        order.verify(attachedAllow).reconcile(registration, hashes, null);
+    }
+
+    @Test
     @DisplayName("Khi áp policy thành công -> Cập nhật version và gửi ACK lên Server")
     void testSyncPolicySuccess() {
         EndpointRegistration registration = EndpointRegistration.builder()
@@ -57,7 +85,8 @@ class PolicySyncServiceTest {
         when(adminServerClient.fetchPolicy("EP-001", "token-123")).thenReturn(Optional.of(response));
         when(usbGuardGateway.applyWhitelist(anyList())).thenReturn(true);
         when(endpointManager.updateAppliedPolicyVersion(2L)).thenReturn(true);
-        when(adminServerClient.acknowledgePolicy(eq("EP-001"), eq("token-123"), any())).thenReturn(true);
+        when(adminServerClient.acknowledgePolicy(eq("EP-001"), eq("token-123"), any()))
+                .thenReturn(Optional.of(new AdminServerClient.Acknowledgment(false)));
         when(endpointManager.clearPendingAck()).thenReturn(true);
 
         boolean result = policySyncService.syncPolicy(registration);

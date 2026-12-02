@@ -5,7 +5,9 @@ import com.group.usbshield.agent.endpoint.EndpointRegistration;
 import com.group.usbshield.agent.endpoint.PolicyCheckpoint;
 import com.group.usbshield.agent.sync.dto.PolicyAckRequest;
 import com.group.usbshield.agent.sync.dto.PolicyResponse;
+import com.group.usbshield.agent.usbguard.AttachedStorageAllow;
 import com.group.usbshield.agent.usbguard.UsbGuardGateway;
+import org.springframework.lang.Nullable;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
@@ -20,6 +22,7 @@ public class PolicySyncService {
     private final EndpointManager endpointManager;
     private final UsbGuardHealthProbe healthProbe;
     private final RevokeSync revokeSync;
+    private final AttachedStorageAllow attachedAllow;
     private EndpointRegistration recoveredRegistration;
     private PolicyCheckpoint recoveredCheckpoint;
 
@@ -27,12 +30,19 @@ public class PolicySyncService {
     PolicySyncService(AdminServerClient adminServerClient,
                              UsbGuardGateway usbGuardGateway,
                              EndpointManager endpointManager,
-                             UsbGuardHealthProbe healthProbe, RevokeSync revokeSync) {
+                             UsbGuardHealthProbe healthProbe, RevokeSync revokeSync,
+                             @Nullable AttachedStorageAllow attachedAllow) {
         this.adminServerClient = adminServerClient;
         this.usbGuardGateway = usbGuardGateway;
         this.endpointManager = endpointManager;
         this.healthProbe = healthProbe;
         this.revokeSync = revokeSync;
+        this.attachedAllow = attachedAllow;
+    }
+
+    PolicySyncService(AdminServerClient adminServerClient, UsbGuardGateway usbGuardGateway,
+                      EndpointManager endpointManager, UsbGuardHealthProbe healthProbe, RevokeSync revokeSync) {
+        this(adminServerClient, usbGuardGateway, endpointManager, healthProbe, revokeSync, null);
     }
 
     public PolicySyncService(AdminServerClient adminServerClient, UsbGuardGateway usbGuardGateway,
@@ -119,8 +129,8 @@ public class PolicySyncService {
                 .ruleCount(fingerprints.size())
                 .linuxUsername(linuxUsername)
                 .build();
-        boolean ackSuccess = adminServerClient.acknowledgePolicy(endpointId, agentToken, ackRequest);
-        if (ackSuccess) {
+        var ack = adminServerClient.acknowledgePolicy(endpointId, agentToken, ackRequest);
+        if (ack.isPresent()) {
             boolean cleared = endpointManager.clearPendingAck();
             if (cleared) {
                 log.info("Policy synchronization to version {} completed and ACK confirmed by server.", newVersion);
@@ -131,6 +141,13 @@ public class PolicySyncService {
             log.warn("Policy version {} applied locally, but server ACK failed. Will retry on next heartbeat cycle.", newVersion);
         }
 
+        if (attachedAllow != null && ack.filter(AdminServerClient.Acknowledgment::canActivateAttachedUsb).isPresent()) {
+            try {
+                attachedAllow.reconcile(registration, fingerprints, linuxUsername);
+            } catch (RuntimeException failure) {
+                log.warn("Attached USB Allow could not be inspected ({})", failure.getClass().getSimpleName());
+            }
+        }
         return true;
     }
 

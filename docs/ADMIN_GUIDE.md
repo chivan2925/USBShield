@@ -13,8 +13,8 @@ Trên **Máy trạm**, **USB**, **Danh sách cho phép**, và **Sự kiện USB*
 
 1. Mở bảng **USB**, chọn đúng máy và USB rồi bấm **Cho phép** hoặc **Thu hồi** trên dòng. Có thể mở **Quyền cho phép** từ chi tiết máy trạm, mở chi tiết quy tắc và dùng **Thu hồi quyền USB**.
 2. Nhập lý do rồi xác nhận. Xem **Lý do** và **Kết quả** tại **Nhật ký quản trị**. Bản ghi Allow/Revoke cũ thiếu lý do hiện **Chưa có lý do lưu**.
-3. **Allow.** Chờ **Policy/ACK** khớp và xem **Áp dụng Allow · Thành công** trong **Sự kiện USB**. Một revision Allow được ghi một lần khi Central nhận ACK cho quy tắc. Rút rồi cắm lại USB. Dòng **Đã cắm · Được phép** thể hiện quyết định USBGuard trên lần cắm mới.
-4. **Revoke.** Giữ USB đang cắm nếu cần kiểm chặn trực tiếp. Agent thực thi khi nhận policy. Trong **Nhật ký quản trị**, mở đúng lần Revoke rồi chọn **Trạng thái thực thi Revoke**. Kết quả xác minh thành công tạo dòng **Áp dụng Revoke** trong **Sự kiện USB**. Nếu đang chờ, không tìm thấy USB hoặc chưa xác minh được, đọc trạng thái chi tiết của lần Revoke. Chặn trực tiếp có thể làm gián đoạn I/O và gây mất dữ liệu.
+3. **Allow.** Chờ **Policy/ACK** khớp. **Áp dụng Allow · Thành công** ghi nhận ACK cho quy tắc. Trên cấu hình Ubuntu được hỗ trợ, giữ USB đang cắm và bấm **Tải lại** trên trang **USB** để xem trạng thái sau khi Agent xác minh Ubuntu đã nhận thiết bị lưu trữ. Nếu USB chưa cắm, quy tắc có hiệu lực cho lần cắm tiếp theo. Nếu Agent chưa xác minh được USB đang cắm, lần đồng bộ tiếp theo có thể thử lại. Có thể rút và cắm lại để dùng quy tắc đã áp dụng.
+4. **Revoke.** **Áp dụng Revoke · Thành công** ghi nhận ACK cho quy tắc, kể cả khi USB đã rút. Để xem kết quả chặn thiết bị đang cắm, mở đúng lần Revoke rồi chọn **Trạng thái thực thi Revoke** trong **Nhật ký quản trị**. Chi tiết sự kiện lịch sử ghi nguồn xác nhận chặn nếu sự kiện được tạo theo cách cũ. Chặn trực tiếp có thể làm gián đoạn I/O và gây mất dữ liệu.
 5. Khi máy mất LAN, thay đổi chờ Agent đồng bộ. ACK theo dõi tiến độ cập nhật quy tắc; trạng thái thực thi Revoke cho biết kết quả chặn thiết bị.
 
 ## Đăng ký và vận hành

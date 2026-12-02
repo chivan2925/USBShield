@@ -4,12 +4,14 @@
 
 #include <usbguard/IPCClient.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <map>
 #include <pwd.h>
 #include <set>
 #include <sys/socket.h>
+#include <thread>
 
 namespace {
 using usbguard::Rule;
@@ -27,7 +29,7 @@ bool agentPeer() {
 
 struct Target {
     KernelDevice kernel;
-    Rule::Target decision;
+    Rule device;
 };
 
 struct Observation {
@@ -67,7 +69,7 @@ Observation observe(usbguard::IPCClient& daemon, const std::string& hash) {
 
         const auto& usb_id = rule.getDeviceID();
         targets.emplace(id, Target{KernelDevice(sysfs, port, usb_id.getVendorID(), usb_id.getProductID()),
-                                   rule.getTarget()});
+                                   rule});
     }
 
     std::set<std::string> kernel_ports;
@@ -109,7 +111,7 @@ void blockAndVerify(const std::string& hash) {
         for (const auto& [id, target] : after.targets) {
             auto earlier = before.targets.find(id);
             if (earlier == before.targets.end() || !earlier->second.kernel.sameAttachment(target.kernel)) ++matched;
-            else if (target.decision == Rule::Target::Block && target.kernel.verifiesBlock()) ++verified;
+            else if (target.device.getTarget() == Rule::Target::Block && target.kernel.verifiesBlock()) ++verified;
         }
         if (!daemon.isConnected()) throw std::runtime_error("USBGuard disconnected before verification finished");
     } catch (...) {
@@ -120,12 +122,75 @@ void blockAndVerify(const std::string& hash) {
     if (matched == verified) std::cout << "REVOKE1 CONFIRMED " << matched << ' ' << verified << " -\n";
     else std::cout << "REVOKE1 FAILED " << matched << ' ' << verified << " INCOMPLETE_VERIFICATION\n";
 }
+
+bool hasManagedGrant(usbguard::IPCClient& daemon, const Rule& device, const std::string& hash) {
+    const auto grant = Rule::fromString("allow hash \"" + hash + "\" label \"usbshield-managed\"").toString();
+    for (const auto& rule : daemon.listRules()) {
+        if (rule.toString() == grant) return true;
+        if ((rule.getTarget() == Rule::Target::Block || rule.getTarget() == Rule::Target::Reject)
+                && rule.appliesTo(device)) return false;
+    }
+    return false;
+}
+
+void allowAndVerify(const std::string& hash) {
+    using namespace std::chrono_literals;
+    try {
+        if (!usbshield::requestConnected(STDIN_FILENO)) return;
+        usbshield::prepareDaemonConnection();
+        usbguard::IPCClient daemon(true);
+        if (!usbshield::authenticatedDaemonConnection()) throw std::runtime_error("Unauthenticated daemon connection");
+        const auto before = observe(daemon, hash);
+        // The same HASH at multiple ports is ambiguous for in-place activation.
+        if (before.targets.size() != 1) {
+            std::cout << "ALLOW1 UNVERIFIED\n";
+            return;
+        }
+        const auto& [id, target] = *before.targets.begin();
+        const auto decision = target.device.getTarget();
+        if ((decision != Rule::Target::Block && decision != Rule::Target::Allow)
+                || !hasManagedGrant(daemon, target.device, hash)) {
+            std::cout << "ALLOW1 UNVERIFIED\n";
+            return;
+        }
+        target.kernel.assertCurrent();
+        if (!daemon.isConnected() || !usbshield::requestConnected(STDIN_FILENO)) return;
+        if (decision == Rule::Target::Block) daemon.applyDevicePolicy(id, Rule::Target::Allow, false);
+
+        // Enumeration of a storage node may lag USBGuard's successful IPC response.
+        const auto deadline = std::chrono::steady_clock::now() + 2s;
+        do {
+            if (!usbshield::requestConnected(STDIN_FILENO)) return;
+            const auto observed_at = std::chrono::system_clock::now();
+            if (target.kernel.verifiesAllow()) {
+                const auto after = observe(daemon, hash);
+                const auto found = after.targets.find(id);
+                if (after.targets.size() == 1 && found != after.targets.end()
+                        && target.kernel.sameAttachment(found->second.kernel)
+                        && found->second.device.getTarget() == Rule::Target::Allow
+                        && found->second.kernel.verifiesAllow() && daemon.isConnected()) {
+                    const auto epoch_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            observed_at.time_since_epoch()).count();
+                    std::cout << "ALLOW1 CONFIRMED " << id << ' ' << epoch_ms << '\n';
+                    return;
+                }
+                break;
+            }
+            std::this_thread::sleep_for(50ms);
+        } while (std::chrono::steady_clock::now() < deadline);
+    } catch (...) {
+        // Keep raw daemon data and hardware properties out of the socket reply.
+    }
+    std::cout << "ALLOW1 UNVERIFIED\n";
+}
 } // namespace
 
 int main() {
     if (!agentPeer()) return 1;
     try {
-        blockAndVerify(usbshield::readRequest(std::cin));
+        const auto request = usbshield::readRequest(std::cin);
+        if (request.allow) allowAndVerify(request.hash);
+        else blockAndVerify(request.hash);
         return 0;
     } catch (...) {
         return 1;

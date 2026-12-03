@@ -18,7 +18,7 @@ Thứ tự: sau slice `file-activity-desktop`.
 - `.github/workflows/ci.yml`
 - `docs/`, `diagrams/`, `BLUEPRINT.md`, `README.md`
 
-Migration V14 cho bảng lần chép đang chạy được duyệt theo ADR 0005. Không thêm dependency. Không đưa tiến độ vào hàng đợi bền vững hoặc vào heartbeat. Dừng nếu test tải cho thấy cần push từ Central (SSE/WebSocket) thay cho poll.
+Migration V14 cho bảng lần chép đang chạy được Owner duyệt (03/12/2026) theo ADR 0005. Không thêm dependency. Không đưa tiến độ vào hàng đợi bền vững hoặc vào heartbeat. Dừng nếu test tải cho thấy cần push từ Central (SSE/WebSocket) thay cho poll.
 
 ## 3. Thiết kế
 

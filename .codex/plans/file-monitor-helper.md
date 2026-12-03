@@ -6,7 +6,7 @@ Phần đầu của D09 theo [ADR 0005](../../docs/adr/0005-usb-file-activity.md
 
 Quyết định Owner (03/12/2026):
 
-- theo dõi hai chiều, kèm thao tác đọc;
+- theo dõi hai chiều, kèm thao tác đọc và chạy tệp trên USB;
 - chỉ NTFS (`ntfs3`);
 - helper chạy root với `CAP_SYS_ADMIN`, `CAP_DAC_READ_SEARCH` và `CAP_SYS_PTRACE`;
 - hàng đợi 64 MiB hoặc 20.000 bản ghi;
@@ -58,13 +58,13 @@ Dừng và hỏi Owner nếu:
 | Nhóm | Cờ báo cáo | Lý do |
 | --- | --- | --- |
 | USB mục thư mục | `FAN_REPORT_DFID_NAME_TARGET` (gồm `FAN_REPORT_FID` và `FAN_REPORT_TARGET_FID`, kernel ≥ 5.17; Noble 6.8) | `CREATE`/`DELETE`/`MOVED_*` mang cả handle của tệp hoặc thư mục con bị tác động |
-| USB tệp | `FAN_REPORT_DFID_NAME \| FAN_REPORT_FID` | Mỗi sự kiện tệp mang handle của tệp, thư mục cha và tên |
+| USB tệp | `FAN_REPORT_DFID_NAME \| FAN_REPORT_FID` | Mỗi sự kiện tệp mang handle của tệp, thư mục cha và tên. Mask thêm `FAN_OPEN_EXEC` để tách thao tác chạy |
 | Home | `FAN_REPORT_DFID_NAME \| FAN_REPORT_FID` | Lấy dung lượng tệp đích để so với tệp USB |
 
 Một sự kiện có nhiều bản ghi thông tin (`FAN_EVENT_INFO_TYPE_FID`, `DFID_NAME`, và với đổi tên là `OLD_DFID_NAME`/`NEW_DFID_NAME` nếu có). Parser duyệt theo `hdr.len` và bỏ qua loại không biết. Sự kiện của chính helper bị bỏ. Không dùng `FAN_EVENT_ON_CHILD` (không có tác dụng với mark filesystem) và không dùng ignore mark: `FAN_MARK_IGNORE` với `FAN_ONDIR` vẫn bỏ sự kiện của tệp thường, sẽ làm mất `READ`.
 
 - **Nhóm USB mục thư mục:** `FAN_MARK_FILESYSTEM` cho mỗi mount hợp lệ, mask `FAN_CREATE | FAN_DELETE | FAN_MOVED_FROM | FAN_MOVED_TO | FAN_ONDIR`.
-- **Nhóm USB tệp:** `FAN_MARK_FILESYSTEM` cho mỗi mount hợp lệ, mask `FAN_OPEN | FAN_MODIFY | FAN_CLOSE_WRITE | FAN_CLOSE_NOWRITE`, **không** có `FAN_ONDIR`, nên liệt kê thư mục không sinh sự kiện.
+- **Nhóm USB tệp:** `FAN_MARK_FILESYSTEM` cho mỗi mount hợp lệ, mask `FAN_OPEN | FAN_OPEN_EXEC | FAN_MODIFY | FAN_CLOSE_WRITE | FAN_CLOSE_NOWRITE`, **không** có `FAN_ONDIR`, nên liệt kê thư mục không sinh sự kiện.
 - Tràn hàng đợi của một trong hai nhóm USB sinh `GAP` phạm vi `usb`. Tệp tạm được đổi tên ghép giữa hai nhóm theo file handle trong cửa sổ 2 s.
 - **Nhóm home:** chỉ đánh dấu khi có ít nhất một lần chép USB đang `ACTIVE` hoặc một PID có hoạt động USB trong 5 s gần nhất. Gỡ mark 5 s sau khi hết.
   - Mark `FAN_MARK_FILESYSTEM` trên filesystem chứa `/home`, chỉ với `FAN_CLOSE_WRITE`. Sự kiện này dùng cho chiều USB → Máy. Nguồn của chiều Máy → USB lấy từ `/proc/<pid>/fd`, không cần sự kiện home.
@@ -86,6 +86,8 @@ Một sự kiện có nhiều bản ghi thông tin (`FAN_EVENT_INFO_TYPE_FID`, `
   - `/proc/<pid>/fd` để tìm tệp đang mở dưới `/home/<user>` của UID ≥ 1000.
 
   Bảng PID có giới hạn (LRU 4.096).
+- `EXEC` (Chạy trên USB, Owner chọn 03/12/2026): `FAN_OPEN_EXEC` trên tệp USB. Khóa của một lần chạy là (PID, handle của tệp). Kernel gửi `FAN_OPEN` cùng sự kiện; với script có shebang chạy trực tiếp (`./x.sh`), trình thông dịch còn mở lại chính tệp đó trong cùng PID. Mọi `FAN_OPEN` và `FAN_CLOSE_NOWRITE` khác của cùng (PID, handle) trong 60 s, kể cả lần đóng khi tiến trình thoát, được gộp vào `EXEC` đó, không sinh `READ`. Gộp 60 s như đọc. Script chạy qua trình thông dịch (`bash x.sh`, `python3 x.py`) là đọc, nên ghi `READ`. USB mount `noexec` thì kernel từ chối chạy và không có bản ghi `EXEC`.
+- Đích ngoài `/home/<user>` (ví dụ `/tmp`, `/var/tmp`, `/dev/shm`, ổ mạng GVfs, USB khác) không được suy luận (Owner chọn 03/12/2026): chép từ USB ra đó chỉ ghi `READ` với tên tệp, chương trình và người dùng.
 - `HOST_TO_USB`: tiến trình ghi tệp USB. Nguồn là tệp home mà cùng PID đang mở để đọc: `INFERRED` nếu thấy, `UNKNOWN` nếu không.
 - `USB_TO_HOST` cần đủ ba điều kiện:
   - cùng PID đọc tệp USB và có `CLOSE_WRITE` một tệp home trong vòng 5 s;
@@ -119,7 +121,7 @@ Một sự kiện có nhiều bản ghi thông tin (`FAN_EVENT_INFO_TYPE_FID`, `
   Vượt giới hạn thì cắt và đặt `truncated: true`. Agent và Central kiểm lại cùng giới hạn.
 - Các trường:
   - `schema: 1`, `eventId` (UUID), `transferId`, `type` (`START`/`FINISH`/`OP`/`GAP`/`UNSUPPORTED`);
-  - `operation`, `direction`, `evidence`, `state`, `cause`;
+  - `operation`, `direction` (`HOST_TO_USB`/`USB_TO_HOST`/`READ`/`EXEC`/`ON_USB`), `evidence`, `state`, `cause`;
   - `usbPath`, `homePath`, `fileName`, `sizeBytes`, `sourceSizeBytes`;
   - `linuxUsername`, `program`, `exe`, `groupId`, `fileCount`, `occurredAt`;
   - `device {port, vidPid, serial, ambiguous}`.
@@ -206,7 +208,7 @@ Helper đọc tệp trong `agent/`:
 
 0. Kiểm udisks2 theo mục 3. Ghi kết quả. Dừng nếu không đạt.
 1. Lõi helper và test viết trước, chạy bằng `make -C packaging/file-monitor test`. Các ca:
-   - phân loại bốn hướng; mở tệp thường trên USB vẫn sinh sự kiện, liệt kê thư mục thì không;
+   - phân loại năm hướng (gồm `EXEC` không sinh thêm `READ`, kể cả chuỗi sự kiện của script shebang chạy trực tiếp và lần đóng khi tiến trình thoát); mở tệp thường trên USB vẫn sinh sự kiện, liệt kê thư mục thì không;
    - parser đọc sự kiện có bố cục như sự kiện thật (`FID` + `DFID_NAME`, target FID với `MOVED_*`, nhiều bản ghi thông tin, loại không biết);
    - ghép PID và bỏ hoạt động home không ghép được;
    - ghép `USB_TO_HOST` theo tên/dung lượng và loại thư mục ẩn;
@@ -226,7 +228,7 @@ Helper đọc tệp trong `agent/`:
    - tạo user `usbshield` và chạy `systemd-tmpfiles --create` với tệp tmpfiles của gói trước khi start helper;
    - ghi `agent/enabled` = `1` với chủ `usbshield` trước khi thao tác (chưa có cờ thì helper không thu);
    - ghi `x.tmp` rồi đổi tên thành `x`: đúng một bản ghi tên `x`;
-   - chép tệp hai chiều, đọc, đổi tên, xóa; kiểm có ít nhất một bản ghi `READ` và một `HOST_TO_USB`;
+   - chép tệp hai chiều, đọc, đổi tên, xóa, chạy một tệp thực thi và `./x.sh` có shebang trên USB (nếu mount test không `noexec`); kiểm có ít nhất một bản ghi `READ`, một `HOST_TO_USB`, và mỗi lần chạy đúng một `EXEC` không kèm `READ`;
    - đếm sự kiện nhóm home khi `cp` tệp lớn trong home;
    - mount sau khi service đã chạy, để kiểm mount propagation;
    - `umount` thành công khi helper đang chạy.

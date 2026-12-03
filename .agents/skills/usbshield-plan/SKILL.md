@@ -14,6 +14,6 @@ Create `.codex/plans/<slice>.md` with these sections:
 5. **Kiểm chứng tự động.** Exact commands that CI or Codex runs and expected outcomes.
 6. **Nghiệm thu native.** Cases to append to the [lab acceptance guide](../../../docs/LAB_ACCEPTANCE_GUIDE.md) for the consolidated run by the native tester. Mark them NOT EXECUTED in the slice.
 7. **Tài liệu.** Guides, API contract and diagrams to update with the code.
-8. **Bàn giao.** Stage the full candidate including `git rm` of this plan, write `.codex/handoff/<slice>-candidate.md` and wait for Claude review.
+8. **Bàn giao.** Stage the full candidate including `git rm` of this plan, run the gate, have Codex's reviewer subagents accept that fingerprint ([implement skill](../usbshield-implement/SKILL.md) step 7), write `.codex/handoff/<slice>-candidate.md` and wait for Claude review.
 
 Ask the Owner when a decision is missing instead of choosing silently. Review the plan with a read-only subagent, then commit and push it before Codex starts. While Codex holds a candidate, Claude does not edit tracked files. A correction to the plan goes into a **Plan amendment** section of `.codex/handoff/<slice>-review.md`, which Codex treats as part of the plan. When Codex asks before staging a candidate, the review file carries only the amendment and does not count as a review round. A change that needs a new Owner decision stops the slice.

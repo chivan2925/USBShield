@@ -36,13 +36,15 @@ Không đổi Server, Agent, helper hoặc schema. Dừng nếu cần route ho�
   - danh sách tệp con của dòng gộp.
 - Tên có `Lossy` hiện kèm nhãn "Tên chứa byte không hợp lệ".
 
+**Nhãn hướng** tiếng Việt: Máy → USB, USB → Máy, Đọc trên USB, Chạy trên USB, Trên USB. Bộ lọc Hướng có đủ năm giá trị.
+
 **Nhãn trạng thái** tiếng Việt: Đang chép, Đã xong, Không đầy đủ, Bị gián đoạn · Thu hồi quyền, Bị gián đoạn · Đã rút USB, Không rõ.
 
 - Phân biệt bằng chữ, không chỉ bằng màu.
 - Dòng **Đã xong** có ghi chú ngắn ngay trên dòng (tooltip, và một dòng phụ trong chi tiết): "Chương trình đã ghi xong. Tháo USB an toàn để chắc dữ liệu đã lưu."
 - USB nhân bản (`ambiguous`) hiện "Không xác định USB".
 
-**Công tắc Theo dõi tệp.** Nằm trong chi tiết máy trạm, đọc giá trị từ `fileMonitorEnabled` của response máy trạm, có hộp thoại lý do và `expectedRevision` giống Allow/Revoke. Lỗi revision cũ hiện thông báo tải lại. Khi `fileMonitorReported` khác giá trị đã đặt, hiện dòng phụ "Máy trạm chưa áp dụng" (hoặc "Không áp dụng được trên máy trạm" với `UNAVAILABLE`) bằng chữ, theo mẫu trạng thái hiện có.
+**Điều khiển Theo dõi tệp.** Nằm trong chi tiết máy trạm, đọc giá trị từ `fileMonitorEnabled` của response máy trạm. Dựng bằng nút và hộp thoại lý do có sẵn của Allow/Revoke (nút "Tắt theo dõi tệp"/"Bật theo dõi tệp" kèm dòng trạng thái), không thêm thành phần công tắc mới. Gửi kèm `expectedRevision` giống Allow/Revoke. Lỗi revision cũ hiện thông báo tải lại. Khi `fileMonitorReported` khác giá trị đã đặt, hiện dòng phụ "Agent chưa nhận thay đổi" (hoặc "Agent không ghi được cờ cho helper" với `UNAVAILABLE`) bằng chữ, theo mẫu trạng thái hiện có. Không ghi "đã áp dụng": `ON` chỉ chứng minh Agent đã ghi tệp cờ, không chứng minh helper đang chạy.
 
 **Nhật ký quản trị.** Thêm nhãn tiếng Việt cho `FILE_MONITOR_ENABLED` ("Bật theo dõi tệp") và `FILE_MONITOR_DISABLED` ("Tắt theo dõi tệp"). `auditDetail` chỉ hiện các trường revision đã ACK và enforcement với dòng `POLICY_*`; dòng `FILE_MONITOR_*` hiện máy trạm, lý do và revision.
 
@@ -75,7 +77,8 @@ Viết lại E21 trong LAB guide thành các bước cụ thể, gộp các ca c
   - `systemctl is-active usbshield-file-monitor` ra `active`.
 - Các thao tác cơ bản:
   - Chép bằng GNOME Files và `cp`, theo cả hai chiều Máy → USB và USB → Máy: một tệp lớn (≥ 1 GB) và một thư mục 50 tệp.
-  - Đọc, đổi tên, xóa, tạo thư mục trên USB.
+  - Đọc, đổi tên, xóa, tạo thư mục trên USB. Chạy một script bằng `bash` (ghi Đọc) và một tệp thực thi trên USB nếu mount cho phép (ghi Chạy).
+  - Chép từ USB vào `/tmp`: chỉ có dòng Đọc trên USB.
   - Mỗi thao tác hiện đúng một lần, với hướng, tên, dung lượng và mức bằng chứng.
 - Ngắt giữa chừng:
   - Thu hồi khi đang chép tệp lớn, cả vào USB và ra máy → **Bị gián đoạn · Thu hồi quyền**.

@@ -22,7 +22,7 @@ Thứ tự: sau slice `file-monitor-helper`.
 - `packaging/file-monitor/README.md`: chỉ khi cần làm rõ hợp đồng, ghi lý do. Không đổi định dạng mà helper đã commit không đọc được.
 - `docs/API.md`, `docs/ARCHITECTURE.md`, `admin-server/ops/POSTGRES_FLYWAY_BASELINE.md`
 
-Migration V13 được duyệt theo ADR 0005, gồm đổi ràng buộc `chk_audit_policy_fields` ở mục 3. Không thêm dependency. Dừng nếu:
+Migration V13 được Owner duyệt (03/12/2026) theo ADR 0005, gồm đổi ràng buộc `chk_audit_policy_fields` ở mục 3. Không thêm dependency. Dừng nếu:
 
 - cần đổi chuỗi canonical `usbshield-rules-v2`;
 - cần đổi wire contract hiện có ngoài các trường thêm ở mục 3.
@@ -52,7 +52,7 @@ Migration V13 được duyệt theo ADR 0005, gồm đổi ràng buộc `chk_aud
 
 - Giới hạn lô:
   - lô tối đa 200 bản ghi và dưới 512 KiB;
-  - kiểm `schema`, enum và giới hạn độ dài theo README.
+  - kiểm `schema`, enum và giới hạn độ dài theo README. Hướng gồm `HOST_TO_USB`, `USB_TO_HOST`, `READ`, `EXEC`, `ON_USB`.
 - Chống trùng cho từng bản ghi:
   - Tính digest, rồi `INSERT ... ON CONFLICT DO NOTHING` vào bảng receipts.
   - Đã có cùng digest → `DUPLICATE`.
@@ -88,7 +88,7 @@ Migration V13 được duyệt theo ADR 0005, gồm đổi ràng buộc `chk_aud
 
 **Retention.**
 
-- admin-server chưa có `@EnableScheduling`. Thêm bằng một lớp cấu hình riêng.
+- Dùng lại lớp cấu hình `@EnableScheduling` mà slice `cleanup-hardening` đã thêm.
 - Job `@Scheduled` chạy hằng ngày:
   - xóa bản ghi nhận trước 30 ngày;
   - xóa bản ghi cũ nhất vượt 200.000 mỗi workspace;

@@ -10,7 +10,7 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
 
 1. **Phạm vi thiết bị.** Chỉ USB lưu trữ đã được Allow, mount bằng driver kernel `ntfs3` trên Ubuntu 24.04 amd64. Filesystem khác hoặc NTFS qua FUSE (`ntfs-3g`) được báo `UNSUPPORTED_FILESYSTEM` và không thu dữ liệu.
 2. **Cơ chế.** Một helper C++ chạy root dưới unit `usbshield-file-monitor.service`, tách khỏi Agent, dùng fanotify chế độ FID (`FAN_REPORT_DFID_NAME`):
-   - Đánh dấu filesystem của mỗi mount USB hợp lệ cho tạo, xóa, đổi tên/di chuyển, mở, sửa (`FAN_MODIFY`, chỉ để biết tệp đang ghi), đọc xong (`CLOSE_NOWRITE`) và ghi xong (`CLOSE_WRITE`).
+   - Đánh dấu filesystem của mỗi mount USB hợp lệ cho tạo, xóa, đổi tên/di chuyển, mở, chạy (`FAN_OPEN_EXEC`), sửa (`FAN_MODIFY`, chỉ để biết tệp đang ghi), đọc xong (`CLOSE_NOWRITE`) và ghi xong (`CLOSE_WRITE`). Sự kiện mang handle của chính tệp (`FAN_REPORT_FID`), không chỉ thư mục cha.
    - Một nhóm fanotify riêng đánh dấu filesystem chứa `/home` cho `CLOSE_WRITE`, chỉ trong lúc có lần chép USB đang chạy, và gỡ sau khoảng 5 giây khi hết. Hàng đợi kernel của nhóm này tràn thì chỉ mất suy luận USB → Máy, không mất sự kiện USB. Helper lọc theo PID trước khi resolve tên, chỉ giữ sự kiện trong thư mục home của tài khoản người dùng thật (UID ≥ 1000) và ghép được với hoạt động USB của cùng tiến trình. Hoạt động home không ghép được bị bỏ, không lưu.
    - Khi một tiến trình bắt đầu ghi hoặc đọc tệp USB, helper đọc `/proc/<pid>/fd` và `fdinfo` của tiến trình đó để tìm tệp nguồn hoặc tệp đích đang mở trong home, lấy dung lượng và vị trí ghi, cùng `comm` và đường dẫn `exe`. Việc này cần `CAP_SYS_PTRACE` (Owner duyệt 03/12/2026). Helper chỉ đọc danh sách tệp đang mở và metadata, không đọc nội dung.
    - Helper không giữ fd nào trên USB giữa hai lần đo, để **Tháo USB an toàn** không bị chặn.
@@ -21,7 +21,8 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
    | --- | --- | --- |
    | Ghi tệp trên USB, kèm tệp nguồn trong home nếu ghép được | `HOST_TO_USB` (Máy → USB) | `OBSERVED` cho tệp đích; nguồn `INFERRED` hoặc `UNKNOWN` |
    | Đọc tệp USB và cùng tiến trình ghi xong một tệp trong home trong 5 giây, trùng tên hoặc trùng dung lượng, không nằm trong thư mục ẩn của home | `USB_TO_HOST` (USB → Máy) | `INFERRED` |
-   | Đọc tệp USB không thấy đích | `READ` (Đọc trên USB) | `OBSERVED` |
+   | Đọc tệp USB không thấy đích trong home | `READ` (Đọc trên USB) | `OBSERVED` |
+   | Chạy tệp thực thi trên USB (Owner chọn 03/12/2026) | `EXEC` (Chạy trên USB) | `OBSERVED` |
    | Tạo thư mục, xóa, đổi tên, di chuyển trong USB | `ON_USB` | `OBSERVED` |
 
    Mỗi bản ghi có tên tệp, đường dẫn tương đối trong USB, đường dẫn trong home khi có, dung lượng, thời điểm, tài khoản Linux, tên chương trình và HASH USB. Sao chép thư mục được gộp thành một dòng có số tệp và tổng dung lượng, giữ chi tiết từng tệp. Đọc lặp lại cùng tệp bởi cùng tiến trình trong 60 giây được gộp làm một. Ghi ra tệp tạm rồi đổi tên được gộp thành một dòng theo tên cuối.
@@ -47,6 +48,10 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
 9. **Hiển thị.** Desktop có trang **Hoạt động tệp** (Owner chọn 03/12/2026) với tìm kiếm, lọc theo máy trạm, USB, hướng, trạng thái và khoảng ngày, 15 dòng mỗi trang. Dòng đang chạy có thanh tiến độ và số byte, đổi thành trạng thái cuối khi xong. Khi biết dung lượng nguồn thì hiện phần trăm, không thì hiện số byte và tốc độ. Desktop chỉ tự tải lại khoảng 2 giây một lần khi trang đang mở và cửa sổ đang được chọn. Dòng gộp mở được chi tiết từng tệp. Trang **Sự kiện USB** giữ nguyên.
 
 ## Hệ quả
+
+- Phạm vi suy luận là `/home/<user>` (Owner chọn 03/12/2026): máy Ubuntu ở trường học hay bệnh viện thường chỉ cho người dùng ghi trong home. Người dùng vẫn ghi được ở `/tmp`, `/var/tmp`, `/dev/shm`, ổ mạng GVfs hoặc USB khác. Chép từ USB ra những nơi đó vẫn có bản ghi Đọc trên USB, chỉ thiếu nơi đích.
+- Home đặt trên máy chủ mạng (NFS, thường gặp khi dùng tài khoản tập trung) có thể không theo dõi được bằng fanotify. Khi đó mất suy luận USB → Máy; bản ghi trên USB không đổi. Nghiệm thu dùng home trên ổ cục bộ.
+- Script chạy qua trình thông dịch được ghi là Đọc. USB mount `noexec` không có bản ghi Chạy vì kernel từ chối chạy.
 
 - Hướng `USB_TO_HOST` và đường dẫn nguồn của `HOST_TO_USB` là suy luận. Chúng có thể thiếu khi ứng dụng chép qua tiến trình khác (ví dụ dịch vụ GVfs), khi tệp nhỏ đóng quá nhanh, khi ghi qua `mmap` hoặc khi hàng đợi kernel tràn. Giao diện phải phân biệt `OBSERVED`, `INFERRED` và `UNKNOWN`.
 - `FAN_MODIFY` sinh một sự kiện cho mỗi lần ghi. Helper chỉ dùng nó để biết tệp nào đang ghi, rồi đo dung lượng bằng `fstat` tối đa mỗi giây cho tập tệp đang chạy có giới hạn.

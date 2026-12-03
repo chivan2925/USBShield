@@ -27,7 +27,7 @@
 - Giữ behavior cũ khi refactor và kiểm tra qua entry point thực.
 - Khi viết hoặc refactor code, áp dụng skill `usbshield-implement`.
 - Khi đổi giao diện JavaFX, áp dụng skill `usbshield-design` và đọc `admin-desktop/DESIGN.md`.
-- Owner (03/12/2026): giữ nguyên khung, bố cục và phong cách giao diện hiện có. Trang mới dùng cùng khung và phong cách. Chỉ được đổi số cột và nội dung từng cột.
+- Owner (03/12/2026): giữ nguyên khung, bố cục và phong cách giao diện hiện có. Trang mới dùng cùng khung và phong cách. Chỉ được đổi số cột và nội dung từng cột, và chỉ sửa giao diện khi tính năng hoặc lỗi cần.
 - Policy owner là Server. Agent reconcile snapshot và báo version/health.
 - ACK của rules và actual block trên thiết bị đang cắm cần chứng cứ riêng.
 - Workspace, endpoint và quyền lấy từ identity phía Server.
@@ -60,7 +60,7 @@
 - Phân biệt PASS, FAIL, SKIP, NOT EXECUTED, UNSUPPORTED và CONFIGURED_NOT_VERIFIED.
 - Owner đã hoãn mọi gate native đến nghiệm thu tổng. Ghi NOT EXECUTED và bổ sung ca vào hướng dẫn nghiệm thu.
 - Sau khi implement và test, stage candidate (bao gồm file mới) và chạy gate trong harness.
-- Slice của Codex: trước khi giao Claude, Codex gọi subagent reviewer read-only (`.codex/agents/`, chọn vai trò theo delta) review đúng candidate đã stage, sửa findings, test lại và cho review lại delta, tối đa ba vòng nội bộ. Candidate giao Claude phải đúng fingerprint đã được reviewer của Codex chấp nhận. Sau đó Claude là reviewer độc lập, tối đa ba vòng riêng. Delta sửa theo finding của Claude đi thẳng về Claude re-review.
+- Slice của Codex: trước khi giao Claude, Codex gọi subagent reviewer read-only (`.codex/agents/`, chọn vai trò theo delta) review đúng candidate đã stage, sửa findings, test lại và cho review lại delta, tối đa ba vòng nội bộ. Ở vòng đầu của Claude, candidate phải đúng fingerprint đã được reviewer của Codex chấp nhận; từ vòng hai, fingerprint mới phải khớp bản vòng trước cộng delta ghi trong candidate file. Sau đó Claude là reviewer độc lập, tối đa ba vòng riêng. Delta sửa theo finding của Claude đi thẳng về Claude re-review.
 - Slice của Claude: Claude gọi subagent read-only theo mục 14.4.
 - Review code/test theo SOLID, Design Patterns, Clean Architecture và Clean Code khi có tác động cụ thể.
 - Gửi baseline, fingerprint, exact diff, acceptance, test evidence và giới hạn quyền.

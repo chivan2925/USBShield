@@ -6,7 +6,7 @@ Owner yêu cầu (03/12/2026) hệ thống chạy ổn với 100 Agent Ubuntu c�
 
 Thứ tự: sau slice `audit-names`.
 
-**Cần Owner duyệt plan này** vì có migration V12 (bảng projection trạng thái USB và index). Không xóa hay rút gọn `usb_events`; retention sự kiện USB là quyết định riêng chưa có.
+Owner đã duyệt migration V12 (03/12/2026). Slice này không xóa `usb_events`; retention sự kiện USB nằm ở slice `cleanup-hardening` (Owner chọn 30 ngày hoặc 200.000 bản ghi mỗi workspace, 03/12/2026).
 
 ## 2. Scope
 
@@ -40,7 +40,7 @@ Không thêm runtime dependency. Test tải chỉ dùng thư viện đã có tro
 **Trạng thái USB hiện tại** (`AdminScalabilityController.java:52-73`, truy vấn `LATEST` quét mọi `usb_events` của workspace bằng `ROW_NUMBER`):
 
 - Migration `V12__usb_device_states.sql`: bảng `usb_device_states` khóa `(workspace_id, endpoint_id, identity_key)`, các cột cần cho trang USB và tổng quan (`usb_device_id`, `event_type`, `decision`, `occurred_at`, `ingest_order`, `event_hostname` = hostname ghi trong sự kiện), FK ghép tới `endpoints` và `usb_devices` theo workspace. Không lưu tên máy đã tính: truy vấn cũ dùng `COALESCE(e.hostname, ep.hostname)` (`AdminScalabilityController.java:54`) mà `ep.hostname` đổi theo thời gian, nên lúc đọc vẫn JOIN `endpoints` và tính như cũ. Backfill từ đúng truy vấn `LATEST` hiện tại. Index `(workspace_id, occurred_at DESC)`.
-- Cùng migration: index `usb_events(workspace_id, endpoint_id, usb_device_id)` cho điều kiện Allow (`EndpointPolicyService.java:64`).
+- Cùng migration: index `usb_events(workspace_id, endpoint_id, usb_device_id)` cho điều kiện Allow (`EndpointPolicyService.java:64`), và index `usb_events(workspace_id, received_at, ingest_order)` cho job retention của slice `cleanup-hardening`.
 - `AgentEventController` upsert projection trong cùng giao dịch, dưới khóa endpoint đã có, chỉ khi sự kiện mới hơn theo `(occurred_at, ingest_order)` và loại sự kiện tham gia phép chiếu (giữ đúng bộ lọc của `LATEST`).
 - `/device-states` và `/dashboard/summary` đọc projection. Kết quả phải giống hệt truy vấn cũ: test so sánh hai cách trên cùng dữ liệu.
 - `identity_key` dùng đúng biểu thức `IDENTITY` hiện có, đặt ở một chỗ dùng chung.

@@ -23,8 +23,6 @@ R1 dùng `Install-USBShield.cmd` gọi script PowerShell trong gói ZIP. `jpacka
 
 ## Gate phát hành và phần còn mở
 
-Launcher P2 nằm trong một gói Windows cùng API JAR, JavaFX app image và Java runtime. Desktop dùng IP SAN `127.0.0.1` để kết nối trực tiếp đến listener loopback, Nginx dùng DNS SAN riêng cho Agent LAN. Cách này bỏ DNS khỏi đường xác thực Desktop. Gói tích hợp provision PKI lab, PostgreSQL và cấu hình các Windows service. [Hướng dẫn IT](../IT_SETUP_GUIDE.md)
+Gói R1 chứa API JAR, JavaFX app image, Java runtime, PostgreSQL riêng và Nginx. Bộ cài tạo CA lab và chứng chỉ server trên chính máy Central, với DNS SAN `usbshield.lab` cùng IP SAN `127.0.0.1`. Desktop kết nối trực tiếp listener loopback bằng IP SAN, nên DNS không nằm trên đường xác thực Desktop. Dịch vụ dùng LocalService cùng ACL theo Service SID. Installer kiểm checksum payload và giữ dữ liệu bảo vệ nếu setup dừng giữa chừng. [Hướng dẫn IT](../IT_SETUP_GUIDE.md)
 
-Kiểm parity API/Desktop qua LAN khi ngắt Internet. Kiểm cài sạch, restart, quyền service, TLS và khôi phục lỗi trên Windows. Chạy kiểm thử lifecycle của Agent .deb riêng trên Ubuntu. E04, E12 và E17 tiếp tục áp dụng cho mục tiêu phát hành. Trước khi phân phối rộng, hoàn thiện và kiểm nâng cấp/gỡ Windows, ký gói và quy tắc rollback.
-
-Bộ cài candidate tạo PostgreSQL riêng, cấu hình Nginx và CA lab có DNS SAN `usbshield.lab` cùng IP SAN `127.0.0.1`. Dịch vụ dùng LocalService cùng ACL theo Service SID. Installer kiểm checksum payload và giữ lại dữ liệu bảo vệ nếu setup dừng giữa chừng. Cài sạch dùng [Install-USBShield.cmd](../../packaging/windows/Install-USBShield.cmd). Cần đóng gate lifecycle và ký gói trước khi phát hành rộng.
+E04, E12 và E17 kiểm phần native của R1 trong [nghiệm thu tổng](../LAB_ACCEPTANCE_GUIDE.md). Trước khi phân phối rộng cần thêm nâng cấp và gỡ trên Windows, ký gói và quy tắc rollback.

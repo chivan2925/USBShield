@@ -1,15 +1,44 @@
-# USBShield PostgreSQL and Flyway
+# PostgreSQL và Flyway của Central
 
-For P1, use a fresh PostgreSQL database. V3 refuses to migrate a V1/V2 schema containing endpoint, device, event or whitelist rows. Keep the existing database and verified backup until the ownership mapping and cutover are approved. The historical V1/V2 adoption procedure below requires an artifact built from the V1/V2 code.
+Central chạy Flyway V1–V11 khi khởi động rồi để Hibernate kiểm schema. Luôn giữ `spring.flyway.baseline-on-migrate=false` và `spring.jpa.hibernate.ddl-auto=validate`. Cách chuẩn bị DB test nằm trong [hướng dẫn phát triển](../../docs/DEVELOPER_GUIDE.md#build-và-test-từ-repo-root).
 
-## Historical V1/V2 adoption
+## DB mới
 
-This historical procedure applies only to an unversioned application database formerly maintained with Hibernate `ddl-auto=update`. Its one-time baseline command requires a V1/V2-era JAR. Use the current startup path below for an empty or versioned database.
+Bộ cài Windows tạo PostgreSQL riêng và chạy V1–V11 trên DB rỗng. Các migration:
 
-## Safety requirements
+| Migration | Nội dung |
+| --- | --- |
+| V1–V2 | Bảng gốc, session Admin và health USBGuard |
+| V3 | Workspace, enrollment theo slot, khóa ngoại ghép theo workspace |
+| V4–V6 | Revoke obligation, cửa sổ quan sát, receipt thực thi và audit policy |
+| V7, V10 | V7 là pilot theo dõi tệp đã bỏ. V10 xóa bảng và dữ liệu của V7. V7 vẫn nằm trong lịch sử để Flyway xác thực bản đã cài |
+| V8 | Biên nhận thao tác policy theo `operationId` |
+| V9 | `outcome` của thao tác Admin. Audit cũ nhận `SUCCEEDED` |
+| V11 | Liên kết sự kiện `POLICY_REVOKE_APPLIED` do ACK tạo với obligation Revoke, kèm ràng buộc duy nhất |
 
-1. Stop every Admin Server process connected to this application database. Take a **verified, restorable backup** of both database structure and data first. Apply this procedure only to the verified application database.
-2. Open the **application** PostgreSQL database in IntelliJ Database. Run this **read-only** preflight query and verify the output:
+## Nâng cấp DB đã có lên V11
+
+Bộ cài Windows chỉ hỗ trợ cài mới. Nâng cấp DB cần kế hoạch bảo trì và rollback riêng:
+
+1. Dừng mọi tiến trình Central đang ghi. Xác minh đúng DB và tạo bản sao lưu đã thử khôi phục.
+2. Diễn tập trên bản sao cô lập. Kiểm lịch sử Flyway và số bản ghi workspace, endpoint, sự kiện và audit trước và sau.
+3. V10 xóa dữ liệu pilot theo dõi tệp. V11 giữ sự kiện cũ và thêm liên kết có thể rỗng.
+4. Nếu Flyway báo dòng không hợp lệ, xử lý ràng buộc được báo rồi chạy lại. Không ép baseline.
+
+[Quy trình bảo trì](../../docs/DEVELOPER_GUIDE.md#bảo-trì-và-chẩn-đoán)
+
+## Lịch sử
+
+Các mục dưới chỉ dùng khi gặp DB được tạo trước các migration tương ứng.
+
+**V5 → V6.** V6 giữ dữ liệu hợp lệ và kiểm policy version, quan hệ Revoke và receipt thực thi khi migrate. Dùng writer hỗ trợ V6 để thay đổi policy và audit nằm trong cùng giao dịch. Audit tạo trước V6 không có tên tài khoản đã lưu.
+
+**V3 → V4.** Sau khi chạy bản V4, chỉ dùng bản Central giữ whitelist và Revoke obligation cùng nhau. Writer trước V4 có thể bật HASH mà obligation vẫn còn, và Agent sẽ từ chối snapshot mâu thuẫn đó. Với báo cáo thực thi, triển khai Central hỗ trợ V5 trước Agent báo cáo. Khi rollback, chỉ dùng bản hỗ trợ V4, và bản hỗ trợ hợp đồng báo cáo V5 nếu fleet dựa vào kết quả thực thi. Bản rollback phải tiếp tục trả policy Revoke contract v1 cho Agent đã lưu contract đó.
+
+**V1/V2 trên DB chưa có Flyway.** Chỉ áp dụng cho DB cũ được Hibernate `ddl-auto=update` tạo. V3 từ chối migrate schema V1/V2 đã có dữ liệu endpoint, thiết bị, sự kiện hoặc whitelist, nên cần quyết định ánh xạ workspace trước. Bước baseline cần JAR build từ commit `e8cb0bb804204990256184ef3281be862b73cd84`, commit cuối có migration dừng ở V2.
+
+1. Dừng mọi Admin Server nối vào DB. Sao lưu cả cấu trúc và dữ liệu, xác minh bản sao khôi phục được.
+2. Chạy truy vấn chỉ đọc trên DB ứng dụng:
 
    ```sql
    SELECT current_database() AS db, current_schema() AS schema,
@@ -22,9 +51,8 @@ This historical procedure applies only to an unversioned application database fo
      to_regclass('public.flyway_schema_history') AS existing_flyway_history;
    ```
 
-   Continue only if `db=usbshield`, `schema=public`, `expected_app_tables=5`, `total_public_tables=5`, and `existing_flyway_history` is NULL. If any is different, stop and review the schema: do **not** force baseline.
-3. Build the historical Admin Server JAR whose migration set stops at V2. Set `USBSHIELD_DB_USERNAME`, `USBSHIELD_DB_PASSWORD`, `USBSHIELD_DB_HOST`, `USBSHIELD_DB_PORT`, and `USBSHIELD_DB_NAME=usbshield` for the application database. Keep its credentials out of command-line arguments and Git.
-4. Run the following **one-time** command from the repository root (PowerShell):
+   Chỉ tiếp tục khi `db=usbshield`, `schema=public`, `expected_app_tables=5`, `total_public_tables=5` và `existing_flyway_history` là NULL. Khác đi thì dừng và rà schema, không ép baseline.
+3. Đặt `USBSHIELD_DB_USERNAME`, `USBSHIELD_DB_PASSWORD`, `USBSHIELD_DB_HOST`, `USBSHIELD_DB_PORT` và `USBSHIELD_DB_NAME=usbshield` trong môi trường của tiến trình, không đưa vào tham số dòng lệnh hay Git. Chạy một lần từ thư mục repo của commit trên:
 
    ```powershell
    java -jar admin-server/target/usbshield-admin-server.jar `
@@ -34,39 +62,5 @@ This historical procedure applies only to an unversioned application database fo
      --spring.jpa.hibernate.ddl-auto=validate
    ```
 
-   This explicitly marks V1 as the existing baseline, applies V2 to add any missing Phase 1 columns, and makes Hibernate validate the resulting schema. **Do not persist** `baseline-on-migrate=true` in any YML/environment variable. No destructive SQL is expected from these migrations. The command may require restarting/terminating the no-web Java process after it finishes its log messages.
-5. Verify migration history in the **application** database:
-
-   ```sql
-   SELECT installed_rank, version, description, type, success
-   FROM public.flyway_schema_history ORDER BY installed_rank;
-   ```
-
-   Expected: successful V1 `BASELINE` and V2 `SQL` (or equivalent history descriptions depending on Flyway version). Verify the Admin Server starts normally afterward **without** baseline-on-migrate and keeps the existing endpoints, users, devices, events and whitelist records.
-
-## Fresh database
-
-On a fresh PostgreSQL database, the current Central runs Flyway V1–V11, then Hibernate validates the schema. V1–V6 establish tables, identity, workspace boundaries, observation windows, Revoke obligations and policy audit. V8 adds policy command receipts, V9 adds Admin action outcomes, and V11 associates each confirmed Revoke event with its obligation. The historical V7 migration remains for Flyway validation and V10 drops its tables. Keep `spring.flyway.baseline-on-migrate=false` and `spring.jpa.hibernate.ddl-auto=validate`.
-
-## Upgrade to the current V11 schema
-
-Stop older Central writers. Verify the configured database and take a restorable backup before applying pending migrations. V10 drops the retired pilot tables and their data. V11 keeps existing USB events and adds a nullable link with a uniqueness constraint for future Revoke confirmations. Rehearse the upgrade on an isolated copy and check history and the retained workspace, endpoint, event and audit data. The Windows installer supports fresh installation. A database upgrade needs its own maintenance and rollback plan. [Developer guide](../../docs/DEVELOPER_GUIDE.md#bảo-trì-và-chẩn-đoán)
-
-## Upgrade an existing V5 database to V6
-
-Back up the database and stop earlier Central writers before deploying V6. V6 preserves valid data and validates existing policy versions, Revoke relationships and enforcement receipts during migration. If Flyway reports invalid rows, inspect and resolve the reported constraint before retrying. Use a V6-capable writer to keep policy mutations and audit history in one transaction. Historic audit rows created before V6 have no stored username snapshot.
-
-## Upgrade an existing V3 database to V4
-
-Back up the V3 database and stop all pre-V4 Central processes before starting the V4 build. From that point, run only Central builds that maintain the V4 whitelist and Revoke obligation together. Select a V4-compatible build for rollback and preserve the Revoke v1 policy response for Agents that have already saved that contract. A pre-V4 writer can enable a HASH while leaving its Revoke obligation active. The Agent rejects the resulting contradictory policy snapshot.
-
-For enforcement reporting, deploy a V5-capable Central before the reporting Agent. Use a build that supports the V5 report contract for rollback when the fleet relies on enforcement results.
-
-## Why V1 + V2
-
-Some installations were started after Phase 1 (new columns already present), others were not. V2 uses guarded `ADD COLUMN IF NOT EXISTS` and backfills missing `credential_version` to zero; it handles both cases. Flyway doesn't infer or repair arbitrary schema drift; Hibernate `validate` is a separate runtime compatibility check. Always back up before changing an existing database.
-
-## Test databases
-
-- Java integration tests: `usbshield_test`, role `usbshield_test`, random schema `usbshield_it_*` **per test class**, cleaned at the end of that class.
-- The test role needs `CREATE` on the dedicated test database. Tests verify database and role. If a test process is terminated abruptly, verify ownership and process status before removing a leftover test schema.
+   Lệnh đánh dấu V1 là baseline, chạy V2 để thêm cột còn thiếu bằng `ADD COLUMN IF NOT EXISTS` và gán `credential_version` thiếu bằng 0, rồi để Hibernate kiểm schema. Không lưu `baseline-on-migrate=true` vào cấu hình. Có thể phải dừng tiến trình non-web sau khi log kết thúc.
+4. Kiểm lịch sử bằng `SELECT installed_rank, version, description, type, success FROM public.flyway_schema_history ORDER BY installed_rank;`. Kết quả cần V1 `BASELINE` và V2 `SQL` thành công. Admin Server phải khởi động bình thường không cần baseline và giữ nguyên dữ liệu.

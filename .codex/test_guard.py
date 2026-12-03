@@ -18,7 +18,8 @@ class GuardTest(TestCase):
         for command in ("git status --short", "git fetch origin", "Get-Content .env.example",
                         "git merge-base --is-ancestor HEAD origin/vinhkhang",
                         "git commit", "git commit -m test",
-                        "git commit -m 'chore: update docs'", "git push origin vinhkhang"):
+                        "git commit -m 'chore: update docs'", "git push origin vinhkhang",
+                        "git commit -m 'docs: sync guide' -m 'Co-Authored-By: Agent <noreply@example.invalid>'"):
             with self.subTest(command=command):
                 self.assertIsNone(inspect_command(command, ".", lambda _: True))
 
@@ -34,6 +35,16 @@ class GuardTest(TestCase):
             "Remove-Item -LiteralPath docs -Recurse", "rm -rf docs", "gh pr create",
             "Get-Content .env", "type config/.env.e2e.local", "git add server.key",
             "Get-Content .env.example,.env", "cat .env.example .env",
+            "git commit -m 'x' -m 'y'; git push origin main", "git commit -m \"a <b>\"",
+            "git commit -m 'x' --amend",
+            # Bash: \" does not close a double-quoted string, so --amend would be a flag.
+            'git commit -m "a\\" -m " --amend -m\\"', 'git commit -m "a\\" -m " -a -m\\"',
+            # PowerShell treats curly quotes as quotes.
+            "git commit -m 'a\u2019 --amend \u2018b'", "git commit -m 'a\u2019 >C:\\x\\y.txt \u2018b'",
+            "git commit -m 'a\u2019 (Stop-Process -Name java) \u2018b'",
+            "git commit -m \"a\u201d --amend \u201cb\"",
+            "Remove-Item docs -r", "ri docs -Rec", "del docs -Recurse", "rd /s /q docs",
+            "rmdir /s docs", "head .env", "tail -n 5 config/.env.local", "grep TOKEN .env",
         ):
             with self.subTest(command=command):
                 self.assertIsNotNone(inspect_command(command, ".", lambda _: True))
@@ -71,6 +82,29 @@ class GuardTest(TestCase):
         output = subprocess.run([sys.executable, "-B", str(ROOT / "guard.py")],
                                 input=json.dumps(payload), capture_output=True, check=True, text=True)
         self.assertEqual(json.loads(output.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_claude_shell_tools_are_inspected(self):
+        for tool in ("Bash", "PowerShell"):
+            payload = {"hook_event_name": "PreToolUse", "tool_name": tool, "cwd": ".",
+                       "tool_input": {"command": "Remove-Item -LiteralPath docs -Recurse"}}
+            with self.subTest(tool=tool):
+                self.assertIsNotNone(evaluate(payload, lambda _: True))
+        payload["tool_name"] = "Read"
+        self.assertIsNone(evaluate(payload, lambda _: True))
+
+    def test_claude_settings_register_guard_and_secret_denies(self):
+        settings = json.loads((ROOT.parent / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        entries = settings["hooks"]["PreToolUse"]
+        self.assertTrue(any(entry["matcher"] == "Bash|PowerShell" and
+                            any(".codex/guard.py" in hook["command"] for hook in entry["hooks"])
+                            for entry in entries))
+        self.assertIn("Read(**/.env)", settings["permissions"]["deny"])
+        self.assertIn("exit 2", entries[0]["hooks"][0]["command"])
+
+    def test_agents_md_instruction_budget(self):
+        agents = (ROOT.parent / "AGENTS.md").read_bytes()
+        self.assertLessEqual(len(agents), 8192)
+        self.assertLessEqual(len(agents.splitlines()), 120)
 
 
 class CandidateTest(TestCase):

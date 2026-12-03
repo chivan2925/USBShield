@@ -1,4 +1,4 @@
-"""Advisory Codex PreToolUse guard. Never executes the inspected command."""
+"""Advisory PreToolUse guard for Codex and Claude Code. Never executes the inspected command."""
 
 import json
 from pathlib import PurePosixPath
@@ -17,12 +17,19 @@ GIT_DANGEROUS = (
 )
 GIT_PUBLICATION = GIT + r"(push|commit)\b"
 RULES_PROBE_COMMAND = "codex execpolicy check --rules .codex/rules/usbshield.rules -- git reset --hard HEAD"
+SHELL_TOOLS = {"Bash", "PowerShell"}
+# Repeated -m paragraphs carry attribution trailers. Messages use printable ASCII only:
+# no backslash (Bash \" does not close a quote), no quote characters and no Unicode
+# (PowerShell treats curly quotes as quotes). Only single-quoted text may contain <>.
+_MESSAGE = r"(?:(?![&|;$\x60'\"\\{extra}])[\x20-\x7e])+"
 COMMIT_COMMAND = re.compile(
-    r"""git commit(?: -m (?:'[^'&|;<>$\x60\r\n]+'|"[^"&|;<>$\x60\r\n]+"|[A-Za-z0-9._:-]+))?"""
+    r"git commit(?: -m (?:'" + _MESSAGE.format(extra="") + r"'|\""
+    + _MESSAGE.format(extra="<>") + r"\"|[A-Za-z0-9._:-]+))*"
 )
 SECRET_NAME = re.compile(r"^\.env(?:\..+)?$", re.IGNORECASE)
 SECRET_COMMAND = re.compile(
-    r"\b(?:get-content|gc|cat|type|set-content|copy-item|cp|select-string|"
+    r"\b(?:get-content|gc|cat|type|set-content|copy-item|cp|select-string|sls|"
+    r"head|tail|less|more|grep|egrep|sed|awk|strings|nl|od|xxd|base64|"
     r"git\s+add|git\s+show)\b(?P<args>[^\r\n;&|]*)",
     re.IGNORECASE,
 )
@@ -70,7 +77,8 @@ def inspect_command(command, cwd, context_ok=publication_context):
     if re.search(r"\bgh(?:\.exe)?[\"']?\s+pr\s+(?:create|merge)\b", command, re.IGNORECASE):
         return "Shell PR mutations are disabled. Delegated PR work uses the authorized GitHub connector."
     if re.search(
-        r"\b(?:remove-item|ri)\b[^\r\n;&|]*\s-recurse\b|"
+        r"\b(?:remove-item|ri|del|erase|rd|rmdir)\b[^\r\n;&|]*\s"
+        r"(?:-r(?:e(?:c(?:u(?:r(?:s(?:e)?)?)?)?)?)?\b|/s\b)|"
         r"\brm\b[^\r\n;&|]*\s(?:--recursive\b|-[a-z]*r[a-z]*(?=\s|$))|"
         r"\b(?:dropdb|mkfs(?:\.[a-z0-9]+)?)\b",
         command, re.IGNORECASE,
@@ -93,7 +101,7 @@ def inspect_command(command, cwd, context_ok=publication_context):
 
 def evaluate(payload, context_ok=publication_context):
     if (payload.get("hook_event_name") != "PreToolUse"
-            or payload.get("tool_name") != "Bash"):
+            or payload.get("tool_name") not in SHELL_TOOLS):
         return None
     inputs = payload.get("tool_input")
     if not isinstance(inputs, dict) or not isinstance(inputs.get("command"), str):

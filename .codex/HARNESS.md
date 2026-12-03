@@ -1,28 +1,55 @@
-# USBShield Codex harness
+# USBShield agent harness
 
 Đọc [AGENTS.md](../AGENTS.md) và [BLUEPRINT.md](../BLUEPRINT.md) trước khi chạy. Script dưới đây cần Git và Python 3.11+ (standard library). Trên Ubuntu dùng `python3` thay `python`.
 
-| Capability | Cấu hình và cách xác minh |
-| --- | --- |
-| Instructions và skills | Root `AGENTS.md`, repo `.agents/skills/`. Kiểm tra prompt/skill catalog mới của client. Khi catalog không hiện, đọc trực tiếp theo link trong AGENTS. |
-| Reviewers | `.codex/agents/*.toml` theo project agents schema của Codex. Phiên nào chưa thấy role thì dùng native built-in read-only brief. Nếu không delegate được, áp dụng fallback và stop gate ở mục 14.4. |
-| Rules | `.codex/rules/usbshield.rules` ở trusted project layer. Kiểm tra bằng `codex execpolicy check --rules .codex/rules/usbshield.rules -- git reset --hard HEAD`. Chạy probe này dưới dạng lệnh độc lập từ repo root. Codex chỉ phân tích phần sau `--` như dữ liệu, và guard cho phép đúng mẫu probe này. |
-| Hooks | `.codex/hooks.json` đăng ký `PreToolUse` cho Bash. Tool cần trusted repo và hook trust. Trên Desktop mở Settings → Hooks hoặc Review hooks trong composer. Trên CLI dùng /hooks. Xem hook project và guard.py trước khi chọn Trust cho từng định nghĩa đã kiểm tra. Dùng synthetic tests và chạy gate thủ công khi session chưa nạp hook hoặc surface không hỗ trợ command hook cục bộ. |
+## Vai trò và luồng một slice
 
-Rules so khớp prefix Git; hook nhận command thật của Bash và kiểm tra mẫu lệnh phổ biến. Các helper không xử lý mọi wrapper, alias, shell expansion hoặc công cụ ngoài Bash. Quyền OS/sandbox, branch protection, scope và kiểm tra candidate vẫn áp dụng. Hook không tự thực thi lệnh được kiểm tra, không sửa file và không tự xuất bản. Heuristic secret check chọn các file nhạy cảm và một số dạng token/private key. Reviewer vẫn cần kiểm tra secrets trong diff.
+1. Owner duyệt scope. Claude viết `.codex/plans/<slice>.md` theo [skill plan](../.agents/skills/usbshield-plan/SKILL.md), review bằng subagent rồi commit và push plan. Commit này là baseline của slice.
+2. Codex đọc plan, triển khai, chạy test, stage candidate (gồm `git rm` file plan), chạy gate và ghi `.codex/handoff/<slice>-candidate.md`.
+3. Claude review candidate theo plan đã commit (`git show HEAD:.codex/plans/<slice>.md`), ghi `.codex/handoff/<slice>-review.md` và báo trong chat. Sửa plan giữa chừng đi qua mục **Plan amendment** của file review. Tối đa ba vòng.
+4. Khi Claude chấp nhận đúng fingerprint, Codex commit đúng index đó, push `origin vinhkhang` và kiểm CI. CI đỏ do tác giả slice sửa.
+5. Sau slice cuối, tester native chạy [hướng dẫn nghiệm thu](../docs/LAB_ACCEPTANCE_GUIDE.md) một lần.
+
+Owner báo cho từng agent khi agent kia đã xong. Thư mục `.codex/handoff/` được gitignore. Mỗi file ghi trạng thái hiện tại, không ghi lịch sử. Khi một agent đang giữ candidate, agent kia không sửa file được track.
+
+## Năng lực theo client
+
+| Capability | Codex | Claude Code |
+| --- | --- | --- |
+| Instructions | Root `AGENTS.md` | `CLAUDE.md` nạp `AGENTS.md` |
+| Skills | `.agents/skills/` | Đọc theo link trong `AGENTS.md` |
+| Reviewers | `.codex/agents/*.toml` | `.claude/agents/usbshield-reviewer.md` với vai trò lấy từ `.codex/agents/` |
+| Hook shell | `.codex/hooks.json`, tool `Bash` | `.claude/settings.json`, tool `Bash` và `PowerShell` |
+| Rules/permissions | `.codex/rules/usbshield.rules` | `permissions.deny` trong `.claude/settings.json` |
+
+Cả hai hook gọi chung [guard.py](guard.py). Codex cần trusted repo và hook trust: trên Desktop mở Settings → Hooks hoặc Review hooks, trên CLI dùng /hooks. Claude Code nạp hook project khi mở phiên và có thể yêu cầu duyệt khi file đổi. Kiểm rules Codex bằng `codex execpolicy check --rules .codex/rules/usbshield.rules -- git reset --hard HEAD`. Chạy probe này dưới dạng lệnh độc lập từ repo root. Codex chỉ phân tích phần sau `--` như dữ liệu, và guard cho phép đúng mẫu probe này.
+
+Guard so mẫu lệnh phổ biến. Nó không xử lý mọi wrapper, alias, shell expansion hoặc công cụ ngoài shell, và có thể chặn nhầm lệnh chỉ chứa chuỗi giống lệnh nguy hiểm. Khi đó, ghi nội dung vào file bằng công cụ Write/Edit rồi chạy file. Hook Claude chặn (exit 2) nếu không chạy được Python hoặc guard lỗi. `Read(**/.env.*)` cũng chặn Claude đọc `.env.example` bằng công cụ Read. Quyền OS/sandbox, branch protection, scope và kiểm tra candidate vẫn áp dụng. Hook không tự thực thi lệnh được kiểm tra, không sửa file và không tự xuất bản.
+
+## CI
+
+[ci.yml](../.github/workflows/ci.yml) chạy khi push lên `vinhkhang` hoặc `main`, khi mở PR vào `main` và khi chạy tay:
+
+| Job | Nội dung |
+| --- | --- |
+| Harness and packaging scripts | Test guard và gate, design contract JavaFX, verifier VMware, cú pháp shell, preflight danh tính dịch vụ |
+| Revoke helper | Build và test helper C++ trên Ubuntu 24.04 |
+| Client Agent | `mvn test` trên Ubuntu 24.04 và Windows |
+| Admin Server | `mvn test` với PostgreSQL 18 tạm thời trong CI |
+| Admin Desktop | `mvn test` trên Windows, gồm smoke FXML |
+
+CI không thay nghiệm thu native với USB thật, USBGuard, LAN/TLS hay bộ cài Windows. Xem kết quả tại tab Actions của repository.
 
 ## Kiểm tra trước commit
 
 ```text
 python -B .codex/test_guard.py
-python -B .codex/check.py --baseline <sha> --h0
-python -B .codex/check.py --baseline <sha> --scope docs/ --scope README.md
+python -B .codex/check.py --baseline <sha> --scope <path-or-dir/> [--scope ...]
+python -B .codex/check.py --baseline <sha> --scope <...> --reviewed-fingerprint <sha256>
 ```
 
-Dùng dòng `--h0` riêng cho candidate reset được Owner cấp. Với slice khác, lặp `--scope` cho từng file hoặc prefix thư mục của scope được cấp. Stage đúng delta trên `vinhkhang`, bao gồm file mới. Candidate gate kiểm baseline, branch, origin, code/docs scope, relative link paths, secret heuristics và whitespace. H0 giữ nguyên blueprint theo hash; ngoại lệ trailing spaces của attachment chỉ áp dụng cho file đó. Gate in SHA-256 của staged binary diff để giao cho reviewer. Trước commit, chạy lại với `--reviewed-fingerprint <sha256>`.
+Lặp `--scope` cho từng file hoặc prefix thư mục trong plan. Stage đúng delta trên `vinhkhang`, bao gồm file mới. Gate kiểm baseline, branch, origin, scope, đường dẫn link tương đối, secret heuristic và whitespace. Gate in SHA-256 của staged binary diff để giao cho reviewer. Trước commit, chạy lại với `--reviewed-fingerprint`.
 
-Giao diện Central JavaFX dùng [skill thiết kế](../.agents/skills/usbshield-design/SKILL.md) và [design contract](../admin-desktop/DESIGN.md). Chạy python -B admin-desktop/tools/check_design.py cho kiểm tra source. Review accessibility và layout ở cửa sổ JavaFX thật.
+Giao diện Central JavaFX dùng [skill thiết kế](../.agents/skills/usbshield-design/SKILL.md) và [design contract](../admin-desktop/DESIGN.md). Chạy `python -B admin-desktop/tools/check_design.py` cho kiểm tra source.
 
-Khi Owner giao tạo hoặc merge PR, dùng GitHub connector có quyền và xác minh head vinhkhang, base main. Shell guard vẫn chặn các lệnh tạo/merge PR. Dừng riêng thao tác PR nếu connector hoặc quyền không khả dụng.
-
-Mỗi lần xuất bản cần review thực tế, test evidence phù hợp, xác nhận quyền và ref upstream mới. Tối đa ba vòng review subagent mỗi slice, tính cả lần đầu. Xem [skill review](../.agents/skills/usbshield-review/SKILL.md) để tính vòng và xử lý gate còn mở. Hook và script chỉ kiểm được điều kiện cơ học qua dữ kiện mà chúng nhận. Ghi evidence và reviewer verdict trong chat. Dùng cùng gate khi hook chưa load hoặc ở cloud và ghi rõ khả năng tương ứng.
+Khi Owner giao tạo hoặc merge PR, dùng GitHub connector có quyền và xác minh head `vinhkhang`, base `main`. Shell guard vẫn chặn các lệnh tạo/merge PR.

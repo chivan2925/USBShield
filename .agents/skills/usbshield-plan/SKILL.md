@@ -8,7 +8,7 @@ Claude writes plans. Codex executes them. Read [AGENTS.md](../../../AGENTS.md), 
 Create `.codex/plans/<slice>.md` with these sections:
 
 1. **Mục tiêu và quyết định Owner.** Outcome in one paragraph, approved decisions and links to ADRs.
-2. **Scope.** Allowed paths, each a `--scope` value for `.codex/check.py`, always including `.codex/plans/<slice>.md` itself because the candidate deletes it. Forbidden changes and stop gates such as unapproved schema, privilege or dependency changes. The baseline is the commit that adds or last updates the plan; Codex records it in the candidate file.
+2. **Scope.** Allowed paths, each a `--scope` value for `.codex/check.py`, always including `.codex/plans/<slice>.md` itself because the candidate deletes it. Forbidden changes and stop gates such as unapproved schema, privilege or dependency changes. Name the slice that must be committed first, if any. The baseline is the `vinhkhang` HEAD when Codex starts the slice, after its prerequisite is committed and while the plan is still present; Codex records it in the candidate file.
 3. **Thiết kế.** Entry points, ports/adapters, data contracts, migrations, error and retry behavior, security boundaries. Name the classes and files to add or change and why.
 4. **Các bước.** Small ordered steps, each with files, the behavior to add, and the test that fails first. Keep steps independently verifiable.
 5. **Kiểm chứng tự động.** Exact commands that CI or Codex runs and expected outcomes.

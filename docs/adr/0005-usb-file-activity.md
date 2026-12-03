@@ -9,29 +9,50 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
 ## Quyết định
 
 1. **Phạm vi thiết bị.** Chỉ USB lưu trữ đã được Allow, mount bằng driver kernel `ntfs3` trên Ubuntu 24.04 amd64. Filesystem khác hoặc NTFS qua FUSE (`ntfs-3g`) được báo `UNSUPPORTED_FILESYSTEM` và không thu dữ liệu.
-2. **Cơ chế.** Một helper C++ chạy root dưới systemd, tách khỏi Agent, dùng fanotify chế độ FID (`FAN_REPORT_DFID_NAME`):
-   - Đánh dấu filesystem của mỗi mount USB hợp lệ cho tạo, xóa, đổi tên/di chuyển, mở, đọc xong (`CLOSE_NOWRITE`) và ghi xong (`CLOSE_WRITE`).
-   - Đánh dấu filesystem chứa `/home` cho `CLOSE_WRITE` và `CLOSE_NOWRITE`. Helper lọc theo PID trước khi resolve tên, chỉ giữ sự kiện trong thư mục home của tài khoản người dùng thật (UID ≥ 1000) và ghép được với hoạt động USB của cùng tiến trình. Hoạt động home không ghép được bị bỏ, không lưu.
-   - Helper giữ quyền tối thiểu: `CAP_SYS_ADMIN` cho fanotify, `CAP_DAC_READ_SEARCH` cho `open_by_handle_at`. Lấy UID và tên tiến trình từ `/proc/<pid>/status` và `comm`, không cần `CAP_SYS_PTRACE`. Helper không nhận lệnh từ người dùng hay từ mạng.
+2. **Cơ chế.** Một helper C++ chạy root dưới unit `usbshield-file-monitor.service`, tách khỏi Agent, dùng fanotify chế độ FID (`FAN_REPORT_DFID_NAME`):
+   - Đánh dấu filesystem của mỗi mount USB hợp lệ cho tạo, xóa, đổi tên/di chuyển, mở, sửa (`FAN_MODIFY`, chỉ để biết tệp đang ghi), đọc xong (`CLOSE_NOWRITE`) và ghi xong (`CLOSE_WRITE`).
+   - Một nhóm fanotify riêng đánh dấu filesystem chứa `/home` cho `CLOSE_WRITE`, chỉ trong lúc có lần chép USB đang chạy, và gỡ sau khoảng 5 giây khi hết. Hàng đợi kernel của nhóm này tràn thì chỉ mất suy luận USB → Máy, không mất sự kiện USB. Helper lọc theo PID trước khi resolve tên, chỉ giữ sự kiện trong thư mục home của tài khoản người dùng thật (UID ≥ 1000) và ghép được với hoạt động USB của cùng tiến trình. Hoạt động home không ghép được bị bỏ, không lưu.
+   - Khi một tiến trình bắt đầu ghi hoặc đọc tệp USB, helper đọc `/proc/<pid>/fd` và `fdinfo` của tiến trình đó để tìm tệp nguồn hoặc tệp đích đang mở trong home, lấy dung lượng và vị trí ghi, cùng `comm` và đường dẫn `exe`. Việc này cần `CAP_SYS_PTRACE` (Owner duyệt 03/12/2026). Helper chỉ đọc danh sách tệp đang mở và metadata, không đọc nội dung.
+   - Helper không giữ fd nào trên USB giữa hai lần đo, để **Tháo USB an toàn** không bị chặn.
+   - Quyền tối thiểu: `CAP_SYS_ADMIN` cho fanotify, `CAP_DAC_READ_SEARCH` cho `open_by_handle_at`, `CAP_SYS_PTRACE` cho `/proc/<pid>/fd`. Helper không nhận lệnh từ người dùng hay từ mạng. Enforcement USB không phụ thuộc helper.
 3. **Phân loại.**
 
    | Thao tác | Hướng | Mức bằng chứng |
    | --- | --- | --- |
-   | Ghi xong tệp trên USB, kèm tệp nguồn trong home nếu ghép được | `HOST_TO_USB` (Máy → USB) | `OBSERVED` cho tệp đích; nguồn `INFERRED` hoặc `UNKNOWN` |
-   | Đọc tệp USB và cùng tiến trình ghi xong tệp trong home trong 5 giây | `USB_TO_HOST` (USB → Máy) | `INFERRED` |
+   | Ghi tệp trên USB, kèm tệp nguồn trong home nếu ghép được | `HOST_TO_USB` (Máy → USB) | `OBSERVED` cho tệp đích; nguồn `INFERRED` hoặc `UNKNOWN` |
+   | Đọc tệp USB và cùng tiến trình ghi xong một tệp trong home trong 5 giây, trùng tên hoặc trùng dung lượng, không nằm trong thư mục ẩn của home | `USB_TO_HOST` (USB → Máy) | `INFERRED` |
    | Đọc tệp USB không thấy đích | `READ` (Đọc trên USB) | `OBSERVED` |
    | Tạo thư mục, xóa, đổi tên, di chuyển trong USB | `ON_USB` | `OBSERVED` |
 
-   Mỗi bản ghi có tên tệp, đường dẫn tương đối trong USB, đường dẫn trong home khi có, dung lượng, thời điểm, tài khoản Linux, tên chương trình và HASH USB. Sao chép thư mục được gộp thành một dòng có số tệp và tổng dung lượng, giữ chi tiết từng tệp. Đọc lặp lại cùng tệp bởi cùng tiến trình trong 60 giây được gộp làm một. Thao tác bị cắt ngang bởi Revoke, rút USB hoặc tràn hàng đợi kernel được đánh dấu `INTERRUPTED` hoặc `UNKNOWN`, không báo hoàn tất.
-4. **Định danh USB.** Helper gửi cổng USB (sysfs), VID:PID và serial của thiết bị chứa mount. Agent ánh xạ sang HASH bằng snapshot USBGuard của chính nó. Không ánh xạ được thì để `UNKNOWN`.
-5. **Hàng đợi và gửi lên Central.** Helper ghi vào hàng đợi bền vững riêng, giới hạn 64 MiB hoặc 20.000 sự kiện. Hàng đợi tách khỏi outbox sự kiện USB để không tranh quota bảo vệ. Khi đầy, helper ghi một mốc gián đoạn và tiếp tục khi có chỗ. Agent đọc theo thứ tự, gửi qua Agent API bằng credential của endpoint, ghi cursor sau HTTP 2xx. Helper chỉ xóa mục đã qua cursor. Central xử lý trùng theo `eventId` và lấy workspace từ credential.
-6. **Bật/tắt.** Mỗi máy trạm có cờ theo dõi tệp trong policy snapshot, **mặc định bật**. Admin đổi trong chi tiết máy trạm. Việc đổi cờ được ghi audit. Agent truyền cờ cho helper qua thư mục runtime của Agent. Enforcement USB không phụ thuộc helper.
-7. **Lưu trữ tại Central.** Giữ 30 ngày tính từ lúc nhận hoặc tối đa 200.000 bản ghi mỗi workspace, chạm mức nào trước thì dọn theo mức đó. Dọn hằng ngày và ghi số bản ghi đã dọn. Không xuất dữ liệu và không đọc nội dung tệp.
-8. **Hiển thị.** Desktop có trang **Hoạt động tệp** với tìm kiếm, lọc theo máy trạm, USB, hướng, thao tác và khoảng ngày, 15 dòng mỗi trang. Dòng gộp mở được chi tiết từng tệp.
+   Mỗi bản ghi có tên tệp, đường dẫn tương đối trong USB, đường dẫn trong home khi có, dung lượng, thời điểm, tài khoản Linux, tên chương trình và HASH USB. Sao chép thư mục được gộp thành một dòng có số tệp và tổng dung lượng, giữ chi tiết từng tệp. Đọc lặp lại cùng tệp bởi cùng tiến trình trong 60 giây được gộp làm một. Ghi ra tệp tạm rồi đổi tên được gộp thành một dòng theo tên cuối.
+4. **Trạng thái một lần chép.**
+
+   | Trạng thái | Khi nào |
+   | --- | --- |
+   | `ACTIVE` (Đang ghi/Đang đọc) | Đã thấy mở hoặc sửa, chưa đóng |
+   | `DONE` (Đã xong) | `CLOSE_WRITE`/`CLOSE_NOWRITE` và dung lượng khớp nguồn hoặc không có nguồn để so |
+   | `INCOMPLETE` (Không đầy đủ) | Đóng nhưng dung lượng đích nhỏ hơn nguồn, ví dụ USB đầy |
+   | `INTERRUPTED` (Bị gián đoạn) | Mount hoặc thiết bị biến mất trước khi đóng. Nguyên nhân `REVOKED` nếu Agent vừa chặn đúng HASH đó, `UNPLUGGED` nếu USBGuard báo rút, còn lại `UNKNOWN` |
+   | `UNKNOWN` (Không rõ) | Helper hoặc máy khởi động lại khi còn `ACTIVE` (`RESTART`), hàng đợi kernel tràn (`OVERFLOW`), tắt theo dõi giữa chừng (`DISABLED`), hoặc không có cập nhật quá 30 giây (`STALE`) |
+
+   "Đã xong" nghĩa là chương trình đã ghi xong. Dữ liệu có thể còn trong bộ nhớ đệm của Ubuntu cho tới khi tháo USB an toàn. Thu hồi hoặc rút USB lúc đó vẫn có thể làm hỏng tệp. Giao diện ghi rõ điều này.
+5. **Định danh USB.** Helper tìm thiết bị qua `maj:min` của mount trong `/sys/dev/block` và gửi cổng USB, VID:PID và serial. Agent ánh xạ sang HASH bằng snapshot USBGuard của chính nó (`via-port` trong rule thiết bị). Không ánh xạ được, hoặc hai USB nhân bản cùng định danh filesystem, thì để `UNKNOWN`.
+6. **Hàng đợi và gửi lên Central.**
+   - Bản ghi bắt đầu và kết thúc của mỗi lần chép đi qua hàng đợi bền vững riêng của helper, giới hạn 64 MiB hoặc 20.000 sự kiện, tách khỏi outbox sự kiện USB. Hàng đợi luôn giữ chỗ cho bản ghi kết thúc của mọi lần chép đang mở. Khi đầy, helper ghi một mốc gián đoạn và tiếp tục khi có chỗ.
+   - Mỗi bản ghi là một dòng JSON. Mọi ký tự điều khiển trong tên tệp được escape, tên không phải UTF-8 được giữ thêm dạng base64, và độ dài có giới hạn. Helper, Agent và Central cùng kiểm các giới hạn này, nên tên tệp không thể chèn bản ghi giả.
+   - Agent đọc theo thứ tự, gửi qua Agent API bằng credential của endpoint, ghi cursor trong tệp riêng sau khi xử lý xong lô. Helper chỉ xóa mục đã qua cursor. Central chống trùng theo `eventId` kèm digest nội dung, lấy workspace từ credential, và cho cùng kết quả dù bản ghi kết thúc tới trước bản ghi bắt đầu.
+   - Tiến độ không bền vững: helper ghi ảnh chụp các lần chép đang chạy vào tmpfs (`/run`) tối đa mỗi giây. Agent gửi ảnh chụp khi có thay đổi, tối đa mỗi 2 giây, trên luồng riêng không chặn heartbeat. Mất LAN thì bỏ tiến độ, bản ghi kết thúc vẫn được gửi khi nối lại.
+7. **Bật/tắt.** Mỗi máy trạm có cờ theo dõi tệp trong policy snapshot, **mặc định bật**. Admin đổi trong chi tiết máy trạm, việc đổi cờ được ghi audit và tăng revision. Agent ghi cờ cho helper bằng tệp tạm rồi đổi tên, lúc khởi động (từ checkpoint bền vững), khi khôi phục offline và trước khi ACK. Helper lưu giá trị cuối trong thư mục trạng thái riêng, nên thiếu tệp cờ là giữ giá trị cuối và trạng thái tắt còn sau reboot. Máy chưa đăng ký (chưa từng có cờ) thì helper không thu. Khi tắt, các bản ghi đã thu trước đó vẫn được gửi.
+8. **Lưu trữ tại Central.** Giữ 30 ngày tính từ lúc nhận hoặc tối đa 200.000 bản ghi mỗi workspace, chạm mức nào trước thì dọn theo mức đó. Dọn hằng ngày và ghi số bản ghi đã dọn. Không xuất dữ liệu và không đọc nội dung tệp.
+9. **Hiển thị.** Desktop có trang **Hoạt động tệp** (Owner chọn 03/12/2026) với tìm kiếm, lọc theo máy trạm, USB, hướng, trạng thái và khoảng ngày, 15 dòng mỗi trang. Dòng đang chạy có thanh tiến độ và số byte, đổi thành trạng thái cuối khi xong. Khi biết dung lượng nguồn thì hiện phần trăm, không thì hiện số byte và tốc độ. Desktop chỉ tự tải lại khoảng 2 giây một lần khi trang đang mở và cửa sổ đang được chọn. Dòng gộp mở được chi tiết từng tệp. Trang **Sự kiện USB** giữ nguyên.
 
 ## Hệ quả
 
 - Hướng `USB_TO_HOST` và đường dẫn nguồn của `HOST_TO_USB` là suy luận. Chúng có thể thiếu khi ứng dụng chép qua tiến trình khác (ví dụ dịch vụ GVfs), khi tệp nhỏ đóng quá nhanh, khi ghi qua `mmap` hoặc khi hàng đợi kernel tràn. Giao diện phải phân biệt `OBSERVED`, `INFERRED` và `UNKNOWN`.
-- Đánh dấu filesystem chứa `/home` sinh nhiều sự kiện. Helper lọc theo PID trong bộ nhớ có giới hạn và báo gián đoạn khi quá tải. Hiệu năng được đo trong nghiệm thu native.
-- Tên tệp có thể là dữ liệu nhạy cảm. Chỉ Admin của workspace sở hữu máy trạm được đọc. Log của helper và Agent không ghi tên tệp.
-- Cần migration mới, Agent API, Admin API, trang Desktop, gói `.deb` thêm helper và unit systemd, cùng sơ đồ luồng file monitor.
+- `FAN_MODIFY` sinh một sự kiện cho mỗi lần ghi. Helper chỉ dùng nó để biết tệp nào đang ghi, rồi đo dung lượng bằng `fstat` tối đa mỗi giây cho tập tệp đang chạy có giới hạn.
+- Đánh dấu filesystem chứa `/home` sinh nhiều sự kiện trong lúc có lần chép USB. Helper chỉ bật mark này khi cần, lọc theo PID trong bộ nhớ có giới hạn và báo gián đoạn khi quá tải. Hiệu năng được đo trong CI và nghiệm thu native.
+- Hai USB nhân bản cắm cùng lúc có cùng định danh filesystem nên không phân biệt được. Bản ghi của chúng có USB `UNKNOWN`.
+- fanotify không báo khi ntfs3 mất thiết bị. Helper theo dõi mountinfo và sysfs để phát hiện USB bị chặn hoặc rút.
+- Cần xác minh trong lab rằng udisks2 trên Ubuntu 24.04 mount NTFS bằng `ntfs3`. Nếu mặc định là `ntfs-3g`, slice cài đặt phải cấu hình udisks2 hoặc mọi USB NTFS sẽ là `UNSUPPORTED_FILESYSTEM`.
+- Tên tệp có thể là dữ liệu nhạy cảm. Chỉ Admin của workspace sở hữu máy trạm được đọc. Log của helper và Agent không ghi tên tệp. Gỡ gói với purge xóa hàng đợi.
+- Cần migration mới, Agent API, Admin API, trang Desktop, gói `.deb` thêm helper và unit systemd, cùng sơ đồ luồng file monitor. Tiến độ trực tiếp cần slice chịu tải 100 máy hoàn tất trước.

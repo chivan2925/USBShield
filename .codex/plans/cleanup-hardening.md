@@ -110,6 +110,17 @@ Test:
   - sau đó đổi mỗi chuỗi `\p{Cc}`, `\p{Zl}`, `\p{Zp}` liên tiếp thành một khoảng trắng;
   - nếu kết quả rỗng thì nơi gọi dùng fallback hiện có, ví dụ ID máy hoặc "USB chưa có tên (HASH…)" như `auditWorkstation`/`auditUsb`.
 - Dùng hàm này ở **mọi nơi** Desktop hiện các chuỗi trên: ô bảng, tooltip, màn chi tiết, tiêu đề dialog, tiêu đề phạm vi máy trạm (`DesktopController` khoảng dòng 271), và hộp xác nhận Allow/Revoke (`deviceIdentity`/`ruleIdentity`). Trang USB không có màn chi tiết, nên hộp xác nhận là nơi admin đọc tên USB trước khi quyết định.
+- **Nhãn cảnh báo** (Owner duyệt 06/12/2026, một câu chung cho mọi trường):
+  - `DesktopLabels.hasHiddenControls(String s)` trả `s != null && !s.equals(displayName(s))`. Hàm này suy ra từ `displayName`, nên hai hàm không thể lệch nhau.
+  - Thêm một helper tĩnh, ví dụ `DesktopLabels.field(String label, String raw)`. Chuyển `lines`/`text` từ `DesktopController` sang `DesktopLabels`, để định dạng `nhãn: giá trị` chỉ có một bản. Helper trả dòng `label: displayName(raw)` qua `lines`. Khi `raw` là `null`, rỗng, hoặc mọi ký tự đều bị lọc, dòng đó là `label: —` như `lines` đang làm. Nếu `hasHiddenControls(raw)` thì helper thêm ngay sau đó dòng `Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay (<label>)`. `<label>` là đúng nhãn của dòng ngay trên, ví dụ "Tên máy" trong tóm tắt máy trạm, "Máy trạm" trong chi tiết sự kiện và audit.
+  - Dùng helper cho mọi trường trong danh sách trên, ở các nơi sau:
+    - `ruleDetail`, `auditDetail`, `eventDetail`, `endpointSummary`, `enforcementText`;
+    - hộp xác nhận `deviceIdentity`/`ruleIdentity`.
+
+    Tách phần tạo chữ của các màn chi tiết này thành hàm tĩnh, để test không cần FX. `endpointSummary` đang gọi `health(e)` và đọc trường `demo`; hàm tĩnh nhận sẵn chuỗi health. Không đổi trường `demo`.
+  - Hộp xác nhận Allow/Revoke giữ đúng các dòng hiện có: USB, ID máy trạm, USB ID hoặc Rule ID, HASH. Không thêm dòng Serial.
+  - Không có nhãn ở ô bảng, tooltip, tiêu đề dialog và tiêu đề phạm vi máy trạm. Những chỗ này chỉ hiện chuỗi đã lọc.
+  - Dòng cảnh báo dùng cùng định dạng `nhãn: giá trị` với các dòng khác. Không thêm màu, biểu tượng hay thành phần mới.
 - Dữ liệu, API, bố cục và cột giữ nguyên.
 - Test:
   - Test `DesktopLabels` không cần FX:
@@ -118,7 +129,18 @@ Test:
     - xuống dòng thành khoảng trắng;
     - `null` trả `null`;
     - tên chỉ có ký tự bị lọc thì nơi gọi dùng fallback.
-  - Test `deviceIdentity` và `ruleIdentity` với tên và serial chứa U+202E.
+  - Test `hasHiddenControls`:
+    - chạy toàn bộ tập mẫu của `displayName` và kiểm `hasHiddenControls(s) == !s.equals(displayName(s))`;
+    - `true` với U+202E, U+200B, U+FEFF, U+2028 và xuống dòng;
+    - `false` với tên thường, tên tiếng Việt dạng tổ hợp (dấu là `Mn`, không phải `Cf`), tên chỉ có thêm ZWJ hoặc ZWNJ, và `null`.
+  - Test `deviceIdentity` và `ruleIdentity` với tên chứa U+202E:
+    - tên đã được lọc;
+    - dòng `Cảnh báo: … (USB)` đứng ngay sau dòng `USB:` và trước dòng `ID máy trạm:`;
+    - không có dòng Serial.
+
+    Với tên thường thì không có dòng cảnh báo.
+  - Test chữ của từng màn chi tiết trên, mỗi màn có một trường độc hại: dòng cảnh báo đứng ngay sau đúng trường đó.
+  - Một test JavaFX mở màn chi tiết của dòng có tên chứa U+202E và kiểm có dòng cảnh báo.
   - Tách các hàm tạo ô bảng đang viết inline trong `reload` thành hàm tĩnh có thể test không cần FX. Kiểm các trang Tổng quan (bảng hoạt động gần đây, dùng chung `eventCells`), Máy trạm, USB, Danh sách cho phép, Sự kiện USB và Nhật ký quản trị: mỗi trang có một dòng mang tên chứa U+202E và ô hiện tên đã lọc.
   - `DesktopViewTest` chỉ chạy trên Windows. Ghi điều này vào candidate.
 
@@ -156,6 +178,7 @@ Ghi NOT EXECUTED trong slice.
 
 - API.md: ghi rõ dòng `FAILED` gồm cả lỗi body, kiểu tham số, kiểm hợp lệ và ràng buộc dữ liệu. Sửa ngữ nghĩa bộ lọc nếu bước 5 thấy tài liệu lệch server.
 - IT_SETUP_GUIDE: nếu đổi unit Agent làm khác bước chẩn đoán, cập nhật lệnh kiểm.
+- ADMIN_GUIDE: một câu về dòng `Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay`. Dòng này nghĩa là máy trạm hoặc USB đã báo chuỗi có ký tự điều khiển, ví dụ để đánh lừa cách hiển thị. Central vẫn lưu giá trị gốc. Danh tính USB là HASH.
 - ADMIN_GUIDE và ARCHITECTURE: Central giữ sự kiện USB 30 ngày hoặc 200.000 bản ghi mỗi workspace, luôn giữ lần thấy gần nhất của mỗi USB trên mỗi máy.
 
 ## 8. Bàn giao

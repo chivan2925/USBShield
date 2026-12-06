@@ -34,8 +34,22 @@ Không đổi Server, Agent, helper hoặc schema. Dừng nếu cần route ho�
   - nguyên nhân;
   - chương trình và `exe`;
   - danh sách tệp con của dòng gộp.
-- Tên có `Lossy` hiện kèm nhãn "Tên chứa byte không hợp lệ".
-- Tên tệp, đường dẫn, chương trình, `exe`, hostname, tên USB và người dùng đều đi qua `DesktopLabels.displayName` (slice `cleanup-hardening`) ở mọi nơi hiện chúng: ô bảng, tooltip, chi tiết, tiêu đề dialog và danh sách tệp con. Bất kỳ người dùng máy trạm nào cũng đặt được tên tệp chứa U+202E. Test có tên tệp như vậy ở cả bảng và chi tiết.
+- Tên có `Lossy`: màn chi tiết thêm dòng `Cảnh báo: Tên chứa byte không hợp lệ (<nhãn>)`. Ô bảng không có nhãn.
+- Tên tệp, đường dẫn, chương trình, `exe`, hostname, tên USB và người dùng đều đi qua `DesktopLabels.displayName` (slice `cleanup-hardening`) ở mọi nơi hiện chúng: ô bảng, tooltip, chi tiết, tiêu đề dialog và danh sách tệp con. Bất kỳ người dùng máy trạm nào cũng đặt được tên tệp chứa U+202E. Màn chi tiết dùng `DesktopLabels.field` như các trang khác, nên mỗi trường mà `hasHiddenControls` trả `true` có dòng `Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay (<nhãn>)` ngay sau nó. Thêm dạng `field(label, raw, lossy)` để xếp dòng theo thứ tự:
+  1. dòng trường;
+  2. dòng `Lossy`, nếu có;
+  3. dòng ký tự điều khiển, nếu có.
+
+  Với danh sách tệp con:
+  - thêm một dòng `Cảnh báo: Tên chứa byte không hợp lệ (Tệp con)` khi có ít nhất một tệp con `Lossy`;
+  - rồi thêm một dòng `Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay (Tệp con)` khi có ít nhất một tệp con bị lọc;
+  - không thêm một dòng cho mỗi tệp.
+
+  Test có tên tệp chứa U+202E:
+  - bảng hiện tên đã lọc;
+  - chi tiết có dòng cảnh báo ngay sau trường;
+  - tên vừa `Lossy` vừa bị lọc có hai dòng đúng thứ tự;
+  - thư mục gộp có tệp con bị lọc có đúng một dòng `(Tệp con)`.
 
 **Nhãn hướng** tiếng Việt: Máy → USB, USB → Máy, Đọc trên USB, Chạy trên USB, Trên USB. Bộ lọc Hướng có đủ năm giá trị.
 

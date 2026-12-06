@@ -48,6 +48,7 @@ Agent chuẩn hóa tập HASH bằng [PolicySnapshot](../client-agent/src/main/j
 - Desktop: `mvn -f admin-desktop/pom.xml package`. Test contract dùng TLS loopback và CA synthetic. Smoke FXML chạy với JavaFX toolkit trên Windows. [Windows verifier](../packaging/tests/verify-windows.ps1)
 - Tích hợp Windows: dùng **PowerShell 7.6+** để chạy `./packaging/tests/verify-windows.ps1 -AdminOnly` với PostgreSQL test trên loopback. Verifier giải nén ZIP, khởi động Nginx và Central trên cổng tạm, chạy native readiness và Desktop client trên schema synthetic riêng. Truyền `-NginxPath`, `-OpenSslPath` hoặc `-PsqlPath` nếu tool không ở đường dẫn mặc định. Phép thử dùng hai listener loopback. Gate mất Internet trên LAN thật dùng [hướng dẫn lab](LAB_ACCEPTANCE_GUIDE.md#mạng-lab-trên-windows-11).
 - Binaries: [Hướng dẫn IT](IT_SETUP_GUIDE.md#cài-nhanh-từ-gói-r1) mô tả luồng bộ cài tích hợp và triển khai Agent từ Windows. Không dùng DB vận hành cho test và không dùng thiết bị chứa dữ liệu thật để nghiệm thu thao tác có thể gián đoạn I/O.
+- Boot trên Ubuntu Noble: chạy `bash packaging/tests/test-systemd-boot-order.sh` để kiểm tra thứ tự unit bằng `systemd-analyze`. Chạy `sudo bash packaging/tests/test-systemd-restart.sh` trên máy có systemd 255 làm PID 1 để kiểm tra phục hồi và đối chứng bằng unit stub.
 
 ### Đóng gói R1
 

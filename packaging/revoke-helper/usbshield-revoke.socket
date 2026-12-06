@@ -1,8 +1,11 @@
 [Unit]
 Description=USBShield Revoke socket
-Requires=usbguard.service
-After=usbguard.service
+DefaultDependencies=no
+Requires=sysinit.target usbguard.service
+After=sysinit.target usbguard.service
 PartOf=usbguard.service
+Conflicts=shutdown.target
+Before=shutdown.target
 
 [Socket]
 ListenStream=/run/usbshield-revoke.sock
@@ -14,4 +17,4 @@ MaxConnections=1
 RemoveOnStop=yes
 
 [Install]
-WantedBy=sockets.target
+WantedBy=usbguard.service

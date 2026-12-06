@@ -16,11 +16,22 @@ foreground_command() {
     [ "$arguments" = "$expected" ]
 }
 
+within_listener_deadline() {
+    [ "$(($2 - $1))" -lt "$3" ]
+}
+
+uptime_seconds() {
+    IFS=. read -r seconds remainder < /proc/uptime || return 1
+    case "$seconds" in ''|*[!0-9]*) return 1 ;; esac
+    printf '%s\n' "$seconds"
+}
+
 wait_for_listener() {
     pid=$(main_pid) || return 1
     case "$pid" in ''|0|*[!0-9]*) return 1 ;; esac
-    attempt=0
-    while [ "$attempt" -lt 20 ]; do
+    started=$(uptime_seconds) || return 1
+    now=$started
+    while within_listener_deadline "$started" "$now" 30; do
         [ "$(/usr/bin/readlink "/proc/$pid/exe" 2>/dev/null)" = "$daemon" ] || return 1
         foreground_command "$pid" || return 1
         inode=$(/usr/bin/awk '$4 == "00010000" && $5 == "0001" && $6 == "01" && $8 ~ /^@usbguard@*$/ { print $7 }' /proc/net/unix) || return 1
@@ -35,8 +46,8 @@ wait_for_listener() {
                 done
                 ;;
         esac
-        attempt=$((attempt + 1))
         /usr/bin/sleep 0.25
+        now=$(uptime_seconds) || return 1
     done
     return 1
 }

@@ -43,6 +43,12 @@ jobs:
             xargs -0 -n1 bash -n
       - name: Agent service identity preflight
         run: bash packaging/tests/test-agent-service-identities.sh
+      - name: USBGuard boot order and restart recovery
+        run: |
+          bash packaging/tests/test-systemd-boot-order.sh
+          bash packaging/tests/test-revoke-listener-deadline.sh
+          bash packaging/tests/test-revoke-socket-upgrade.sh
+          sudo bash packaging/tests/test-systemd-restart.sh
 
   revoke-helper:
     name: Revoke helper (Ubuntu 24.04)
@@ -119,6 +125,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Windows installer and launcher checks
+        shell: pwsh
+        run: ./packaging/tests/test-windows-installer.ps1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin

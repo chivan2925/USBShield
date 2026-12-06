@@ -27,11 +27,10 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 
 ## Cài Central và Agent
 
-1. Xác minh SHA-256 của ZIP, giải nén vào thư mục mới. Mở **Terminal (Admin)**, chuyển vào thư mục đã giải nén và chạy `.\Install-USBShield.cmd`. Chạy từ terminal Admin để đọc được thông báo cuối. Nhập IPv4 của adapter host-only và CIDR của Ubuntu. Nếu bộ cài Visual C++ yêu cầu reboot, khởi động lại rồi chạy lại bộ cài.
-2. Kết quả mong đợi: dòng `USBShield Central is ready`, và `Get-Service -Name USBShieldPostgreSQL,USBShieldServer,USBShieldProxy` báo cả ba `Running`.
+1. Xác minh SHA-256 của ZIP, giải nén vào thư mục mới. Nhấp đúp `Install-USBShield.cmd` từ File Explorer và hủy xác nhận UAC một lần. Kiểm tra launcher hiện `Đã hủy xác nhận quyền Windows` và chờ phím. Nhấp đúp lại, đồng ý UAC rồi nhập IPv4 của adapter host-only và CIDR của Ubuntu. Nếu bộ cài Visual C++ yêu cầu reboot, khởi động lại rồi chạy lại bộ cài.
+2. Kiểm tra cửa sổ còn hiện dòng `USBShield Central is ready` cho đến khi nhấn Enter. Xác minh nhật ký `setup-<LogId>.log` tồn tại trong `%ProgramData%\USBShield-setup-logs` và `Get-Service -Name USBShieldPostgreSQL,USBShieldServer,USBShieldProxy` báo cả ba `Running`.
 3. Mở **USBShield** từ Start Menu, chọn **Tạo tài khoản**, xác nhận quyền Windows. Thử nhập lại mật khẩu sai và xác nhận bị từ chối. Tạo tài khoản, đăng nhập và xác nhận danh sách máy trạm trống.
 4. Triển khai Agent theo [hướng dẫn IT](IT_SETUP_GUIDE.md#2-chuẩn-bị-ubuntu-và-triển-khai-agent-từ-windows) và đăng ký một lần. Kết quả mong đợi: `ONLINE_ENDPOINT=...` và máy hiện **Trực tuyến**.
-5. Chạy E22 ngay: khởi động lại Ubuntu và ghi kết quả. Nếu E22 không đạt, áp dụng [drop-in khắc phục](IT_SETUP_GUIDE.md#khi-cài-hoặc-đăng-ký-chưa-xong), khởi động lại, ghi drop-in có khắc phục được không. Giữ drop-in cho các ca sau có khởi động lại (E06, E17, E19) để lỗi đã biết không làm hỏng các ca đó.
 
 ## Các ca nghiệm thu
 
@@ -54,7 +53,23 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 | E19 | Thu hồi khi đang chép tệp lớn vào USB, với USB nhiều phân vùng, và khi rút USB giữa chừng. Khoảng boot: giữ một USB còn Allow và một USB vừa Revoke đã ACK. Tắt nguồn VM (**Power Off**), bật lại và cắm cả hai USB ngay khi màn hình đăng nhập hiện, trước khi Agent chạy xong | Chặn trực tiếp không cần rút. Có thể mất dữ liệu đang ghi. Thất bại không bao giờ báo thành công. Khi boot, cả hai USB bị chặn ngay từ đầu. Sau khi Agent khôi phục, USB còn Allow dùng được (có thể cần rút và cắm lại), USB đã Revoke vẫn bị chặn |
 | E20 | Bằng user thường: `ls -l /run/usbshield-revoke.sock`, thử `python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/run/usbshield-revoke.sock')"`, thử sửa tệp trong `/etc/usbshield-agent` | Kết nối socket bị từ chối quyền. Không sửa được cấu hình |
 | E21 | Theo dõi tệp trên USB NTFS: chép tệp và thư mục hai chiều bằng GNOME Files và `cp`, đọc, đổi tên, xóa, thu hồi giữa lúc chép, mất LAN, tắt theo dõi | Theo [ADR 0005](adr/0005-usb-file-activity.md). **Mục tiêu, chưa triển khai**: ghi `NOT EXECUTED` cho đến khi slice theo dõi tệp bổ sung bước chi tiết |
-| E22 | Sau khi cài, khởi động lại Ubuntu. Chạy `systemctl is-active usbguard usbshield-revoke.socket usbshield-agent` và `sudo journalctl -b -o cat \| grep -i "ordering cycle"` | Cả ba `active`, không có dòng ordering cycle. **Lỗi đã biết ở bản hiện tại**: ghi `FAIL` kèm việc drop-in [khắc phục](IT_SETUP_GUIDE.md#khi-cài-hoặc-đăng-ký-chưa-xong) có giúp được không |
+| E22 | Chạy các bước [kiểm tra boot và phục hồi trên Ubuntu](#kiểm-tra-boot-và-phục-hồi-trên-ubuntu-e22) | Cả ba unit tự lên, link enable của socket nằm dưới `usbguard.service.wants` và không có ordering cycle |
+
+### Kiểm tra boot và phục hồi trên Ubuntu (E22)
+
+1. Khởi động lại Ubuntu sau khi cài Agent. Sau đó lặp lại với VM cấu hình **1 vCPU**. Sau mỗi lần boot, chạy:
+
+   ```bash
+   systemctl is-active usbguard usbshield-revoke.socket usbshield-agent
+   sudo journalctl -b -o cat | grep -i 'ordering cycle'
+   systemctl show usbshield-revoke.socket -p After -p WantedBy
+   ls /etc/systemd/system/*.wants/usbshield-revoke.socket
+   ```
+
+   Cả ba unit báo `active`, journal không có dòng ordering cycle liên quan, `After=` có `usbguard.service` và `WantedBy=` có `usbguard.service`. Link enable nằm trong `usbguard.service.wants`.
+
+2. Khi ba unit đang `active`, chạy `sudo systemctl kill -s KILL usbguard`. Sau vài giây, lặp lại `systemctl is-active usbguard usbshield-revoke.socket usbshield-agent`. Cả ba unit phải tự về `active`.
+3. Trên Ubuntu đã cài bản Agent cũ và áp dụng đúng drop-in `/etc/systemd/system/usbshield-revoke.socket.d/10-boot-order.conf` theo hướng dẫn đi kèm bản cũ, nâng cấp lên gói đang nghiệm thu. Kiểm tra drop-in đã được xóa và link cũ trong `sockets.target.wants` đã được gỡ. Khởi động lại và kiểm lại các lệnh ở bước 1.
 
 ## Script kiểm luồng USB
 

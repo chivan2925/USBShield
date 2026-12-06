@@ -8,6 +8,8 @@ Windows chạy Central Admin Desktop JavaFX, Nginx, Spring Boot và PostgreSQL. 
 
 Ubuntu chạy USBGuard và Agent systemd dưới tài khoản dịch vụ `usbshield`. USBGuard quyết định trên thiết bị bằng rules đã nạp. Agent dùng gateway để quan sát, quản lý allow rules theo HASH và kiểm tra rules sau reconcile. Tách gateway khỏi đồng bộ HTTP để test được contract và failure path bằng test double. Helper trong phiên desktop nhận thông báo qua Unix socket local. Việc không có phiên phù hợp hoặc thông báo lỗi có thể làm mất thông báo desktop trong khi USBGuard vẫn xử lý thiết bị.
 
+Khi Ubuntu boot, systemd xếp thứ tự `usbguard.service` → `usbshield-revoke.socket` → `usbshield-agent.service`.
+
 | Ranh giới | Hành vi source |
 | --- | --- |
 | LAN → Central | HTTPS tại IP LAN của Nginx. CIDR được cấp chỉ gọi được Agent API. |

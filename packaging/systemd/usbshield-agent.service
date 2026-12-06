@@ -1,8 +1,8 @@
 [Unit]
 Description=USBShield Client Agent Protection Service
 Documentation=https://github.com/chivan2925/USBShield
-After=network-online.target usbguard.service
-Wants=network-online.target
+After=network-online.target usbguard.service usbshield-revoke.socket
+Wants=network-online.target usbshield-revoke.socket
 Requires=usbguard.service
 
 [Service]

@@ -344,6 +344,8 @@ try {
         }
     }
     foreach ($scriptPath in @('admin-server/build-release.ps1','packaging/windows/Start-USBShield.ps1',
+                              'packaging/windows/Install-USBShield.ps1','packaging/windows/New-USBShieldAdmin.ps1',
+                              'packaging/windows/Build-USBShieldInstaller.ps1',
                               'packaging/tests/verify-windows.ps1','packaging/tests/verify-central-live.ps1')) {
         $tokens = $null; $parseErrors = $null
         [void][System.Management.Automation.Language.Parser]::ParseFile(

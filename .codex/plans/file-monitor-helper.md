@@ -80,17 +80,20 @@ Một sự kiện có nhiều bản ghi thông tin (`FAN_EVENT_INFO_TYPE_FID`, `
 **Ghép tiến trình và phân loại** (ADR 0005 mục 3, 4):
 
 - Khi một PID mở hoặc sửa tệp USB, helper đọc:
+  - `/proc/<pid>/stat` để lấy `starttime` (trường 22). Tách các trường sau dấu `)` cuối cùng, vì `comm` (trường 2) do người dùng đặt và có thể chứa khoảng trắng hoặc `)`;
   - `/proc/<pid>/status` để lấy UID;
   - `comm`;
   - `readlink /proc/<pid>/exe`;
   - `/proc/<pid>/fd` để tìm tệp đang mở dưới `/home/<user>` của UID ≥ 1000.
 
-  Bảng PID có giới hạn (LRU 4.096).
-- `EXEC` (Chạy trên USB, Owner chọn 03/12/2026): `FAN_OPEN_EXEC` trên tệp USB. Khóa của một lần chạy là (PID, handle của tệp). Kernel gửi `FAN_OPEN` cùng sự kiện; với script có shebang chạy trực tiếp (`./x.sh`), trình thông dịch còn mở lại chính tệp đó trong cùng PID. Mọi `FAN_OPEN` và `FAN_CLOSE_NOWRITE` khác của cùng (PID, handle) trong 60 s, kể cả lần đóng khi tiến trình thoát, được gộp vào `EXEC` đó, không sinh `READ`. Gộp 60 s như đọc. Script chạy qua trình thông dịch (`bash x.sh`, `python3 x.py`) là đọc, nên ghi `READ`. USB mount `noexec` thì kernel từ chối chạy và không có bản ghi `EXEC`.
+  Bảng tiến trình dùng khóa (PID, `starttime`) cho mọi việc: cache UID/`comm`/`exe`, gộp đọc 60 s, ghép 5 s cho `HOST_TO_USB`/`USB_TO_HOST`, và khóa `EXEC`. Một PID được dùng lại có `starttime` khác nên là tiến trình khác. Bảng có giới hạn LRU 4.096 mục (PID, `starttime`).
+
+  Giới hạn chấp nhận: thông báo fanotify là bất đồng bộ. Nếu kernel cấp lại PID giữa lúc sự kiện xảy ra và lúc helper đọc `/proc`, helper đọc nhầm tiến trình mới. Với `pid_max` thường là 4.194.304 trên Noble thì rất hiếm. Ghi giới hạn này vào `packaging/file-monitor/README.md`, và ghi giá trị `/proc/sys/kernel/pid_max` của máy khi nghiệm thu.
+- `EXEC` (Chạy trên USB, Owner chọn 03/12/2026): `FAN_OPEN_EXEC` trên tệp USB. Khóa của một lần chạy là (PID, thời điểm bắt đầu của tiến trình, handle của tệp). Thời điểm bắt đầu là trường `starttime` (trường 22) trong `/proc/<pid>/stat`, để một PID được dùng lại không bị gộp vào `EXEC` cũ. Kernel gửi `FAN_OPEN` cùng sự kiện; với script có shebang chạy trực tiếp (`./x.sh`), trình thông dịch còn mở lại chính tệp đó trong cùng PID. Mọi `FAN_OPEN` và `FAN_CLOSE_NOWRITE` khác của cùng khóa được gộp vào `EXEC` đó và không sinh `READ`, bất kể cách bao lâu, miễn là khóa còn trong bảng PID (LRU 4.096). Vì vậy lần đóng khi tiến trình thoát không sinh `READ` dù chương trình chạy lâu hơn 60 s. Khi `/proc/<pid>/stat` không còn đọc được (tiến trình đã thoát và được thu hồi): chỉ `FAN_OPEN` và `FAN_CLOSE_NOWRITE` được gộp vào `EXEC` đang có của cùng handle thuộc mục mới nhất của PID đó. Mọi trường hợp khác, kể cả `FAN_OPEN_EXEC`, tạo mục mới với `starttime`, người dùng và chương trình không rõ, không lấy danh tính của mục cũ. Mỗi mục không rõ `starttime` là riêng biệt (dùng số thứ tự tổng hợp thay `starttime`). Các mục này không khớp nhau khi gộp đọc 60 s hay ghép 5 s, và chỉ được tìm tới qua quy tắc mục mới nhất ở trên. Vì vậy tiến trình đã thu hồi mà chạy lại cùng tệp trong 60 s sinh hai bản ghi `EXEC`; chấp nhận được. Các lần chạy lại cùng tệp bởi cùng tiến trình trong 60 s gộp như đọc. Script chạy qua trình thông dịch (`bash x.sh`, `python3 x.py`) là đọc, nên ghi `READ`. USB mount `noexec` thì kernel từ chối chạy và không có bản ghi `EXEC`.
 - Đích ngoài `/home/<user>` (ví dụ `/tmp`, `/var/tmp`, `/dev/shm`, ổ mạng GVfs, USB khác) không được suy luận (Owner chọn 03/12/2026): chép từ USB ra đó chỉ ghi `READ` với tên tệp, chương trình và người dùng.
-- `HOST_TO_USB`: tiến trình ghi tệp USB. Nguồn là tệp home mà cùng PID đang mở để đọc: `INFERRED` nếu thấy, `UNKNOWN` nếu không.
+- `HOST_TO_USB`: tiến trình ghi tệp USB. Nguồn là tệp home mà cùng tiến trình (PID, `starttime`) đang mở để đọc: `INFERRED` nếu thấy, `UNKNOWN` nếu không.
 - `USB_TO_HOST` cần đủ ba điều kiện:
-  - cùng PID đọc tệp USB và có `CLOSE_WRITE` một tệp home trong vòng 5 s;
+  - cùng tiến trình (PID, `starttime`) đọc tệp USB và có `CLOSE_WRITE` một tệp home trong vòng 5 s;
   - tên gốc trùng hoặc dung lượng bằng tệp USB;
   - đường dẫn đích không nằm dưới thư mục ẩn nào của home (`/home/<u>/.*`, ví dụ `.cache`, `.local`, `.config`).
 
@@ -104,7 +107,7 @@ Một sự kiện có nhiều bản ghi thông tin (`FAN_EVENT_INFO_TYPE_FID`, `
 - `FAN_Q_OVERFLOW` của nhóm USB sinh một `GAP`, và mọi lần chép `ACTIVE` thành `UNKNOWN/OVERFLOW`.
 - Tệp tạm được đổi tên: giữ `CLOSE_WRITE` thêm 2 s, rồi ghép với `FAN_MOVED_TO` (nhóm mục thư mục) theo handle của chính tệp: FID trong sự kiện `CLOSE_WRITE` (nhờ `FAN_REPORT_FID`) bằng target FID trong sự kiện `MOVED_TO` (nhờ `FAN_REPORT_TARGET_FID`).
 - Gộp:
-  - nhiều lần đọc cùng tệp bởi cùng tiến trình trong 60 s tính là một lần;
+  - nhiều lần đọc cùng tệp bởi cùng tiến trình (PID, `starttime`) trong 60 s tính là một lần;
   - chép thư mục thành một dòng có `groupId`, số tệp và tổng dung lượng, kèm bản ghi từng tệp.
 
 **Mã hóa bản ghi.** Đây là hợp đồng với Agent, ghi trong `packaging/file-monitor/README.md`:
@@ -208,7 +211,7 @@ Helper đọc tệp trong `agent/`:
 
 0. Kiểm udisks2 theo mục 3. Ghi kết quả. Dừng nếu không đạt.
 1. Lõi helper và test viết trước, chạy bằng `make -C packaging/file-monitor test`. Các ca:
-   - phân loại năm hướng (gồm `EXEC` không sinh thêm `READ`, kể cả chuỗi sự kiện của script shebang chạy trực tiếp và lần đóng khi tiến trình thoát); mở tệp thường trên USB vẫn sinh sự kiện, liệt kê thư mục thì không;
+   - phân loại năm hướng (gồm `EXEC` không sinh thêm `READ`, kể cả chuỗi sự kiện của script shebang chạy trực tiếp, lần đóng khi tiến trình thoát sau hơn 60 s, PID được dùng lại với `starttime` khác thì sinh bản ghi riêng và không lấy danh tính cũ, tiến trình đã được thu hồi trước sự kiện đầu tiên thì có người dùng và chương trình không rõ, mục mới nhất của PID có handle khác thì không gộp, `comm` chứa `)` và khoảng trắng như `a) S 1 2` vẫn đọc đúng `starttime`); mở tệp thường trên USB vẫn sinh sự kiện, liệt kê thư mục thì không;
    - parser đọc sự kiện có bố cục như sự kiện thật (`FID` + `DFID_NAME`, target FID với `MOVED_*`, nhiều bản ghi thông tin, loại không biết);
    - ghép PID và bỏ hoạt động home không ghép được;
    - ghép `USB_TO_HOST` theo tên/dung lượng và loại thư mục ẩn;

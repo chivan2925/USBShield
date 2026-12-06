@@ -119,6 +119,11 @@ Test:
 Ghi NOT EXECUTED trong slice.
 
 - Thêm vào E22: sau khi cài gói mới, `usbshield-agent` active, heartbeat lên Central, Allow/Revoke hoạt động.
+- Thêm vào E22 bước 2: mỗi lần USBGuard khởi động, `usbshield-boot-policy` bỏ các rule `usbshield-managed`, và với `RestartMode=direct` Agent không khởi động lại. Agent chỉ thêm lại rule ở lần kiểm policy kế tiếp (60 s sau lần thành công, `HeartbeatCoordinator`). Cắm sẵn một USB đã Allow và một USB chưa Allow, rồi chạy `sudo systemctl kill -s KILL usbguard`. Khi ba unit đã `active` lại:
+  - ghi ngay `sudo usbguard list-rules` (IPC USBGuard chỉ cho `root`) để thấy rule `usbshield-managed` đã mất. Nếu lần kiểm của Agent chạy trước lệnh này và rule đã có lại, kiểm journal của `usbshield-agent` có lần reconcile sau thời điểm kill, không ghi FAIL;
+  - trong khoảng 75 s, `sudo usbguard list-rules` có lại rule `usbshield-managed`;
+  - USB đã Allow dùng lại được mà không cần rút ra cắm lại. Nếu phải cắm lại thì ghi FAIL kèm ghi chú;
+  - USB chưa Allow vẫn bị chặn.
 - Thêm vào E14: gửi request Allow sai từ Desktop thì có dòng `FAILED`.
 
 ## 7. Tài liệu

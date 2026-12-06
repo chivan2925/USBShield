@@ -16,7 +16,7 @@ Thứ tự: sau slice `scale-100`, trước `file-monitor-helper`.
 - `packaging/systemd/usbshield-agent.service`, `packaging/tests/`
 - `docs/API.md`, `docs/LAB_ACCEPTANCE_GUIDE.md`, `docs/IT_SETUP_GUIDE.md`, `docs/ADMIN_GUIDE.md`, `docs/ARCHITECTURE.md`
 
-Ngoài scope: schema, wire contract, giao diện. Owner yêu cầu giữ nguyên khung và phong cách giao diện, nên slice này không đổi bố cục hay cột.
+Ngoài scope: schema, wire contract, bố cục, cột và phong cách giao diện. Owner yêu cầu giữ nguyên khung và phong cách giao diện. Mục 3 và 6 chỉ đổi chữ hiển thị trong ô và hộp thoại có sẵn.
 
 Dừng và hỏi Owner nếu một hardening của unit Agent cần thêm quyền hoặc bỏ một bảo vệ đang có.
 
@@ -97,6 +97,31 @@ Test:
 - Ghi chú trong API.md: sự kiện bị xóa thì Agent gửi lại cùng `eventId` sẽ được nhận như mới; outbox Agent không giữ sự kiện lâu tới 30 ngày trong vận hành bình thường.
 - Test với `Clock` giả: xóa đúng theo ngày và theo số lượng, hai workspace độc lập, sự kiện mới nhất của mỗi cặp được giữ, workspace chỉ còn dòng được giữ mà vẫn vượt mức thì job kết thúc, dòng có `usb_device_id` NULL bị xóa theo ngày, Allow vẫn thành công với USB chỉ còn sự kiện cũ, `/device-states` không đổi.
 
+**6. Tên do Agent hoặc USB báo hiển thị an toàn** (Owner duyệt 06/12/2026).
+
+- Các chuỗi sau do người dùng máy trạm, thiết bị USB hoặc Agent tự đặt:
+  - tên USB và serial USB, lấy từ descriptor của thiết bị;
+  - hostname, tài khoản Linux, hệ điều hành, `sessionType`/`seat` và `enforcementFailure`, do Agent báo.
+- Desktop hiện các chuỗi này nguyên văn. Ký tự đảo chiều chữ như U+202E có thể làm tên hiển thị khác dữ liệu thật. Ký tự định dạng vô hình làm hai tên khác nhau trông giống hệt.
+- Lọc ở lớp hiển thị. Server giữ giá trị gốc làm bằng chứng, để tìm kiếm và chống trùng. Danh tính USB vẫn là HASH: chi tiết hiện HASH và ID đầy đủ theo `DESIGN.md`.
+- Thay `DesktopLabels.singleLineAuditName` bằng hàm `DesktopLabels.displayName(String)`:
+  - `null` trả `null`;
+  - bỏ mọi ký tự `\p{Cf}` trừ ZWNJ (U+200C) và ZWJ (U+200D). Nhóm này gồm mọi ký tự điều khiển hướng chữ (U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069) và các ký tự vô hình như U+200B, U+2060–U+2064, U+FEFF, U+00AD và ký tự tag;
+  - sau đó đổi mỗi chuỗi `\p{Cc}`, `\p{Zl}`, `\p{Zp}` liên tiếp thành một khoảng trắng;
+  - nếu kết quả rỗng thì nơi gọi dùng fallback hiện có, ví dụ ID máy hoặc "USB chưa có tên (HASH…)" như `auditWorkstation`/`auditUsb`.
+- Dùng hàm này ở **mọi nơi** Desktop hiện các chuỗi trên: ô bảng, tooltip, màn chi tiết, tiêu đề dialog, tiêu đề phạm vi máy trạm (`DesktopController` khoảng dòng 271), và hộp xác nhận Allow/Revoke (`deviceIdentity`/`ruleIdentity`). Trang USB không có màn chi tiết, nên hộp xác nhận là nơi admin đọc tên USB trước khi quyết định.
+- Dữ liệu, API, bố cục và cột giữ nguyên.
+- Test:
+  - Test `DesktopLabels` không cần FX:
+    - các ký tự U+202E, U+2066, U+200E, U+200F, U+061C, U+200B và U+FEFF bị bỏ;
+    - ZWJ và ZWNJ được giữ;
+    - xuống dòng thành khoảng trắng;
+    - `null` trả `null`;
+    - tên chỉ có ký tự bị lọc thì nơi gọi dùng fallback.
+  - Test `deviceIdentity` và `ruleIdentity` với tên và serial chứa U+202E.
+  - Tách các hàm tạo ô bảng đang viết inline trong `reload` thành hàm tĩnh có thể test không cần FX. Kiểm các trang Tổng quan (bảng hoạt động gần đây, dùng chung `eventCells`), Máy trạm, USB, Danh sách cho phép, Sự kiện USB và Nhật ký quản trị: mỗi trang có một dòng mang tên chứa U+202E và ô hiện tên đã lọc.
+  - `DesktopViewTest` chỉ chạy trên Windows. Ghi điều này vào candidate.
+
 ## 4. Các bước
 
 1. Test server: mỗi route có audit, gửi thiếu body, JSON sai, path sai kiểu, `@Valid` sai và lỗi ràng buộc, thì có đúng một dòng `FAILED`. Với 401/403 thì không có dòng nào. Chạy để thấy test fail.
@@ -105,7 +130,8 @@ Test:
 4. Desktop: hàm parse an toàn và test.
 5. Test bảng ngữ nghĩa bộ lọc demo và các sửa.
 6. Retention sự kiện USB và test.
-7. Tài liệu.
+7. Hàm hiển thị tên chung và test.
+8. Tài liệu.
 
 ## 5. Kiểm chứng tự động
 
@@ -120,7 +146,7 @@ Ghi NOT EXECUTED trong slice.
 
 - Thêm vào E22: sau khi cài gói mới, `usbshield-agent` active, heartbeat lên Central, Allow/Revoke hoạt động.
 - Thêm vào E22 bước 2: mỗi lần USBGuard khởi động, `usbshield-boot-policy` bỏ các rule `usbshield-managed`, và với `RestartMode=direct` Agent không khởi động lại. Agent chỉ thêm lại rule ở lần kiểm policy kế tiếp (60 s sau lần thành công, `HeartbeatCoordinator`). Cắm sẵn một USB đã Allow và một USB chưa Allow, rồi chạy `sudo systemctl kill -s KILL usbguard`. Khi ba unit đã `active` lại:
-  - ghi ngay `sudo usbguard list-rules` (IPC USBGuard chỉ cho `root`) để thấy rule `usbshield-managed` đã mất. Nếu lần kiểm của Agent chạy trước lệnh này và rule đã có lại, kiểm journal của `usbshield-agent` có lần reconcile sau thời điểm kill, không ghi FAIL;
+  - ghi ngay `sudo usbguard list-rules` (tài khoản đăng nhập không có quyền IPC USBGuard) để thấy rule `usbshield-managed` đã mất. Nếu lần kiểm của Agent chạy trước lệnh này và rule đã có lại, kiểm journal của `usbshield-agent` có lần reconcile sau thời điểm kill, không ghi FAIL;
   - trong khoảng 75 s, `sudo usbguard list-rules` có lại rule `usbshield-managed`;
   - USB đã Allow dùng lại được mà không cần rút ra cắm lại. Nếu phải cắm lại thì ghi FAIL kèm ghi chú;
   - USB chưa Allow vẫn bị chặn.

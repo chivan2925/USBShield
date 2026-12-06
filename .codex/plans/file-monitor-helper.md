@@ -253,6 +253,7 @@ Helper đọc tệp trong `agent/`:
 Thêm vào E21 phần helper và ghi NOT EXECUTED trong slice. Slice `file-activity-desktop` sẽ viết lại toàn bộ E21.
 
 - `findmnt -no FSTYPE` của USB ra `ntfs3`.
+- Ghi giá trị `/proc/sys/kernel/pid_max` của máy (giới hạn PID được dùng lại ở mục 3).
 - `systemctl is-active usbshield-file-monitor` ra `active`.
 - Sau khi Agent đã đăng ký và ghi cờ, chép tệp thì hàng đợi có bản ghi. Chỉ đếm dòng, không chép nội dung ra ngoài máy.
 - **Tháo USB an toàn** trong GNOME Files thành công khi helper đang chạy.

@@ -35,6 +35,7 @@ Không đổi Server, Agent, helper hoặc schema. Dừng nếu cần route ho�
   - chương trình và `exe`;
   - danh sách tệp con của dòng gộp.
 - Tên có `Lossy` hiện kèm nhãn "Tên chứa byte không hợp lệ".
+- Tên tệp, đường dẫn, chương trình, `exe`, hostname, tên USB và người dùng đều đi qua `DesktopLabels.displayName` (slice `cleanup-hardening`) ở mọi nơi hiện chúng: ô bảng, tooltip, chi tiết, tiêu đề dialog và danh sách tệp con. Bất kỳ người dùng máy trạm nào cũng đặt được tên tệp chứa U+202E. Test có tên tệp như vậy ở cả bảng và chi tiết.
 
 **Nhãn hướng** tiếng Việt: Máy → USB, USB → Máy, Đọc trên USB, Chạy trên USB, Trên USB. Bộ lọc Hướng có đủ năm giá trị.
 

@@ -94,11 +94,12 @@ final class DemoBackend implements DesktopBackend {
                 audits.add(audit(rule.endpointId(), rule.fingerprintValue(), 3L + rule.id() / endpointCount,
                         "POLICY_ALLOW", "Ví dụ cấp quyền cho USB thử", Instant.parse(rule.createdAt())));
             }
+            audits.add(failedAudit("POLICY_ALLOW", now.minusSeconds(600)));
+            if (deviceCount >= 20) {
+                audits.add(audit(id(0), "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                        5L, "POLICY_ALLOW", "Ví dụ USB không còn trong danh mục", now.minusSeconds(700)));
+            }
             for (int i = audits.size(); i < (deviceCount >= 20 ? 35 : 6); i++) {
-                if (i == revokeSamples + rules.size()) {
-                    audits.add(failedAudit("POLICY_ALLOW", now.minusSeconds(600)));
-                    continue;
-                }
                 var target = id(i % endpointCount);
                 var action = i % 2 == 0 ? "ENROLLMENT_TICKET_ISSUED" : "ENDPOINT_SLOT_CREATED";
                 audits.add(audit(null, target, null, action, null, now.minusSeconds(9000 + i * 35L)));
@@ -108,12 +109,12 @@ final class DemoBackend implements DesktopBackend {
         private String id(int index) { return "EP-DEMO-" + prefix + "-" + (index + 1); }
         private Audit audit(String endpoint, String subject, Long version, String action, String reason, Instant time) {
             return new Audit(username, action, subject, time.toString(), endpoint, version == null ? null : subject,
-                    version, reason, null, null, null, null, null, null, "SUCCEEDED");
+                    version, reason, null, null, null, null, null, null, "SUCCEEDED", null, null);
         }
 
         private Audit failedAudit(String action, Instant time) {
             return new Audit(username, action, "—", time.toString(), null, null, null, null,
-                    null, null, null, null, null, null, "FAILED");
+                    null, null, null, null, null, null, "FAILED", null, null);
         }
     }
 
@@ -227,15 +228,21 @@ final class DemoBackend implements DesktopBackend {
     @Override public Page<Audit> audit(int page) throws DesktopBackend.RequestFailure {
         var account = signedIn();
         return page(page, account.audits.stream().sorted(Comparator.comparing((Audit a) -> Instant.parse(a.occurredAt())).reversed()).map(a -> {
-            var endpoint = account.endpoints.get(a.endpointId());
+            var endpoint = account.endpoints.get(auditEndpointId(a));
+            String deviceName = a.deviceHash() == null ? null : account.devices.stream()
+                    .filter(d -> a.deviceHash().equals(d.hash()))
+                    .map(Device::name).filter(Objects::nonNull)
+                    .findFirst().orElse(null);
             var result = account.enforcement.getOrDefault(a.endpointId(), List.of()).stream()
                     .filter(e -> Objects.equals(a.policyVersion(), e.revokeRevision()) && e.hash().equals(a.deviceHash()))
                     .findFirst().orElse(null);
             return new Audit(a.actorUsername(), a.action(), a.targetId(), a.occurredAt(), a.endpointId(), a.deviceHash(),
-                    a.policyVersion(), a.reason(), endpoint == null ? null : endpoint.appliedPolicyVersion(),
+                    a.policyVersion(), a.reason(),
+                    a.policyVersion() == null || endpoint == null ? null : endpoint.appliedPolicyVersion(),
                     result == null ? null : result.status(), result == null ? null : result.receivedAt(),
                     result == null ? null : result.matched(), result == null ? null : result.verified(),
-                    result == null ? null : result.failure(), a.outcome());
+                    result == null ? null : result.failure(), a.outcome(),
+                    endpoint == null ? null : endpoint.hostname(), deviceName);
         }).toList());
     }
 

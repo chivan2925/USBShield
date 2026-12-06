@@ -263,10 +263,35 @@ class DesktopViewTest {
                     assertEquals(java.util.Set.of("Thành công", "Thất bại"), java.util.stream.IntStream
                             .range(0, table.getItems().size()).mapToObj(outcomes::getCellData)
                             .collect(java.util.stream.Collectors.toSet()));
+                    var workstations = table.getColumns().stream()
+                            .filter(c -> c.getText().equals("Máy trạm")).findFirst().orElseThrow();
+                    var usb = table.getColumns().stream().filter(c -> c.getText().equals("USB")).findFirst().orElseThrow();
+                    assertEquals("ubuntu-a-4", workstations.getCellData(0));
+                    assertEquals("USB mẫu 9", usb.getCellData(0));
+                    assertTrue(java.util.stream.IntStream.range(0, table.getItems().size())
+                            .mapToObj(usb::getCellData).anyMatch("USB chưa có tên (0123456789ab…)"::equals));
                     return null;
                 });
+                Platform.runLater(() -> openFirstRow(view));
+                await(() -> activeDialog(stage) != null);
+                String details = fx(() -> {
+                    var pane = (javafx.scene.control.DialogPane) activeDialog(stage).getScene().getRoot();
+                    String content = ((javafx.scene.control.TextArea) pane.getContent()).getText();
+                    ((Button) pane.lookupButton(javafx.scene.control.ButtonType.CLOSE)).fire();
+                    return content;
+                });
+                assertTrue(details.contains("Máy trạm: ubuntu-a-4"));
+                assertTrue(details.contains("ID máy trạm: EP-DEMO-A-4"));
+                assertTrue(details.contains("USB: USB mẫu 9"));
+                assertTrue(details.contains("HASH: fixture-A-usb-9"));
+                assertFalse(details.contains("Mã đối tượng: fixture-A-usb-9"));
             } finally {
-                fx(() -> { stage.close(); return null; });
+                fx(() -> {
+                    var dialog = activeDialog(stage);
+                    if (dialog != null) dialog.hide();
+                    stage.close();
+                    return null;
+                });
             }
         }
     }

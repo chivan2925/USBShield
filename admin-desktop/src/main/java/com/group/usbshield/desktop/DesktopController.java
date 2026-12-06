@@ -380,9 +380,9 @@ final class DesktopController implements AutoCloseable {
             case WHITELIST -> run(() -> client.whitelist(requestedPage, filters.search(), workstation, "", dates), this::presentWhitelist, true);
             case EVENTS -> loadEvents(requestedPage, workstation, filters, dates);
             case AUDIT -> run(() -> client.audit(requestedPage), page -> present(page,
-                    List.of("Thời điểm", "Tài khoản", "Thao tác", "Lý do", "Máy trạm", "USB / Đối tượng", "Revision", "Kết quả"),
+                    List.of("Thời điểm", "Tài khoản", "Thao tác", "Lý do", "Máy trạm", "USB", "Revision", "Kết quả"),
                     a -> cells(time(a.occurredAt()), a.actorUsername(), status(a.action()),
-                            auditReason(a), a.endpointId(), Objects.requireNonNullElse(a.deviceHash(), text(a.targetId())), a.policyVersion(),
+                            auditReason(a), DesktopLabels.auditWorkstation(a), DesktopLabels.auditUsb(a), a.policyVersion(),
                             DesktopLabels.adminOutcome(a.outcome()))), true);
             case SETTINGS -> throw new IllegalStateException("Settings has no data refresh");
         }
@@ -523,16 +523,26 @@ final class DesktopController implements AutoCloseable {
     }
 
     private void auditDetail(Audit a) {
-        String policy = a.policyVersion() == null ? "" : lines("ID máy trạm", a.endpointId(), "HASH", a.deviceHash(),
+        String endpointId = DesktopLabels.auditEndpointId(a);
+        String details = lines("Thao tác", status(a.action()), "Mã thao tác", a.action(),
+                "Tài khoản", a.actorUsername(), "Thời điểm", time(a.occurredAt()),
+                "Kết quả", DesktopLabels.adminOutcome(a.outcome()), "Lý do", auditReason(a),
+                "Máy trạm", DesktopLabels.singleLineAuditName(a.endpointName()));
+        if (endpointId != null) details += lines("ID máy trạm", endpointId);
+        details += lines("USB", DesktopLabels.singleLineAuditName(a.deviceName()));
+        if (a.deviceHash() != null && !a.deviceHash().isBlank()) details += lines("HASH", a.deviceHash());
+        String targetId = a.targetId();
+        if (targetId != null && !targetId.isBlank() && !"—".equals(targetId)
+                && !targetId.equals(endpointId) && !targetId.equals(a.deviceHash())) {
+            details += lines("Mã đối tượng", targetId);
+        }
+        String policy = a.policyVersion() == null ? "" : lines(
                 "Revision gửi", a.policyVersion(), "Revision đã ACK hiện tại", a.currentAppliedRevision());
         String enforcement = a.enforcementOutcome() == null ? "" : lines("Bằng chứng Revoke gần nhất đã lưu",
                 DesktopLabels.enforcement(a.enforcementOutcome()), "Central nhận", time(a.enforcementReceivedAt()),
                 "USB phù hợp", a.enforcementMatched(),
                 "Đã xác minh", a.enforcementVerified(), "Lỗi", a.enforcementFailure());
-        String text = lines("Thao tác", status(a.action()), "Mã thao tác", a.action(),
-                "Tài khoản", a.actorUsername(), "Đối tượng", a.targetId(), "Thời điểm", time(a.occurredAt()),
-                "Kết quả", DesktopLabels.adminOutcome(a.outcome()), "Lý do", auditReason(a)) + policy + enforcement;
-        var dialog = detailDialog("Nhật ký quản trị", text);
+        var dialog = detailDialog("Nhật ký quản trị", details + policy + enforcement);
         var checkRevoke = new ButtonType("Trạng thái thực thi Revoke", ButtonBar.ButtonData.OTHER);
         if ("POLICY_REVOKE".equals(a.action()) && a.endpointId() != null && a.deviceHash() != null) {
             dialog.getDialogPane().getButtonTypes().addFirst(checkRevoke);

@@ -474,6 +474,79 @@ class ServerApiIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.revokeObligations").isEmpty());
     }
 
+    @Test void auditReadsCurrentNamesFromTheOwningWorkspace() throws Exception {
+        admins.create("audit-names-a", WorkspaceTestData.PASSWORD);
+        admins.create("audit-names-b", WorkspaceTestData.PASSWORD);
+
+        login("audit-names-a");
+        var agentA = enroll();
+        String hashA = createAuditPolicyRows(agentA, "Audit Storage A", "audit-host-a");
+        var sessionA = session;
+
+        login("audit-names-b");
+        var agentB = enroll();
+        String hashB = createAuditPolicyRows(agentB, "Audit Storage B", "audit-host-b");
+        assertThat(hashB).isNotBlank().isEqualTo(hashA);
+        mvc.perform(post("/api/admin/enrollment/{id}/ticket", agentA.id())
+                .session(session).header("X-CSRF-TOKEN", csrf)).andExpect(status().isNotFound());
+
+        assertAuditNames(sessionA, agentA.id(), "audit-host-a", hashA, "Audit Storage A", 0);
+        assertAuditNames(session, agentB.id(), "audit-host-b", hashB, "Audit Storage B", 1);
+    }
+
+    private String createAuditPolicyRows(Agent agent, String deviceName, String hostname) throws Exception {
+        var event = ingestWorkspaceEvent(agent, deviceName, hostname);
+        long device = event.path("usbDeviceId").asLong();
+        String url = "/api/admin/endpoints/{id}/whitelist";
+        long entry = response(mvc.perform(post(url, agent.id()).session(session).header("X-CSRF-TOKEN", csrf)
+                .contentType("application/json").content(policyCommand(1, device)))
+                .andExpect(status().isOk())).path("id").asLong();
+        mvc.perform(delete(url + "/{entryId}", agent.id(), entry).session(session).header("X-CSRF-TOKEN", csrf)
+                .contentType("application/json").content(policyCommand(2, null))).andExpect(status().isNoContent());
+        // Rename after the policy, slot and ticket audit entries have been recorded.
+        mvc.perform(agentPost("/api/agent/heartbeat", agent, Map.of("endpointId", agent.id(), "hostname", hostname)))
+                .andExpect(status().isOk());
+        mvc.perform(delete("/api/admin/enrollment/{id}/credential", agent.id())
+                .session(session).header("X-CSRF-TOKEN", csrf)).andExpect(status().isNoContent());
+        return event.path("device").path("hash").asText();
+    }
+
+    private void assertAuditNames(MockHttpSession adminSession, String endpointId, String endpointName,
+                                  String hash, String deviceName, int expectedFailures) throws Exception {
+        var page = response(mvc.perform(get("/api/admin/audit").session(adminSession)).andExpect(status().isOk()));
+        var rows = new HashMap<String, JsonNode>();
+        int failures = 0;
+        for (var row : page.path("content")) {
+            if ("FAILED".equals(row.path("outcome").asText())) {
+                failures++;
+                assertThat(row.path("targetId").asText()).isEqualTo("—");
+                assertThat(row.path("endpointName").isNull()).isTrue();
+                assertThat(row.path("deviceName").isNull()).isTrue();
+            } else if (row.path("endpointId").asText().equals(endpointId)
+                    || row.path("targetId").asText().equals(endpointId)) {
+                assertThat(rows.put(row.path("action").asText(), row)).isNull();
+                assertThat(row.path("endpointName").asText()).isEqualTo(endpointName);
+            }
+        }
+        assertThat(failures).isEqualTo(expectedFailures);
+        assertThat(rows).containsOnlyKeys("POLICY_ALLOW", "POLICY_REVOKE", "ENDPOINT_SLOT_CREATED",
+                "ENROLLMENT_TICKET_ISSUED", "ENDPOINT_CREDENTIAL_REVOKED");
+        for (var row : rows.values()) {
+            if (row.path("action").asText().startsWith("POLICY_")) {
+                assertThat(row.path("endpointId").asText()).isEqualTo(endpointId);
+                assertThat(row.path("deviceHash").asText()).isEqualTo(hash);
+                assertThat(row.path("deviceName").asText()).isEqualTo(deviceName);
+            } else {
+                assertThat(row.path("targetId").asText()).isEqualTo(endpointId);
+                assertThat(row.path("endpointId").isNull()).isTrue();
+                assertThat(row.path("currentAppliedRevision").isNull()).isTrue();
+                assertThat(row.path("deviceName").isNull()).isTrue();
+            }
+        }
+        assertThat(page.path("totalElements").asInt()).isEqualTo(6 + expectedFailures);
+        assertThat(page.path("content").size()).isEqualTo(6 + expectedFailures);
+    }
+
     @Test void policyReasonsAreAuditedWithTheActorAtTheTimeAndRollbackWithTheChange() throws Exception {
         String original = "policy-history-admin";
         String renamed = "policy-history-renamed";

@@ -43,11 +43,18 @@ class CentralClientTest {
                 assertEquals("usb-user", client.events(0, Map.of("username", "usb-user")).content().getFirst().linuxUsername());
                 assertEquals("USB_POLICY_BLOCKED", client.event(4).decisionReason());
                 assertNull(client.event(4).demoPolicy());
-                var audit = client.audit(0).content().getFirst();
+                var auditRows = client.audit(0).content();
+                var audit = auditRows.getFirst();
                 assertEquals("test-admin", audit.actorUsername());
                 assertEquals("EP-TEST", audit.endpointId());
                 assertEquals(3L, audit.policyVersion());
                 assertEquals("Kết thúc sao lưu", audit.reason());
+                assertEquals("fixture workstation", audit.endpointName());
+                assertEquals("fixture USB", audit.deviceName());
+                var oldAudit = auditRows.getLast();
+                assertEquals("EP-OLD", oldAudit.endpointId());
+                assertNull(oldAudit.endpointName());
+                assertNull(oldAudit.deviceName());
                 client.allow("EP-TEST", 9, "Sao lưu định kỳ", 1, UUID.randomUUID());
                 client.revoke("EP-TEST", 12, "Kết thúc sao lưu", 2, UUID.randomUUID());
                 assertEquals("EP-TEST", client.allocateSlot(UUID.randomUUID(), "Fixture").endpointId());
@@ -167,8 +174,11 @@ class CentralClientTest {
             case "/api/admin/events/4" -> respond(exchange, 200, event);
             case "/api/admin/audit" -> respond(exchange, 200, page("""
                     {"actorUsername":"test-admin","action":"POLICY_REVOKE","endpointId":"EP-TEST",
-                     "deviceHash":"hash-synthetic","policyVersion":3,"reason":"Kết thúc sao lưu","outcome":"SUCCEEDED"}
-                    """, 1));
+                     "deviceHash":"hash-synthetic","policyVersion":3,"reason":"Kết thúc sao lưu","outcome":"SUCCEEDED",
+                     "endpointName":"fixture workstation","deviceName":"fixture USB"},
+                    {"actorUsername":"test-admin","action":"POLICY_ALLOW","endpointId":"EP-OLD",
+                     "deviceHash":"hash-legacy","outcome":"SUCCEEDED"}
+                    """, 2));
             case "/api/admin/endpoints/EP-TEST/whitelist" -> {
                 var body = new ObjectMapper().readTree(exchange.getRequestBody().readAllBytes());
                 respond(exchange, method.equals("POST") && body.path("usbDeviceId").asLong() == 9

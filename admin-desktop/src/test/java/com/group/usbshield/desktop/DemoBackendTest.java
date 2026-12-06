@@ -63,6 +63,26 @@ class DemoBackendTest {
         }
     }
 
+    @Test void auditResolvesNamesFromTheSignedInDemoAccount() throws Exception {
+        try (var demo = new DemoBackend()) {
+            demo.login("demo-admin", DemoBackend.PASSWORD);
+            var policy = demo.audit(0).content().getFirst();
+            assertEquals("ubuntu-a-4", policy.endpointName());
+            assertEquals("USB mẫu 9", policy.deviceName());
+            assertTrue(demo.audit(0).content().stream().anyMatch(row ->
+                    row.deviceHash() != null && row.deviceName() == null && "ubuntu-a-1".equals(row.endpointName())));
+
+            var slot = demo.allocateSlot(UUID.randomUUID(), "demo-audit-new-host");
+            var slotAudit = demo.audit(0).content().getFirst();
+            assertEquals("ENDPOINT_SLOT_CREATED", slotAudit.action());
+            assertEquals(slot.endpointId(), slotAudit.targetId());
+            assertEquals("demo-audit-new-host", slotAudit.endpointName());
+            assertNull(slotAudit.endpointId());
+            assertNull(slotAudit.currentAppliedRevision());
+            assertNull(slotAudit.deviceName());
+        }
+    }
+
     @Test void allowTracksWhitelistWithoutChangingUsbDecisionAndRevokeRecordsIndependentEvidence() throws Exception {
         try (var demo = new DemoBackend()) {
             demo.login("demo-admin", DemoBackend.PASSWORD);

@@ -58,7 +58,8 @@ final class CentralData {
     record Audit(String actorUsername, String action, String targetId, String occurredAt,
                  String endpointId, String deviceHash, Long policyVersion, String reason, Long currentAppliedRevision,
                  String enforcementOutcome, String enforcementReceivedAt, Integer enforcementMatched,
-                 Integer enforcementVerified, String enforcementFailure, String outcome) {}
+                 Integer enforcementVerified, String enforcementFailure, String outcome,
+                 String endpointName, String deviceName) {}
     record Slot(String endpointId) {}
     record Ticket(String expiresAt, String enrollmentToken) {
         @Override public String toString() { return "Ticket[expiresAt=" + expiresAt + "]"; }

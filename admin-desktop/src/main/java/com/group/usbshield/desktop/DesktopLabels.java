@@ -56,6 +56,9 @@ final class DesktopLabels {
             case "UNKNOWN" -> "Chưa xác định";
             case "POLICY_ALLOW" -> "Cấp quyền USB";
             case "POLICY_REVOKE" -> "Thu hồi quyền USB";
+            case "FILE_MONITOR_ENABLED" -> "Bật theo dõi tệp";
+            case "FILE_MONITOR_DISABLED" -> "Tắt theo dõi tệp";
+            case "FILE_MONITOR_CHANGE" -> "Đổi theo dõi tệp";
             case "ADMIN_CREATED" -> "Tạo tài khoản";
             case "ADMIN_CREDENTIAL_CHANGED", "ADMIN_CREDENTIALS_CHANGED" -> "Đổi thông tin đăng nhập";
             case "ADMIN_USERNAME_CHANGED" -> "Đổi tên đăng nhập";

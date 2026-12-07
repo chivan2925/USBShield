@@ -22,6 +22,10 @@ interface DesktopBackend extends AutoCloseable {
     Page<Rule> whitelist(int page, String search, String endpoint, String hash, DateRange dates) throws IOException, InterruptedException;
     Page<Event> events(int page, Map<String, String> filters) throws IOException, InterruptedException;
     Event event(long id) throws IOException, InterruptedException;
+    Page<FileActivity> fileActivity(int page, Map<String, String> filters) throws IOException, InterruptedException;
+    FileActivity fileActivityDetail(long id) throws IOException, InterruptedException;
+    FileMonitorRevision setFileMonitor(String endpoint, boolean enabled, String reason, long revision, UUID operation)
+            throws IOException, InterruptedException;
     Page<Audit> audit(int page) throws IOException, InterruptedException;
     void allow(String endpoint, long device, String reason, long revision, UUID operation) throws IOException, InterruptedException;
     void revoke(String endpoint, long rule, String reason, long revision, UUID operation) throws IOException, InterruptedException;

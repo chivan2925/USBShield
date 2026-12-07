@@ -13,6 +13,16 @@ Dòng **Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay** xuất
 
 Trên **Máy trạm**, **USB**, **Danh sách cho phép**, và **Sự kiện USB**, nhập từ khóa trong ô **Tìm kiếm**. Nút **Tìm** áp dụng từ khóa, khoảng ngày và các bộ lọc có trên trang. **Tải lại** xóa bộ lọc và về trang đầu. Ngày tính theo giờ Windows, gồm cả ngày kết thúc. **Máy trạm** lọc theo lần liên lạc cuối, **USB** theo lần ghi nhận cuối, **Danh sách cho phép** theo thời điểm cấp, **Sự kiện USB** theo thời điểm quan sát.
 
+## Hoạt động tệp
+
+Mở **Hoạt động tệp** để xem các thao tác đã ghi nhận trên USB NTFS dùng `ntfs3`. **Tìm** áp dụng ID máy trạm, HASH USB, hướng, trạng thái, từ khóa và khoảng ngày theo giờ Windows. Nhập `UNKNOWN` vào ô HASH USB để tìm bản ghi chưa xác định USB. Chọn **Xem chi tiết** để đọc đường dẫn, mức bằng chứng, nguyên nhân, chương trình và các tệp con của dòng thư mục. Trang **Sự kiện USB** vẫn là nơi xem lần cắm, rút và ACK Allow/Revoke.
+
+- **Đang chép** là lần chép còn mở. **Không đầy đủ** cho biết lượt chép kết thúc với dữ liệu không đầy đủ. **Không rõ** cho biết hệ thống chưa xác định được kết quả.
+- **Bị gián đoạn** có thể kèm **Thu hồi quyền** hoặc **Đã rút USB** nếu Agent liên kết được nguyên nhân. **Mất bản ghi** và cảnh báo không hỗ trợ cho biết giới hạn quan sát.
+- **Đã xong** nghĩa là chương trình đã ghi xong. Dùng **Tháo USB an toàn** để chắc dữ liệu đã lưu.
+
+Vào **Máy trạm**, mở chi tiết một máy rồi chọn **Bật theo dõi tệp** hoặc **Tắt theo dõi tệp**. Nhập lý do và xác nhận. Khi Central báo xung đột revision, chọn **Tải lại** rồi kiểm tra trạng thái trước khi thử lại. Dòng **Agent chưa nhận thay đổi** cho biết trạng thái Agent báo đang lệch với cờ đã đặt. **Agent không ghi được cờ cho helper** cho biết lỗi ghi cờ. Xem lý do và revision đã ghi tại **Nhật ký quản trị**.
+
 ## Cho phép và thu hồi quyền USB
 
 1. Mở bảng **USB**, chọn đúng máy và USB rồi bấm **Cho phép** hoặc **Thu hồi** trên dòng. Có thể mở **Quyền cho phép** từ chi tiết máy trạm, mở chi tiết quy tắc và dùng **Thu hồi quyền USB**.

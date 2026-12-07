@@ -37,6 +37,7 @@
                         <Button fx:id="devicesNav" text="USB" maxWidth="Infinity" onAction="#openDevices" styleClass="nav"/>
                         <Button fx:id="whitelistNav" text="Danh sách cho phép" maxWidth="Infinity" onAction="#openWhitelist" styleClass="nav"/>
                         <Button fx:id="eventsNav" text="Sự kiện USB" maxWidth="Infinity" onAction="#openEvents" styleClass="nav"/>
+                        <Button fx:id="fileActivityNav" text="Hoạt động tệp" maxWidth="Infinity" onAction="#openFileActivity" styleClass="nav"/>
                         <Button fx:id="auditNav" text="Nhật ký quản trị" maxWidth="Infinity" onAction="#openAudit" styleClass="nav"/>
                         <Region VBox.vgrow="ALWAYS"/>
                         <Label fx:id="identity" styleClass="sidebar-account" wrapText="true"/>
@@ -62,6 +63,10 @@
                         <VBox fx:id="dataPane" spacing="15" VBox.vgrow="ALWAYS">
                             <FlowPane fx:id="searchBar" alignment="CENTER_LEFT" hgap="7" vgap="6">
                                 <TextField fx:id="query" promptText="Tìm kiếm" onAction="#search"/>
+                                <TextField fx:id="fileEndpointFilter" promptText="ID máy trạm" accessibleText="ID máy trạm"
+                                           prefWidth="145" visible="false" managed="false" onAction="#search"/>
+                                <TextField fx:id="fileUsbFilter" promptText="HASH USB" accessibleText="HASH USB"
+                                           prefWidth="145" visible="false" managed="false" onAction="#search"/>
                                 <ComboBox fx:id="stateFilter" promptText="Tất cả" minWidth="115"/>
                                 <ComboBox fx:id="eventType" promptText="Tất cả" minWidth="115" accessibleText="Loại sự kiện"/>
                                 <Label fx:id="fromLabel" text="Từ ngày"/>

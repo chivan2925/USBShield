@@ -14,6 +14,37 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DemoBackendTest {
+    @Test void fileActivityDemoFiltersFoldersAndChangesDesiredMonitorState() throws Exception {
+        try (var demo = new DemoBackend()) {
+            demo.login("demo-admin", DemoBackend.PASSWORD);
+            var rows = demo.fileActivity(0, java.util.Map.of()).content();
+            assertEquals(15, rows.size());
+            for (String state : java.util.List.of("ACTIVE", "DONE", "INCOMPLETE", "INTERRUPTED", "UNKNOWN")) {
+                var filtered = demo.fileActivity(0, java.util.Map.of("state", state)).content();
+                assertFalse(filtered.isEmpty());
+                assertTrue(filtered.stream().allMatch(r -> state.equals(r.state())));
+            }
+            for (String direction : java.util.List.of("HOST_TO_USB", "USB_TO_HOST", "READ", "EXEC", "ON_USB")) {
+                var filtered = demo.fileActivity(0, java.util.Map.of("direction", direction)).content();
+                assertFalse(filtered.isEmpty());
+                assertTrue(filtered.stream().allMatch(r -> direction.equals(r.direction())));
+            }
+            var folder = demo.fileActivity(0, java.util.Map.of("q", "kế hoạch.txt")).content().getFirst();
+            assertEquals("COPY_DIRECTORY", folder.operation());
+            assertEquals(3, demo.fileActivityDetail(folder.id()).children().size());
+            assertEquals(folder.id(), demo.fileActivity(0, java.util.Map.of("q", "kế hoạch.txt",
+                    "endpointId", folder.endpointId(), "deviceHash", folder.deviceHash(),
+                    "from", folder.occurredAt(), "to", folder.occurredAt())).content().getFirst().id());
+            var endpoint = demo.endpoint(folder.endpointId());
+            assertTrue(endpoint.fileMonitorEnabled());
+            demo.setFileMonitor(endpoint.endpointId(), false, "Tạm dừng", endpoint.policyVersion(), java.util.UUID.randomUUID());
+            assertFalse(demo.endpoint(endpoint.endpointId()).fileMonitorEnabled());
+            assertEquals("ON", demo.endpoint(endpoint.endpointId()).fileMonitorReported());
+            assertEquals(409, assertThrows(DesktopBackend.RequestFailure.class, () ->
+                    demo.setFileMonitor(endpoint.endpointId(), true, "Bật lại", endpoint.policyVersion(),
+                            java.util.UUID.randomUUID())).status());
+        }
+    }
     @Test void demoFilterSemanticsMatchTheAdminPages() throws Exception {
         var now = Instant.parse("2026-12-06T12:00:00Z");
         var oneSecond = new CentralData.DateRange(now, now.plusSeconds(1));

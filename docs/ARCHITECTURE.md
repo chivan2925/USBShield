@@ -62,6 +62,8 @@ Gói Agent R1 bật Allow/Revoke native (`native-revoke-enabled: true` trong c�
 
 ## Helper theo dõi tệp USB
 
+[Sơ đồ luồng hoạt động tệp, cờ theo dõi và nguyên nhân gián đoạn](../diagrams/file-monitor.svg)
+
 Gói Agent chạy `usbshield-file-monitor` như một dịch vụ riêng trên Ubuntu. Helper gắn mark fanotify lên USB Mass Storage dùng `ntfs3`, quan sát metadata và ghi JSON Lines vào hàng đợi riêng. Quyền duyệt thiết bị và áp dụng quy tắc vẫn thuộc Agent và USBGuard.
 
 Helper ghi JSON Lines vào queue bền vững. Sau heartbeat thành công, một worker riêng của Agent đọc các dòng đã kết thúc bằng LF, bổ sung HASH và nguyên nhân nếu có bằng chứng, rồi gửi lô về Central. Worker ghi cursor bằng rename nguyên tử sau khi Central trả kết quả của lô. Central dùng khóa receipt theo workspace, endpoint và event ID để chống trùng, gộp START/FINISH theo transfer ID và gộp tệp con theo tóm tắt thư mục. Tên USB được tra theo HASH lúc Admin đọc, kể cả khi catalog xuất hiện sau hoạt động tệp. [Hợp đồng helper](../packaging/file-monitor/README.md)
@@ -83,6 +85,6 @@ Central dọn hoạt động tệp theo thời điểm nhận, giữ tối đa 3
 - [Workspace, enrollment và chuyển đổi dữ liệu](adr/0001-workspace-enrollment.md)
 - [Policy versioning và xác nhận Revoke](adr/0002-policy-sync-revoke.md)
 - [Central Desktop và cài đặt Windows](adr/0004-desktop-windows-installation.md)
-- [Theo dõi hoạt động tệp trên USB](adr/0005-usb-file-activity.md) (mục tiêu, chưa triển khai)
+- [Theo dõi hoạt động tệp trên USB](adr/0005-usb-file-activity.md)
 
 ADR 0003 thuộc pilot theo dõi tệp bằng Linux Audit, đã gỡ cùng migration V10. ADR 0005 thay hướng đó.

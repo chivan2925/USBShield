@@ -2,8 +2,10 @@ package com.group.usbshield.desktop;
 
 import com.fasterxml.jackson.annotation.JsonIgnore;
 
+import java.math.BigInteger;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /** Representations of the Admin API. Policy enforcement stays on Central and Agent. */
 final class CentralData {
@@ -30,7 +32,23 @@ final class CentralData {
     record Dashboard(Summary summary, EndpointCounts endpoints, List<Event> recent) {}
     record Endpoint(String endpointId, String hostname, String ipAddress, String operatingSystem,
                     String currentUser, String status, String lastSeen, Long policyVersion, Long appliedPolicyVersion,
-                    String usbGuardStatus, String usbGuardCheckedAt, boolean usbGuardStale) {}
+                    String usbGuardStatus, String usbGuardCheckedAt, boolean usbGuardStale,
+                    Boolean fileMonitorEnabled, String fileMonitorReported) {}
+
+    record FileMonitorRevision(boolean fileMonitorEnabled, long policyVersion) {}
+
+    record FileActivity(long id, String recordType, String endpointId, String endpointName, String deviceHash,
+                        String deviceName, String operation, String direction, String evidence, String state,
+                        String cause, String agentCause, String usbPath, String homePath, String fileName,
+                        BigInteger sizeBytes, String linuxUsername, String program, String exe, String groupId,
+                        Long fileCount, String occurredAt, List<String> lossyFields, boolean truncated,
+                        boolean deviceAmbiguous, String deviceVidPid, String devicePort, String deviceSerial,
+                        Map<String, String> rawBytesB64, List<FileActivity> children) {
+        FileActivity {
+            lossyFields = lossyFields == null ? List.of() : List.copyOf(lossyFields);
+            children = children == null ? List.of() : List.copyOf(children);
+        }
+    }
     record Enforcement(String hash, long revokeRevision, String status, String receivedAt,
                        String validUntil, Integer matched, Integer verified, String failure) {}
     record EndpointDetail(Endpoint endpoint, List<Enforcement> enforcement) {}

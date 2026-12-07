@@ -1,6 +1,6 @@
 # ADR 0005 — Theo dõi hoạt động tệp trên USB
 
-**Trạng thái:** Owner đã duyệt hướng thiết kế ngày 03/12/2026 (quyết định D09 trong [Blueprint](../../BLUEPRINT.md#3-quyết-định-owner-và-các-chi-tiết-cần-review-trước-implementation)). **Chưa triển khai.** Hành vi chi tiết và kiểm thử nằm trong plan của slice tương ứng, sau đó được ghi vào các guide khi code hoàn tất.
+**Trạng thái** — Đã triển khai phần bản ghi kết quả và cờ bật/tắt theo máy trạm của D09. Owner duyệt hướng thiết kế ngày 03/12/2026. Nghiệm thu tổng theo [E21](../LAB_ACCEPTANCE_GUIDE.md#kiểm-hoạt-động-tệp-trên-usb-e21) còn chờ thực hiện.
 
 ## Bối cảnh
 
@@ -45,7 +45,7 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
    - Tiến độ không bền vững: helper ghi ảnh chụp các lần chép đang chạy vào tmpfs (`/run`) tối đa mỗi giây. Agent gửi ảnh chụp khi có thay đổi, tối đa mỗi 2 giây, trên luồng riêng không chặn heartbeat. Mất LAN thì bỏ tiến độ, bản ghi kết thúc vẫn được gửi khi nối lại.
 7. **Bật/tắt.** Mỗi máy trạm có cờ theo dõi tệp trong policy snapshot, **mặc định bật**. Admin đổi trong chi tiết máy trạm, việc đổi cờ được ghi audit và tăng revision. Agent ghi cờ cho helper bằng tệp tạm rồi đổi tên, lúc khởi động (từ checkpoint bền vững), khi khôi phục offline và trước khi ACK. Helper lưu giá trị cuối trong thư mục trạng thái riêng, nên thiếu tệp cờ là giữ giá trị cuối và trạng thái tắt còn sau reboot. Máy chưa đăng ký (chưa từng có cờ) thì helper không thu. Khi tắt, các bản ghi đã thu trước đó vẫn được gửi.
 8. **Lưu trữ tại Central.** Giữ 30 ngày tính từ lúc nhận hoặc tối đa 200.000 bản ghi mỗi workspace, chạm mức nào trước thì dọn theo mức đó. Dọn hằng ngày và ghi số bản ghi đã dọn. Không xuất dữ liệu và không đọc nội dung tệp.
-9. **Hiển thị.** Desktop có trang **Hoạt động tệp** (Owner chọn 03/12/2026) với tìm kiếm, lọc theo máy trạm, USB, hướng, trạng thái và khoảng ngày, 15 dòng mỗi trang. Dòng đang chạy có thanh tiến độ và số byte, đổi thành trạng thái cuối khi xong. Khi biết dung lượng nguồn thì hiện phần trăm, không thì hiện số byte và tốc độ. Desktop chỉ tự tải lại khoảng 2 giây một lần khi trang đang mở và cửa sổ đang được chọn. Dòng gộp mở được chi tiết từng tệp. Trang **Sự kiện USB** giữ nguyên.
+9. **Hiển thị.** Desktop có trang **Hoạt động tệp** với tìm kiếm, lọc theo máy trạm, USB, hướng, trạng thái và khoảng ngày, 15 dòng mỗi trang. Dòng gộp mở được chi tiết từng tệp. Trang **Sự kiện USB** giữ nguyên. Dòng **Đang chép** và trạng thái cuối phản ánh bản ghi Central đã nhận. Thanh tiến độ, tốc độ và tự tải lại là phần thiết kế tiến độ trực tiếp còn lại.
 
 ## Hệ quả
 
@@ -61,4 +61,4 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
 - fanotify không báo khi ntfs3 mất thiết bị. Helper theo dõi mountinfo và sysfs để phát hiện USB bị chặn hoặc rút.
 - Cần xác minh trong lab rằng udisks2 trên Ubuntu 24.04 mount NTFS bằng `ntfs3`. Nếu mặc định là `ntfs-3g`, slice cài đặt phải cấu hình udisks2 hoặc mọi USB NTFS sẽ là `UNSUPPORTED_FILESYSTEM`.
 - Tên tệp có thể là dữ liệu nhạy cảm. Chỉ Admin của workspace sở hữu máy trạm được đọc. Log của helper và Agent không ghi tên tệp. Gỡ gói với purge xóa hàng đợi.
-- Cần migration mới, Agent API, Admin API, trang Desktop, gói `.deb` thêm helper và unit systemd, cùng sơ đồ luồng file monitor. Tiến độ trực tiếp cần slice chịu tải 100 máy hoàn tất trước.
+- Các giới hạn của bản ghi và luồng hiện hành nằm trong [kiến trúc](../ARCHITECTURE.md#helper-theo-dõi-tệp-usb) và [hướng dẫn Admin](../ADMIN_GUIDE.md#hoạt-động-tệp).

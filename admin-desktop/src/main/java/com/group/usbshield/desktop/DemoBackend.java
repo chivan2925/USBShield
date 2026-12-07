@@ -35,6 +35,7 @@ final class DemoBackend implements DesktopBackend {
         private final List<Device> devices = new ArrayList<>();
         private final List<Rule> rules = new ArrayList<>();
         private final List<Event> events = new ArrayList<>();
+        private final List<FileActivity> fileActivity;
         private final List<Audit> audits = new ArrayList<>();
         private final Map<String, List<Enforcement>> enforcement = new HashMap<>();
         private final Set<UUID> installations = new HashSet<>();
@@ -51,7 +52,7 @@ final class DemoBackend implements DesktopBackend {
                         i < 3 ? "ONLINE" : "OFFLINE", now.minusSeconds(i < 3 ? i * 5L : 3600L * i).toString(),
                         7L, switch (i) { case 0, 2 -> 7L; case 1, 4 -> 6L; default -> 5L; },
                         switch (i) { case 0, 3 -> "READY"; case 1, 4 -> "DEGRADED"; default -> "UNAVAILABLE"; },
-                        now.minusSeconds(i * 30L).toString(), i >= 3);
+                        now.minusSeconds(i * 30L).toString(), i >= 3, true, i == 1 ? "UNAVAILABLE" : "ON");
                 endpoints.put(endpoint.endpointId(), endpoint);
             }
             for (int i = 0; i < deviceCount; i++) {
@@ -64,6 +65,7 @@ final class DemoBackend implements DesktopBackend {
                 devices.add(device);
                 if (granted) rules.add(rule(device, i + 1L, now.minusSeconds(6300)));
             }
+            fileActivity = DemoFileActivity.samples(devices, now);
             for (int i = 0; i < deviceCount * 4; i++) {
                 var usb = devices.get(i % deviceCount);
                 int generation = i / deviceCount;
@@ -226,6 +228,41 @@ final class DemoBackend implements DesktopBackend {
         return signedIn().events.stream().filter(e -> e.id() == id).findFirst().orElseThrow(() -> reject(404));
     }
 
+    @Override public Page<FileActivity> fileActivity(int page, Map<String, String> filters) throws DesktopBackend.RequestFailure {
+        String query = get(filters, "q");
+        String hash = get(filters, "deviceHash");
+        Instant from = instant(filters, "from");
+        Instant to = instant(filters, "to");
+        return page(page, signedIn().fileActivity.stream()
+                .filter(r -> equal(get(filters, "endpointId"), r.endpointId()))
+                .filter(r -> "UNKNOWN".equals(hash) ? r.deviceHash() == null : equal(hash, r.deviceHash()))
+                .filter(r -> equal(get(filters, "direction"), r.direction()))
+                .filter(r -> equal(get(filters, "state"), r.state()))
+                .filter(r -> within(r.occurredAt(), from, to, true))
+                .filter(r -> matches(query, r.fileName(), r.endpointId(), r.endpointName(), r.deviceName(), r.linuxUsername())
+                        || r.children().stream().anyMatch(child -> matches(query, child.fileName())))
+                .sorted(Comparator.comparing((FileActivity r) -> Instant.parse(r.occurredAt()))
+                        .thenComparing(FileActivity::id).reversed()).toList());
+    }
+
+    @Override public FileActivity fileActivityDetail(long id) throws DesktopBackend.RequestFailure {
+        return signedIn().fileActivity.stream().filter(r -> r.id() == id).findFirst().orElseThrow(() -> reject(404));
+    }
+
+    @Override public FileMonitorRevision setFileMonitor(String id, boolean enabled, String reason, long revision, UUID operation)
+            throws DesktopBackend.RequestFailure {
+        String action = enabled ? "FILE_MONITOR_ENABLED" : "FILE_MONITOR_DISABLED";
+        var e = forMutation(id, revision, action);
+        if (Boolean.valueOf(enabled).equals(e.fileMonitorEnabled())) return new FileMonitorRevision(enabled, revision);
+        long next = revision + 1;
+        session.endpoints.put(id, new Endpoint(id, e.hostname(), e.ipAddress(), e.operatingSystem(),
+                e.currentUser(), e.status(), e.lastSeen(), next, e.appliedPolicyVersion(), e.usbGuardStatus(),
+                e.usbGuardCheckedAt(), e.usbGuardStale(), enabled, e.fileMonitorReported()));
+        session.audits.add(new Audit(session.username, action, id, clock.instant().toString(), id, null, next, reason,
+                null, null, null, null, null, null, "SUCCEEDED", e.hostname(), null));
+        return new FileMonitorRevision(enabled, next);
+    }
+
     @Override public Page<Audit> audit(int page) throws DesktopBackend.RequestFailure {
         var account = signedIn();
         return page(page, account.audits.stream().sorted(Comparator.comparing((Audit a) -> Instant.parse(a.occurredAt())).reversed()).map(a -> {
@@ -239,7 +276,8 @@ final class DemoBackend implements DesktopBackend {
                     .findFirst().orElse(null);
             return new Audit(a.actorUsername(), a.action(), a.targetId(), a.occurredAt(), a.endpointId(), a.deviceHash(),
                     a.policyVersion(), a.reason(),
-                    a.policyVersion() == null || endpoint == null ? null : endpoint.appliedPolicyVersion(),
+                    a.policyVersion() == null || endpoint == null || a.action().startsWith("FILE_MONITOR_")
+                            ? null : endpoint.appliedPolicyVersion(),
                     result == null ? null : result.status(), result == null ? null : result.receivedAt(),
                     result == null ? null : result.matched(), result == null ? null : result.verified(),
                     result == null ? null : result.failure(), a.outcome(),
@@ -292,7 +330,7 @@ final class DemoBackend implements DesktopBackend {
         if (!account.installations.add(installation)) throw reject(409);
         String id = account.id(account.endpoints.size());
         account.endpoints.put(id, new Endpoint(id, hostname, null, null, null, "OFFLINE",
-                null, 1L, 0L, null, null, true));
+                null, 1L, 0L, null, null, true, true, null));
         account.audits.add(account.audit(null, id, null, "ENDPOINT_SLOT_CREATED", null, clock.instant()));
         return new Slot(id);
     }
@@ -307,7 +345,7 @@ final class DemoBackend implements DesktopBackend {
         var endpoint = endpoint(id);
         session.endpoints.put(id, new Endpoint(id, endpoint.hostname(), endpoint.ipAddress(), endpoint.operatingSystem(),
                 null, "OFFLINE", endpoint.lastSeen(), endpoint.policyVersion(), 0L, endpoint.usbGuardStatus(),
-                endpoint.usbGuardCheckedAt(), true));
+                endpoint.usbGuardCheckedAt(), true, endpoint.fileMonitorEnabled(), null));
         session.audits.add(session.audit(null, id, null, "ENDPOINT_CREDENTIAL_REVOKED", null, clock.instant()));
     }
 
@@ -340,7 +378,7 @@ final class DemoBackend implements DesktopBackend {
         long revision = e.policyVersion() + 1;
         session.endpoints.put(e.endpointId(), new Endpoint(e.endpointId(), e.hostname(), e.ipAddress(), e.operatingSystem(),
                 e.currentUser(), e.status(), e.lastSeen(), revision, applied ? revision : e.appliedPolicyVersion(),
-                e.usbGuardStatus(), e.usbGuardCheckedAt(), e.usbGuardStale()));
+                e.usbGuardStatus(), e.usbGuardCheckedAt(), e.usbGuardStale(), e.fileMonitorEnabled(), e.fileMonitorReported()));
     }
 
     private void replaceDevice(Device before, String status, String decision, Boolean granted, String time) {

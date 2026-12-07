@@ -124,6 +124,22 @@ final class CentralClient implements DesktopBackend {
         return get("/api/admin/events/" + id, Event.class);
     }
 
+    @Override public Page<FileActivity> fileActivity(int page, Map<String, String> filters)
+            throws IOException, InterruptedException {
+        return page("/api/admin/file-activity", page, filters, FileActivity.class);
+    }
+
+    @Override public FileActivity fileActivityDetail(long id) throws IOException, InterruptedException {
+        return get("/api/admin/file-activity/" + id, FileActivity.class);
+    }
+
+    @Override public FileMonitorRevision setFileMonitor(String endpoint, boolean enabled, String reason,
+                                                        long revision, UUID operation) throws IOException, InterruptedException {
+        return mutate("PUT", endpointPath(endpoint) + "/file-monitor",
+                Map.of("enabled", enabled, "reason", reason, "expectedRevision", revision, "operationId", operation),
+                FileMonitorRevision.class);
+    }
+
     @Override public Page<Audit> audit(int page) throws IOException, InterruptedException {
         return page("/api/admin/audit", page, Map.of(), Audit.class);
     }

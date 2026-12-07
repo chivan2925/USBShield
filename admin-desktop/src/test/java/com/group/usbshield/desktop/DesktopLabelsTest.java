@@ -133,7 +133,7 @@ class DesktopLabelsTest {
 
     private static CentralData.Endpoint reportedEndpoint() {
         return new CentralData.Endpoint("EP-1", "ho\u202est", null, "Ubun\u202etu", "us\u202eer",
-                "ONLINE", null, 3L, 2L, "HEALTHY", null, false);
+                "ONLINE", null, 3L, 2L, "HEALTHY", null, false, null, null);
     }
 
     private static CentralData.Event reportedEvent() {

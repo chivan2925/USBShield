@@ -50,6 +50,57 @@ class DesktopViewTest {
 
     @AfterAll static void stopToolkit() { Platform.exit(); }
 
+    @Test void opensFileActivityInTheExistingTableAndShowsSafeFileDetails() throws Exception {
+        var backend = new DemoBackend();
+        try (var controller = new DesktopController(backend)) {
+            var view = signIn(controller, 1180, 760, "demo-admin", DemoBackend.PASSWORD);
+            fx(() -> {
+                button(view, "Hoạt động tệp").fire();
+                return null;
+            });
+            await(() -> !view.lookup("#workspace").isDisabled());
+            fx(() -> {
+                var table = (TableView<?>) view.lookup("#table");
+                assertEquals(15, table.getItems().size());
+                assertEquals("Tệp", table.getColumns().get(5).getText());
+                var row = (DesktopTable.Row) table.getItems().get(1);
+                var activity = (CentralData.FileActivity) row.source();
+                assertTrue(activity.fileName().contains("\u202e"));
+                assertEquals("Chép Máy → USB", table.getColumns().get(4).getCellObservableValue(1).getValue());
+                assertEquals("báo cáo.pdf", table.getColumns().get(5).getCellObservableValue(1).getValue());
+                assertEquals("Đã xong", table.getColumns().get(9).getCellObservableValue(1).getValue());
+                assertTrue(view.lookup("#fileEndpointFilter").isVisible());
+                assertTrue(view.lookup("#fileUsbFilter").isVisible());
+                return null;
+            });
+            String details = FileActivityView.detail(backend.fileActivityDetail(2));
+            assertTrue(details.contains("Tháo USB an toàn để chắc dữ liệu đã lưu."));
+            assertTrue(details.contains("Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay (Tệp)"));
+            assertFalse(details.contains("\u202e"));
+            assertTrue(FileActivityView.detail(backend.fileActivityDetail(16)).contains("Không xác định USB"));
+            var directoryDetails = FileActivityView.detail(backend.fileActivityDetail(3));
+            assertTrue(directoryDetails.contains("Chép thư mục (3 tệp)"));
+            assertTrue(directoryDetails.contains("dữ liệu�.csv"));
+            assertEquals(1, directoryDetails.lines().filter(line -> line.startsWith("Cảnh báo:")).count());
+        }
+    }
+
+    @Test void describesFileMonitorAuditWithOnlyRecordedTargetsAndRevision() {
+        var action = new CentralData.Audit("fixture-admin", "FILE_MONITOR_ENABLED", "EP-TEST", null,
+                "EP-TEST", null, 7L, "Bắt đầu theo dõi", null, null, null, null, null, null, "SUCCEEDED",
+                "Máy thử", null);
+        String details = DesktopController.auditDetailText(action);
+        assertTrue(details.contains("Thao tác: Bật theo dõi tệp"));
+        assertTrue(details.contains("Lý do: Bắt đầu theo dõi"));
+        assertTrue(details.contains("Máy trạm: Máy thử\nID máy trạm: EP-TEST"));
+        assertTrue(details.contains("Revision gửi: 7"));
+        assertFalse(details.contains("Revision đã ACK"));
+        assertFalse(details.contains("USB:"));
+        assertFalse(details.contains("HASH:"));
+        assertEquals("Tắt theo dõi tệp", DesktopLabels.status("FILE_MONITOR_DISABLED"));
+        assertEquals("Đổi theo dõi tệp", DesktopLabels.status("FILE_MONITOR_CHANGE"));
+    }
+
     @Test void opensAuditDetailsWithAVisibleWarningForAReportedHostname() throws Exception {
         try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
              var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
@@ -390,7 +441,8 @@ class DesktopViewTest {
                     var eventResult = ((TableView<?>) view.lookup("#table")).getColumns().stream()
                             .filter(c -> c.getText().equals("Quyết định / Kết quả")).findFirst().orElseThrow();
                     assertEquals("Thành công", eventResult.getCellData(0));
-                    assertFalse(hasButton(view, "Hoạt động tệp"));
+                    assertFalse(view.lookup("#fileEndpointFilter").isVisible());
+                    assertFalse(view.lookup("#fileUsbFilter").isVisible());
                     return null;
                 });
             } finally {
@@ -513,7 +565,7 @@ class DesktopViewTest {
             fixture.server.start();
             var view = signIn(controller, 970, 650);
             fx(() -> {
-                assertFalse(hasButton(view, "Hoạt động tệp"));
+                assertTrue(hasButton(view, "Hoạt động tệp"));
                 button(view, "Máy trạm").fire();
                 return null;
             });

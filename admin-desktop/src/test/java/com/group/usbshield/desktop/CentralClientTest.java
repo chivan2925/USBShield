@@ -149,7 +149,8 @@ class CentralClientTest {
             return;
         }
 
-        String endpoint = "{\"endpointId\":\"EP-TEST\",\"hostname\":\"Máy thử\",\"status\":\"ONLINE\",\"policyVersion\":2}";
+        String endpoint = "{\"endpointId\":\"EP-TEST\",\"hostname\":\"Máy thử\",\"status\":\"ONLINE\",\"policyVersion\":2,"
+                + "\"fileMonitorEnabled\":true,\"fileMonitorReported\":\"ON\"}";
         String event = "{\"id\":4,\"endpointId\":\"EP-TEST\",\"linuxUsername\":\"usb-user\",\"decision\":\"BLOCKED\",\"decisionReason\":\"USB_POLICY_BLOCKED\"}";
         switch (path) {
             case "/api/auth/me" -> respond(exchange, 200, "{\"username\":\"test-admin\"}");
@@ -172,6 +173,21 @@ class CentralClientTest {
                             """, 1));
             case "/api/admin/events" -> respond(exchange, 200, page(event, 1));
             case "/api/admin/events/4" -> respond(exchange, 200, event);
+            case "/api/admin/file-activity" -> respond(exchange, 200, page(
+                    "{\"id\":7,\"operation\":\"COPY_DIRECTORY\",\"fileName\":\"folder\"}", 1));
+            case "/api/admin/file-activity/7" -> respond(exchange, 200, """
+                    {"id":7,"operation":"COPY_DIRECTORY","fileName":"folder",
+                     "children":[{"id":8,"fileName":"child.txt","lossyFields":["fileName"]}]}
+                    """);
+            case "/api/admin/endpoints/EP-TEST/file-monitor" -> {
+                var body = new ObjectMapper().readTree(exchange.getRequestBody().readAllBytes());
+                boolean valid = method.equals("PUT") && body.path("enabled").isBoolean()
+                        && !body.path("enabled").asBoolean() && body.hasNonNull("operationId")
+                        && "Tạm dừng".equals(body.path("reason").asText());
+                if (!valid) respond(exchange, 400, "{}");
+                else if (body.path("expectedRevision").asInt() != 2) respond(exchange, 409, "{}");
+                else respond(exchange, 200, "{\"fileMonitorEnabled\":false,\"policyVersion\":3}");
+            }
             case "/api/admin/audit" -> respond(exchange, 200, page("""
                     {"actorUsername":"test-admin","action":"POLICY_REVOKE","endpointId":"EP-TEST",
                      "deviceHash":"hash-synthetic","policyVersion":3,"reason":"Kết thúc sao lưu","outcome":"SUCCEEDED",
@@ -199,5 +215,32 @@ class CentralClientTest {
 
     private static String page(String entry, int total) {
         return "{\"content\":[" + entry + "],\"page\":0,\"size\":20,\"totalElements\":" + total + "}";
+    }
+
+    @Test void readsFileActivityAndChangesMonitorThroughAuthenticatedRoutes() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1")) {
+            var requests = new CopyOnWriteArrayList<String>();
+            fixture.server.createContext("/", exchange -> admin(exchange, requests));
+            fixture.server.start();
+            try (var client = new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca))) {
+                client.login("test-admin", "fixture-password");
+                var records = client.fileActivity(0, Map.of("deviceHash", "UNKNOWN", "q", "tệp & USB"));
+                assertEquals("folder", records.content().getFirst().fileName());
+                var detail = client.fileActivityDetail(7);
+                assertEquals("child.txt", detail.children().getFirst().fileName());
+                assertEquals(List.of("fileName"), detail.children().getFirst().lossyFields());
+                assertTrue(client.endpoint("EP-TEST").fileMonitorEnabled());
+                assertEquals("ON", client.endpoint("EP-TEST").fileMonitorReported());
+                var result = client.setFileMonitor("EP-TEST", false, "Tạm dừng", 2, UUID.randomUUID());
+                assertFalse(result.fileMonitorEnabled());
+                assertEquals(3L, result.policyVersion());
+                var conflict = assertThrows(CentralClient.RequestFailure.class,
+                        () -> client.setFileMonitor("EP-TEST", false, "Tạm dừng", 1, UUID.randomUUID()));
+                assertEquals(409, conflict.status());
+            }
+            assertTrue(requests.stream().anyMatch(r -> r.startsWith("GET /api/admin/file-activity?")
+                    && r.contains("deviceHash=UNKNOWN") && r.contains("q=t%E1%BB%87p%20%26%20USB")
+                    && r.contains("page=0") && r.contains("size=15")));
+        }
     }
 }

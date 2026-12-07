@@ -46,12 +46,14 @@ final class DesktopController implements AutoCloseable {
     private static final Pattern REASON_EDGE_SPACES = Pattern.compile("(?U)^\\s+|\\s+$");
     private enum View {
         DASHBOARD("Tổng quan"), ENDPOINTS("Máy trạm"), DEVICES("USB"),
-        WHITELIST("Danh sách cho phép"), EVENTS("Sự kiện USB"), AUDIT("Nhật ký quản trị"),
+        WHITELIST("Danh sách cho phép"), EVENTS("Sự kiện USB"), FILE_ACTIVITY("Hoạt động tệp"),
+        AUDIT("Nhật ký quản trị"),
         SETTINGS("Cài đặt tài khoản");
         final String title;
         View(String title) { this.title = title; }
     }
-    private record Filters(String search, String state, String eventType, LocalDate from, LocalDate to) {
+    private record Filters(String search, String state, String eventType, LocalDate from, LocalDate to,
+                           String fileEndpoint, String fileUsb) {
         DateRange dates(ZoneId zone) {
             return new DateRange(from == null ? null : from.atStartOfDay(zone).toInstant(),
                     to == null ? null : to.plusDays(1).atStartOfDay(zone).toInstant());
@@ -94,6 +96,7 @@ final class DesktopController implements AutoCloseable {
     @FXML private Button devicesNav;
     @FXML private Button whitelistNav;
     @FXML private Button eventsNav;
+    @FXML private Button fileActivityNav;
     @FXML private Button auditNav;
     @FXML private Button settingsNav;
     @FXML private Label notice;
@@ -103,6 +106,8 @@ final class DesktopController implements AutoCloseable {
     @FXML private Button findButton;
     @FXML private Button refreshButton;
     @FXML private TextField query;
+    @FXML private TextField fileEndpointFilter;
+    @FXML private TextField fileUsbFilter;
     @FXML private ComboBox<String> stateFilter;
     @FXML private ComboBox<String> eventType;
     @FXML private DatePicker fromDate;
@@ -152,7 +157,7 @@ final class DesktopController implements AutoCloseable {
         configureSearchControls();
         navigation = Map.of(View.DASHBOARD, dashboardNav, View.ENDPOINTS, endpointsNav,
                 View.DEVICES, devicesNav, View.WHITELIST, whitelistNav, View.EVENTS, eventsNav,
-                View.AUDIT, auditNav, View.SETTINGS, settingsNav);
+                View.FILE_ACTIVITY, fileActivityNav, View.AUDIT, auditNav, View.SETTINGS, settingsNav);
         workspace.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
             if (event.getTarget() instanceof Node node && inside(node, DatePicker.class)) return;
             if (fromDate.isFocused() || toDate.isFocused()) workspace.requestFocus();
@@ -181,6 +186,7 @@ final class DesktopController implements AutoCloseable {
         refreshButton.setTooltip(DesktopTable.tooltip("Xóa bộ lọc và tải lại từ trang đầu."));
         findButton.setTooltip(DesktopTable.tooltip("Tìm theo từ khóa và áp dụng các bộ lọc đang chọn."));
         query.setTooltip(DesktopTable.tooltip("Tìm trên các cột thông tin. Dùng bộ lọc riêng cho trạng thái và thời gian."));
+        fileUsbFilter.setTooltip(DesktopTable.tooltip("Nhập HASH hoặc UNKNOWN để tìm hoạt động chưa xác định USB."));
         table.widthProperty().addListener((ignored, before, after) -> DesktopTable.fitColumns(table));
     }
 
@@ -248,6 +254,7 @@ final class DesktopController implements AutoCloseable {
     @FXML private void openDevices() { navigate(View.DEVICES); }
     @FXML private void openWhitelist() { navigate(View.WHITELIST); }
     @FXML private void openEvents() { navigate(View.EVENTS); }
+    @FXML private void openFileActivity() { navigate(View.FILE_ACTIVITY); }
     @FXML private void openAudit() { navigate(View.AUDIT); }
     @FXML private void openSettings() {
         if (view != View.SETTINGS) navigate(View.SETTINGS);
@@ -287,11 +294,14 @@ final class DesktopController implements AutoCloseable {
         }
         accountSettingsController.clear();
         query.clear();
+        fileEndpointFilter.clear();
+        fileUsbFilter.clear();
         var states = switch (target) {
             case ENDPOINTS -> List.of("online", "offline");
             case DEVICES -> List.of("allowed", "blocked", "detected", "disconnected");
             case EVENTS -> demo ? List.of("ALLOWED", "BLOCKED", "SUCCEEDED", "FAILED")
                     : List.of("ALLOWED", "BLOCKED", "DETECTED", "SUCCEEDED");
+            case FILE_ACTIVITY -> FileActivityView.STATES;
             default -> List.<String>of();
         };
         stateFilter.getItems().setAll(states);
@@ -300,14 +310,20 @@ final class DesktopController implements AutoCloseable {
         show(stateFilter, !states.isEmpty());
         boolean searchable = target != View.DASHBOARD && target != View.AUDIT;
         stateFilter.setAccessibleText(target == View.EVENTS ? "Kết quả" : "Trạng thái");
-        eventType.setAccessibleText("Loại sự kiện");
-        if (demo) {
+        boolean fileActivity = target == View.FILE_ACTIVITY;
+        eventType.setAccessibleText(fileActivity ? "Hướng" : "Loại sự kiện");
+        if (fileActivity) {
+            eventType.getItems().setAll(ALL_STATES);
+            eventType.getItems().addAll(FileActivityView.DIRECTIONS);
+        } else if (demo) {
             eventType.getItems().setAll(ALL_STATES, "CONNECTED", "DISCONNECTED", "DEMO_ALLOW", "DEMO_REVOKE");
         } else {
             eventType.getItems().setAll(ALL_STATES, "CONNECTED", "DISCONNECTED", "POLICY_ALLOW_APPLIED", "POLICY_REVOKE_APPLIED");
         }
         eventType.getSelectionModel().selectFirst();
-        show(eventType, target == View.EVENTS);
+        show(eventType, target == View.EVENTS || fileActivity);
+        show(fileEndpointFilter, fileActivity && scope == null);
+        show(fileUsbFilter, fileActivity);
         show(searchBar, searchable);
         show(fromDate, searchable);
         show(toDate, searchable);
@@ -327,6 +343,8 @@ final class DesktopController implements AutoCloseable {
         if (!saved.eventType().isEmpty()) eventType.getSelectionModel().select(saved.eventType());
         fromDate.setValue(saved.from());
         toDate.setValue(saved.to());
+        fileEndpointFilter.setText(saved.fileEndpoint());
+        fileUsbFilter.setText(saved.fileUsb());
         appliedFilters = saved;
         reload(restore.page());
     }
@@ -334,6 +352,8 @@ final class DesktopController implements AutoCloseable {
     @FXML private void search() { reload(0); }
     @FXML private void refresh() {
         query.clear();
+        fileEndpointFilter.clear();
+        fileUsbFilter.clear();
         stateFilter.getSelectionModel().selectFirst();
         eventType.getSelectionModel().selectFirst();
         fromDate.setValue(null);
@@ -354,7 +374,8 @@ final class DesktopController implements AutoCloseable {
     }
 
     private Filters draftFilters() {
-        return new Filters(query.getText(), selected(stateFilter), selected(eventType), fromDate.getValue(), toDate.getValue());
+        return new Filters(query.getText(), selected(stateFilter), selected(eventType), fromDate.getValue(),
+                toDate.getValue(), fileEndpointFilter.getText(), fileUsbFilter.getText());
     }
 
     private Filters currentPageFilters() {
@@ -381,6 +402,11 @@ final class DesktopController implements AutoCloseable {
                     DesktopController::deviceCells), true);
             case WHITELIST -> run(() -> client.whitelist(requestedPage, filters.search(), workstation, "", dates), this::presentWhitelist, true);
             case EVENTS -> loadEvents(requestedPage, workstation, filters, dates);
+            case FILE_ACTIVITY -> {
+                var params = FileActivityView.filters(filters.search(), scope == null ? filters.fileEndpoint() : workstation,
+                        filters.fileUsb(), filters.state(), filters.eventType(), dates);
+                run(() -> client.fileActivity(requestedPage, params), this::presentFileActivity, true);
+            }
             case AUDIT -> run(() -> client.audit(requestedPage), page -> present(page,
                     List.of("Thời điểm", "Tài khoản", "Thao tác", "Lý do", "Máy trạm", "USB", "Revision", "Kết quả"),
                     DesktopController::auditCells), true);
@@ -436,14 +462,21 @@ final class DesktopController implements AutoCloseable {
         return new ListCell<>() {
             @Override protected void updateItem(String value, boolean empty) {
                 super.updateItem(value, empty);
-                setText(value == null ? (button ? ALL_STATES : null) : switch (value) {
+                if (value == null) {
+                    setText(button ? ALL_STATES : null);
+                } else if (view == View.FILE_ACTIVITY && !ALL_STATES.equals(value)) {
+                    setText(FileActivityView.STATES.contains(value)
+                            ? FileActivityView.state(value, null) : FileActivityView.direction(value));
+                } else {
+                    setText(switch (value) {
                     case "SUCCEEDED" -> "Thành công";
                     case "FAILED" -> "Thất bại";
                     case "DEMO_ALLOW" -> "Áp dụng Allow";
                     case "DEMO_REVOKE" -> "Áp dụng Revoke";
                     case "UNKNOWN" -> "Chưa xác định";
                     default -> status(value);
-                });
+                    });
+                }
             }
         };
     }
@@ -489,6 +522,15 @@ final class DesktopController implements AutoCloseable {
 
     private <T> void present(Page<T> page, List<String> headings, Function<T, List<String>> adapter) {
         displayRows(page.content(), headings, adapter);
+        presentPage(page);
+    }
+
+    private void presentFileActivity(Page<FileActivity> page) {
+        FileActivityView.show(table, page.content(), this::openDetails);
+        presentPage(page);
+    }
+
+    private void presentPage(Page<?> page) {
         pageIndex = page.page();
         pageLabel.setText("Trang " + (pageIndex + 1) + "  ·  " + page.totalElements() + " kết quả");
         setPageButtons(pageIndex, page.hasNext());
@@ -529,6 +571,8 @@ final class DesktopController implements AutoCloseable {
             case Endpoint endpoint -> openScope(endpoint.endpointId());
             case Rule rule -> ruleDetail(rule);
             case Event event -> run(() -> client.event(event.id()), this::eventDetail, true);
+            case FileActivity activity -> run(() -> client.fileActivityDetail(activity.id()),
+                    fresh -> detail("Chi tiết hoạt động tệp", FileActivityView.detail(fresh)), true);
             case Audit audit -> auditDetail(audit);
             default -> { }
         }
@@ -560,6 +604,7 @@ final class DesktopController implements AutoCloseable {
     }
 
     static String auditDetailText(Audit a) {
+        if (FileActivityView.isMonitorAudit(a.action())) return FileActivityView.auditDetail(a);
         String endpointId = DesktopLabels.auditEndpointId(a);
         String details = lines("Thao tác", status(a.action()), "Mã thao tác", a.action(),
                 "Tài khoản", a.actorUsername(), "Thời điểm", time(a.occurredAt()),
@@ -625,7 +670,7 @@ final class DesktopController implements AutoCloseable {
         var workstation = scope;
         String summary = text(workstation.endpointId()) + "  ·  " + status(workstation.status())
                 + "  ·  USBGuard " + health(workstation) + "  ·  Policy " + text(workstation.policyVersion())
-                + " / ACK " + text(workstation.appliedPolicyVersion());
+                + " / ACK " + text(workstation.appliedPolicyVersion()) + FileActivityView.monitorNotice(workstation);
         scopeSummary.setText(summary);
         scopeSummary.setTooltip(DesktopTable.tooltip(summary));
         scopeActions.getChildren().clear();
@@ -634,11 +679,25 @@ final class DesktopController implements AutoCloseable {
         scopeAction("USB đã thấy", () -> showView(View.DEVICES, null));
         scopeAction("Quyền cho phép", () -> showView(View.WHITELIST, null));
         scopeAction("Sự kiện USB", () -> showView(View.EVENTS, null));
+        if (workstation.fileMonitorEnabled() != null && workstation.policyVersion() != null) {
+            String action = workstation.fileMonitorEnabled() ? "Tắt theo dõi tệp" : "Bật theo dõi tệp";
+            scopeAction(action, () -> toggleFileMonitor(workstation, action));
+        }
         scopeAction("Cấp vé đăng ký", () -> issueTicket(workstation.endpointId()));
         scopeAction("Thu hồi thông tin xác thực Agent", () -> revokeCredential(workstation));
     }
 
     private void scopeAction(String title, Runnable handler) { addAction(scopeActions, title, handler); }
+
+    private void toggleFileMonitor(Endpoint endpoint, String action) {
+        String description = field("Máy trạm", endpoint.hostname())
+                + lines("ID máy trạm", endpoint.endpointId(), "Revision hiện tại", endpoint.policyVersion());
+        policyReason(action, description.stripTrailing(), action).ifPresent(reason -> {
+            UUID operation = UUID.randomUUID();
+            change(() -> client.setFileMonitor(endpoint.endpointId(), !endpoint.fileMonitorEnabled(),
+                    reason, endpoint.policyVersion(), operation));
+        });
+    }
 
     private void revokeDevice(Device usb) {
         run(() -> client.whitelist(0, "", usb.endpointId(), usb.hash()).content().stream()

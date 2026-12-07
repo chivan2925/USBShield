@@ -85,7 +85,7 @@ std::vector<Mount> readMounts(int fd) {
 }
 
 Fd openMount(const Mount& mount) {
-    Fd fd(open(mount.path.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
+    Fd fd(open(mount.path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     struct statx info{};
     if (!fd || statx(fd.get(), "", AT_EMPTY_PATH, STATX_MNT_ID, &info) ||
         !(info.stx_mask & STATX_MNT_ID) || info.stx_mnt_id != mount.id) return Fd();
@@ -138,14 +138,21 @@ Fd openHandle(int fd, const Handle& value, int& firstError) {
     return Fd(opened);
 }
 
+std::optional<std::string> pathFromHandle(int mount, const Handle& handle, int& firstError) {
+    const auto opened = openHandle(mount, handle, firstError);
+    if (!opened) return {};
+    auto path = readLink(fs::path("/proc/self/fd") / std::to_string(opened.get()));
+    if (path.empty() || path.front() != '/' || (path.size() >= 10 && path.substr(path.size() - 10) == " (deleted)")) return {};
+    return path;
+}
+
 std::optional<std::string> pathFor(int mount, const NamedHandle& named, int& firstError) {
     if (named.name.empty() || named.name == "." || named.name == ".." || named.name.find('/') != std::string::npos) return {};
-    auto parent = openHandle(mount, named.directory, firstError);
-    if (!parent) return {};
-    auto path = readLink(fs::path("/proc/self/fd") / std::to_string(parent.get()));
-    if (path.empty() || path.front() != '/' || (path.size() >= 10 && path.substr(path.size() - 10) == " (deleted)")) return {};
-    if (path.back() != '/') path += '/';
-    return path + named.name;
+    auto path = pathFromHandle(mount, named.directory, firstError);
+    if (!path) return {};
+    if (path->back() != '/') *path += '/';
+    *path += named.name;
+    return path;
 }
 
 std::string handleKey(const Handle& handle) {
@@ -361,8 +368,8 @@ private:
                     ++diagnostics_.droppedNoName;
                     continue;
                 }
-                const auto& rootFd = mounts.home([] { return Fd(open("/home", O_PATH | O_DIRECTORY | O_CLOEXEC)); });
-                if (rootFd) countDrop(process(notice, *notice.name, rootFd.get(), nullptr, now, time, &*actor));
+                const auto& rootFd = mounts.home([] { return Fd(open("/home", O_RDONLY | O_DIRECTORY | O_CLOEXEC)); });
+                if (rootFd) countDrop(process(notice, &*notice.name, rootFd.get(), nullptr, now, time, &*actor));
                 continue;
             }
             const auto fsid = notice.file->fsid;
@@ -374,22 +381,23 @@ private:
                     result = std::max(result, DispatchResult::openMountFailed);
                     continue;
                 }
-                const auto named = notice.newName ? notice.newName : notice.name;
-                if (!named) {
+                const auto& named = notice.newName ? notice.newName : notice.name;
+                if (!named && !canResolveUnnamedPath(notice)) {
                     result = std::max(result, DispatchResult::missingName);
                     continue;
                 }
-                result = std::max(result, process(notice, *named, mount.get(), &volume, now, time, nullptr));
+                result = std::max(result, process(notice, named ? &*named : nullptr, mount.get(), &volume, now, time, nullptr));
                 if (result == DispatchResult::matched) break;
             }
             countDrop(result);
         }
     }
 
-    DispatchResult process(const Notice& notice, const NamedHandle& named, int mount, const Watched* volume,
+    DispatchResult process(const Notice& notice, const NamedHandle* named, int mount, const Watched* volume,
                            Seconds now, const std::string& time, const Process* homeActor) {
         const bool home = homeActor != nullptr;
-        auto path = pathFor(mount, named, diagnostics_.firstOpenByHandleErrno);
+        auto& firstError = diagnostics_.firstOpenByHandleErrno;
+        auto path = named ? pathFor(mount, *named, firstError) : pathFromHandle(mount, *notice.file, firstError);
         if (!path) return DispatchResult::pathFailed;
         Event event{};
         event.now = now;

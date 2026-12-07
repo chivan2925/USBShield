@@ -88,6 +88,28 @@ int main() {
         require(json.find("\"fileName\":\"" + name.substr(0, 255) + "\"") != std::string::npos);
         require(json.find("\"truncated\":true") != std::string::npos);
     }
+
+    const auto fid = handle(FAN_EVENT_INFO_TYPE_FID, "long-file");
+    const auto named = handle(FAN_EVENT_INFO_TYPE_DFID_NAME, "parent", "reported-name") + fid;
+    const auto fallback = [&](std::uint64_t mask, const std::string& info) {
+        const auto batch = parseNotices(event(mask, info));
+        require(batch.malformed == 0 && batch.notices.size() == 1);
+        return canResolveUnnamedPath(batch.notices.front());
+    };
+    require(fallback(FAN_OPEN, fid));
+    require(fallback(FAN_OPEN_EXEC, fid));
+    require(fallback(FAN_MODIFY, fid));
+    require(fallback(FAN_CLOSE_WRITE, fid));
+    require(fallback(FAN_CLOSE_NOWRITE, fid));
+    require(fallback(FAN_CREATE | FAN_ONDIR, fid));
+    require(fallback(FAN_MOVED_TO, fid));
+    require(!fallback(FAN_DELETE, fid));
+    require(!fallback(FAN_MOVED_FROM, fid));
+    require(!fallback(FAN_RENAME, fid));
+    require(!fallback(FAN_OPEN | FAN_MOVED_FROM, fid));
+    require(!fallback(FAN_OPEN, {}));
+    require(!fallback(FAN_OPEN, named));
+
     if (failures) return 1;
     std::cout << "fanotify record tests passed\n";
 }

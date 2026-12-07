@@ -78,4 +78,12 @@ NoticeBatch parseNotices(std::string_view bytes) {
     return result;
 }
 
+bool canResolveUnnamedPath(const Notice& notice) {
+    constexpr auto livePathEvents = FAN_OPEN | FAN_OPEN_EXEC | FAN_MODIFY | FAN_CLOSE_WRITE | FAN_CLOSE_NOWRITE |
+                                    FAN_CREATE | FAN_MOVED_TO;
+    constexpr auto oldPathEvents = FAN_DELETE | FAN_MOVED_FROM | FAN_RENAME;
+    return notice.file && !notice.name && !notice.newName &&
+           (notice.mask & livePathEvents) && !(notice.mask & oldPathEvents);
+}
+
 } // namespace monitor

@@ -36,5 +36,6 @@ struct NoticeBatch {
 };
 
 NoticeBatch parseNotices(std::string_view bytes);
+bool canResolveUnnamedPath(const Notice& notice);
 
 } // namespace monitor

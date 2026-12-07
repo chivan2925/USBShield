@@ -60,6 +60,7 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 
 1. Dùng USB thử chứa dữ liệu tổng hợp. Sau khi Allow và mount, chạy `findmnt -no FSTYPE --target <đường-dẫn-mount>` và kiểm kết quả là `ntfs3`. Ghi giá trị `cat /proc/sys/kernel/pid_max` và kết quả `systemctl is-active usbshield-file-monitor`.
 2. Sau khi Agent đăng ký và ghi cờ bật, chép tệp hai chiều, đọc, đổi tên và xóa một tệp thử. Đếm dòng queue tại máy bằng `sudo find /var/lib/usbshield-file-monitor/queue -maxdepth 1 -name '*.jsonl' -exec wc -l {} +`. Ghi số dòng và thời điểm, giữ nội dung trên máy. Nếu Agent đồng thời đọc queue, đối chiếu số dòng ngay trong khi tạo hoạt động hoặc trên lượt test cô lập. Chép thử riêng bằng `cp` và GNOME Files. Với mỗi công cụ, ghi số bản ghi chép có cả người dùng và chương trình trên tổng số bản ghi chép quan sát được.
+   Với `cp` một tệp nhỏ vào USB, kiểm queue chỉ có một bản ghi `FINISH` cho tệp đó, trạng thái `DONE`, và không có bản ghi `STALE` sau 30 giây. Ghi `NOT EXECUTED` cho đến nghiệm thu tổng.
 3. Dùng **Tháo USB an toàn** trong GNOME Files khi helper đang active và vừa xử lý sự kiện. Ghi PASS nếu tháo được trên cùng lượt.
 4. Khi đã tháo USB và helper vẫn chạy, chép tệp tổng hợp dung lượng lớn trong home. Ghi CPU của tiến trình helper và kiểm không có hoạt động USB mới.
 5. Tắt theo dõi bằng policy khi slice đồng bộ đã sẵn sàng. Sau khi Agent ghi cờ tắt, ngắt LAN rồi reboot Ubuntu. Lặp thao tác trên USB thử đã Allow và kiểm không có bản ghi mới.

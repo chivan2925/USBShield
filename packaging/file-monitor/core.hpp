@@ -79,8 +79,9 @@ class Core {
 public:
     using Sink = std::function<bool(const Record&)>;
     using Id = std::function<std::string()>;
+    using Gone = std::function<bool(int pid, std::uint64_t start)>;
 
-    Core(Sink sink, Id id);
+    Core(Sink sink, Id id, Gone gone);
     void handle(const Event& event);
     void advance(Seconds now);
     bool watchesHome(Seconds now) const;
@@ -122,6 +123,8 @@ private:
     };
 
     ProcessKey processKey(const Process& process, Seconds now);
+    bool mergeUnknownClose(const FileKey& file, const Event& event);
+    static void applyWrite(Transfer& transfer, const Event& event);
     void evictLeastRecentProcess();
     bool continuesExecution(const Event& event, const FileKey& file, const ProcessEntry* process) const;
     ProcessEntry* latestProcess(int pid);
@@ -138,6 +141,7 @@ private:
 
     Sink sink_;
     Id id_;
+    Gone gone_;
     std::uint64_t unknown_ = 0;
     std::size_t cachedHandles_ = 0;
     std::map<ProcessKey, ProcessEntry> processes_;

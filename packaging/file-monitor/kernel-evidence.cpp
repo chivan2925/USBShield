@@ -1,7 +1,9 @@
 #include "kernel-evidence.hpp"
+#include "file-descriptor.hpp"
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <charconv>
 #include <fcntl.h>
 #include <fstream>
@@ -166,6 +168,28 @@ Process inspectProcess(int pid) {
 std::optional<std::uint64_t> processStart(int pid) {
     if (pid <= 0) return {};
     return parseStartTime(read(fs::path("/proc") / std::to_string(pid) / "stat", 4096));
+}
+
+bool processGone(int pid, std::uint64_t start) {
+    if (pid <= 0) return false;
+    const auto path = fs::path("/proc") / std::to_string(pid) / "stat";
+    int opened;
+    do {
+        opened = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    } while (opened < 0 && errno == EINTR);
+    if (opened < 0) return errno == ENOENT || errno == ESRCH;
+    const Fd fd(opened);
+
+    std::array<char, 4096> bytes{};
+    ssize_t length;
+    do {
+        length = ::read(fd.get(), bytes.data(), bytes.size());
+    } while (length < 0 && errno == EINTR);
+    if (length < 0) return errno == ESRCH;
+    // A complete stat line ends with a newline. A truncated snapshot is inconclusive.
+    if (length == 0 || static_cast<std::size_t>(length) >= bytes.size() || bytes[length - 1] != '\n') return false;
+    const auto observed = parseStartTime(std::string(bytes.data(), static_cast<std::size_t>(length)));
+    return observed && *observed != start;
 }
 
 std::optional<Source> findSource(const Process& process) {

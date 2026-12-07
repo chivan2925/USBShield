@@ -162,7 +162,8 @@ std::string handleKey(const Handle& handle) {
 class Monitor {
 public:
     Monitor() : uid_(validateTree()), lock_(open((fs::path(root) / "queue").c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC)),
-                queue_(checkedQueue(), {}, timestamp()), core_([this](const Record& record) { return queue_.append(record); }, uuid),
+                queue_(checkedQueue(), {}, timestamp()),
+                core_([this](const Record& record) { return queue_.append(record); }, uuid, processGone),
                 mountInfo_(open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC)) {
         if (!mountInfo_) throw std::runtime_error("mountinfo-open");
     }

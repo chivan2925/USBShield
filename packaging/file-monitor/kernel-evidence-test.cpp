@@ -1,11 +1,13 @@
 #include "kernel-evidence.hpp"
 #include "file-descriptor.hpp"
 
+#include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <sys/wait.h>
 #include <unistd.h>
 
 using namespace monitor;
@@ -25,6 +27,48 @@ struct Root {
 
 void check(bool condition, const char* info) {
     if (!condition) throw std::runtime_error(info);
+}
+
+void detectsOnlyAGoneProcessGeneration() {
+    const auto caller = getpid();
+    const auto start = processStart(caller);
+    check(start.has_value() && !processGone(caller, *start), "the caller's current generation is still present");
+    check(processGone(caller, *start ^ 1), "a different starttime verifies the previous generation is gone");
+    check(!processGone(0, 1) && !processGone(-1, 1), "invalid PIDs cannot prove exit");
+
+    int channel[2];
+    check(pipe(channel) == 0, "create child synchronization pipe");
+    Fd reader(channel[0]), release(channel[1]);
+    const auto child = fork();
+    check(child >= 0, "spawn child for the process generation check");
+    if (child == 0) {
+        release.reset();
+        char byte;
+        ssize_t length;
+        do {
+            length = read(reader.get(), &byte, sizeof(byte));
+        } while (length < 0 && errno == EINTR);
+        _exit(length == 0 ? 0 : 1);
+    }
+
+    reader.reset();
+    const auto childStart = processStart(child);
+    release.reset();
+    siginfo_t info{};
+    int observed;
+    do {
+        observed = waitid(P_PID, child, &info, WEXITED | WNOWAIT);
+    } while (observed < 0 && errno == EINTR);
+    const bool zombiePresent = observed == 0 && info.si_pid == child && info.si_code == CLD_EXITED &&
+                               childStart && !processGone(child, *childStart);
+    int status;
+    pid_t reaped;
+    do {
+        reaped = waitpid(child, &status, 0);
+    } while (reaped < 0 && errno == EINTR);
+    check(reaped == child && WIFEXITED(status) && WEXITSTATUS(status) == 0, "reap the fixture child after observing exit");
+    check(zombiePresent, "an exited child still has its generation in procfs until reaped");
+    check(processGone(child, *childStart), "after reap the child's generation is gone");
 }
 }
 
@@ -59,6 +103,7 @@ int main() {
     const auto process = inspectProcess(getpid());
     check(process.start.has_value() && process.uid == getuid() && !process.program.empty() && !process.exe.empty(),
           "process snapshot uses real starttime and caller identity");
+    detectsOnlyAGoneProcessGeneration();
     int usbFd, homeFd;
     {
         BatchMounts batch;

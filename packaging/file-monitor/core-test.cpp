@@ -1,5 +1,6 @@
 #include "core.hpp"
 
+#include <algorithm>
 #include <cstdlib>
 #include <iostream>
 #include <stdexcept>
@@ -15,9 +16,18 @@ void check(bool condition, const char* description) {
 
 struct Test {
     std::vector<Record> output;
+    std::vector<std::pair<int, std::uint64_t>> goneCalls;
     unsigned nextId = 0;
-    Core core{[this](const Record& record) { output.push_back(record); return true; },
-              [this] { return std::to_string(++nextId); }};
+    Core core;
+
+    explicit Test(Core::Gone gone = [](int, std::uint64_t) { return false; })
+        : core([this](const Record& record) { output.push_back(record); return true; },
+               [this] { return std::to_string(++nextId); },
+               [this, gone = std::move(gone)](int pid, std::uint64_t start) {
+                   goneCalls.emplace_back(pid, start);
+                   return gone(pid, start);
+               }) {}
+
     Event event(Kind kind, Seconds now, std::string path = "foo", std::string handle = "fid") {
         Event result{};
         result.kind = kind;
@@ -30,6 +40,21 @@ struct Test {
         return result;
     }
 };
+
+Event closeWithoutStart(Event write, Seconds now) {
+    write.kind = Kind::closeWrite;
+    write.now = now;
+    write.process.start.reset();
+    write.source.reset();
+    write.size = 128;
+    return write;
+}
+
+Event knownWriter(Test& test) {
+    auto write = test.event(Kind::modify, 1, "copy", "same-file");
+    write.source = Source{"/home/tester/known-source", 128};
+    return write;
+}
 
 void execAndRead() {
     Test test;
@@ -224,7 +249,7 @@ void anExecHandleStaysSuppressibleWhileItsProcessIsCached() {
 }
 
 void anUnknownCloseDoesNotCompleteAnotherProcessGeneration() {
-    Test test;
+    Test test([](int, std::uint64_t) { return true; });
     auto writer = test.event(Kind::modify, 1, "copy", "same-file");
     writer.source = Source{"/home/tester/known-source", 128};
     test.core.handle(writer);
@@ -249,6 +274,201 @@ void anUnknownCloseDoesNotCompleteAnotherProcessGeneration() {
     test.core.advance(35);
     check(test.output.back().transferId == test.output[0].transferId && test.output.back().cause == "STALE",
           "only a verified close may complete the known writer");
+    check(test.goneCalls.empty(), "a newer known generation must prevent probing the previous writer");
+}
+
+void aCloseAfterTheWriterExitedCompletesItsTransfer() {
+    Test test([](int, std::uint64_t) { return true; });
+    const auto writer = knownWriter(test);
+    auto close = closeWithoutStart(writer, 2);
+    close.timestamp = "2026-12-07T00:00:02Z";
+    close.device.ambiguous = true;
+    test.core.handle(writer);
+    test.core.handle(close);
+    check(test.goneCalls == decltype(test.goneCalls){{42, 1}}, "probe the known writer's exact generation once");
+    test.core.advance(6);
+    check(test.output.size() == 2 && test.output.front().type == "START" && test.output.back().type == "FINISH" &&
+          test.output.back().state == "DONE" && test.output.front().transferId == test.output.back().transferId,
+          "aCloseAfterTheWriterExitedCompletesItsTransfer: expected one START and its DONE FINISH");
+    const auto& finish = test.output.back();
+    check(finish.actor.username == "tester" && finish.actor.program == "cp" && finish.homePath == writer.source->path &&
+          finish.sourceSize == 128 && finish.size == 128 && finish.timestamp == close.timestamp && finish.device.ambiguous,
+          "a merged close must keep source and writer identity and apply the close metadata");
+    test.core.advance(40);
+    check(test.output.size() == 2 && !test.core.watchesHome(40), "the completed writer cannot become stale later");
+}
+
+void aCloseIsNotMergedUnlessTheWriterIsVerifiedGone() {
+    Test test([](int, std::uint64_t) { return false; });
+    const auto writer = knownWriter(test);
+    test.core.handle(writer);
+    test.core.handle(closeWithoutStart(writer, 2));
+    check(test.goneCalls.size() == 1, "an otherwise eligible close must check whether the writer is gone");
+    test.core.advance(6);
+    check(test.output.size() == 3 && test.output.back().type == "FINISH" && test.output.back().state == "DONE" &&
+          test.output.back().transferId != test.output.front().transferId && test.output.back().actor.username.empty() &&
+          test.output.back().homePath.empty(), "without proof of exit the unknown close finishes its own transfer");
+    test.core.advance(40);
+    check(test.output.size() == 4 && test.output.back().cause == "STALE" &&
+          test.output.back().transferId == test.output.front().transferId, "the unverified original writer stays open");
+}
+
+void aCloseIsNotMergedIntoAnAlreadyClosedTransfer() {
+    Test test([](int, std::uint64_t) { return true; });
+    const auto writer = knownWriter(test);
+    auto identifiedClose = writer;
+    identifiedClose.kind = Kind::closeWrite;
+    identifiedClose.now = 2;
+    identifiedClose.size = 128;
+    test.core.handle(writer);
+    test.core.handle(identifiedClose);
+    test.core.handle(closeWithoutStart(writer, 3));
+    test.core.advance(6);
+    check(test.output.size() == 4 && test.goneCalls.empty(), "a pending rename window does not make a transfer open");
+    const auto& knownId = test.output.front().transferId;
+    check(std::any_of(test.output.begin(), test.output.end(), [&](const Record& record) {
+        return record.type == "FINISH" && record.transferId == knownId && record.actor.username == "tester" && record.state == "DONE";
+    }), "the original close keeps its known writer");
+}
+
+void aCloseIsNotMergedWhenTheWriterLeftTheCache() {
+    Test test([](int, std::uint64_t) { return true; });
+    const auto writer = knownWriter(test);
+    test.core.handle(writer);
+    for (int offset = 0; offset < 4096; ++offset) {
+        auto open = test.event(Kind::open, 2);
+        open.process.pid = 100 + offset;
+        test.core.handle(open);
+    }
+    check(!test.core.cachedProcess(42, 1), "the process-entry limit evicts the writer while its transfer stays open");
+    test.core.handle(closeWithoutStart(writer, 3));
+    test.core.advance(40);
+    check(test.goneCalls.empty() && test.output.size() == 4 && test.output[2].state == "DONE" &&
+          test.output[2].actor.username.empty() && test.output.back().cause == "STALE", "an evicted writer never receives the close");
+}
+
+void aGroupedCopyFinishesDoneWhenClosesLoseIdentity() {
+    Test test([](int, std::uint64_t) { return true; });
+    Seconds now = 1;
+    for (const std::string name : {"x", "y"}) {
+        auto writer = test.event(Kind::modify, now++, "folder/" + name, name);
+        writer.source = Source{"/home/tester/folder/" + name, 128};
+        test.core.handle(writer);
+        test.core.handle(closeWithoutStart(writer, now++));
+    }
+    test.core.advance(40);
+    check(test.output.size() == 5 && test.output.back().operation == "COPY_DIRECTORY" &&
+          test.output.back().fileCount == 2 && !test.output.back().groupId.empty(),
+          "aGroupedCopyFinishesDoneWhenClosesLoseIdentity: expected two transfers and one summary");
+    const auto& summary = test.output.back();
+    check(summary.state == "DONE", "a folder of merged DONE transfers is DONE");
+    for (const std::string name : {"x", "y"}) {
+        check(std::count_if(test.output.begin(), test.output.end(), [&](const Record& record) {
+            return record.type == "FINISH" && record.fileName == name && record.state == "DONE" &&
+                   record.actor.username == "tester" && record.homePath == "/home/tester/folder/" + name &&
+                   record.groupId == summary.groupId;
+        }) == 1, "each grouped file finishes once with the original writer and source");
+    }
+    check(std::none_of(test.output.begin(), test.output.end(), [](const Record& record) { return record.cause == "STALE"; }),
+          "a merged grouped writer never becomes stale");
+}
+
+Event folderWriter(Test& test, Seconds now, const std::string& name) {
+    auto write = test.event(Kind::modify, now, "folder/" + name, name);
+    write.source = Source{"/home/tester/folder/" + name, 128};
+    return write;
+}
+
+void closeKnownWriter(Test& test, Event write, Seconds now, Bytes size) {
+    write.kind = Kind::closeWrite;
+    write.now = now;
+    write.size = size;
+    test.core.handle(write);
+}
+
+void aHostToUsbFolderSummaryFinishesDone() {
+    Test test;
+    const auto first = folderWriter(test, 1, "first");
+    const auto second = folderWriter(test, 3, "second");
+    test.core.handle(first);
+    closeKnownWriter(test, first, 2, 128);
+    test.core.handle(second);
+    closeKnownWriter(test, second, 4, 128);
+    test.core.advance(12);
+    check(test.output.size() == 5 && test.output.back().operation == "COPY_DIRECTORY", "emit details and one folder summary");
+    const auto& summary = test.output.back();
+    check(summary.type == "OP" && summary.state == "DONE" && summary.cause.empty() && summary.transferId.empty() &&
+          summary.fileCount == 2 && !summary.groupId.empty() &&
+          std::all_of(test.output.begin(), test.output.end(), [&](const Record& record) { return record.groupId == summary.groupId; }),
+          "aHostToUsbFolderSummaryFinishesDone: expected a DONE summary without a file transfer ID");
+}
+
+void aFolderSummaryKeepsTheCauseOfAnEarlierFailure() {
+    Test test;
+    const auto first = folderWriter(test, 1, "first");
+    const auto second = folderWriter(test, 3, "second");
+    test.core.handle(first);
+    closeKnownWriter(test, first, 2, 64);
+    test.core.handle(second);
+    closeKnownWriter(test, second, 4, 128);
+    test.core.advance(4);
+    check(test.output.back().type == "FINISH" && test.output.back().state == "INCOMPLETE", "the first close is incomplete");
+    test.core.advance(6);
+    check(test.output.back().type == "FINISH" && test.output.back().state == "DONE", "the later close is complete");
+    test.core.advance(12);
+    const auto& summary = test.output.back();
+    check(summary.operation == "COPY_DIRECTORY" && summary.state == "INCOMPLETE" && summary.cause.empty(),
+          "a later DONE does not replace the group's INCOMPLETE state");
+}
+
+void aFolderSummaryKeepsTheStaleCauseAfterALaterDone() {
+    Test test;
+    const auto first = folderWriter(test, 1, "first");
+    auto second = folderWriter(test, 2, "second");
+    test.core.handle(first);
+    test.core.handle(second);
+    second.now = 25;
+    test.core.handle(second);
+    test.core.advance(31);
+    check(test.output.back().type == "FINISH" && test.output.back().state == "UNKNOWN" &&
+          test.output.back().cause == "STALE", "the first writer becomes stale while the second stays active");
+    closeKnownWriter(test, second, 32, 128);
+    test.core.advance(34);
+    check(test.output.back().type == "FINISH" && test.output.back().state == "DONE", "the second writer finishes later");
+    test.core.advance(38);
+    const auto& summary = test.output.back();
+    check(summary.operation == "COPY_DIRECTORY" && summary.fileCount == 2 &&
+          summary.state == "UNKNOWN" && summary.cause == "STALE",
+          "aFolderSummaryKeepsTheStaleCauseAfterALaterDone: the later DONE must not clear the STALE cause");
+}
+
+void aCloseFromAnotherPidIsNotMerged() {
+    Test test([](int, std::uint64_t) { return true; });
+    const auto writer = knownWriter(test);
+    auto close = closeWithoutStart(writer, 2);
+    close.process.pid = 43;
+    test.core.handle(writer);
+    test.core.handle(close);
+    test.core.advance(6);
+    test.core.advance(40);
+    check(test.goneCalls.empty() && test.output.size() == 4 && test.output[2].state == "DONE" &&
+          test.output[2].actor.pid == 43 && test.output.back().cause == "STALE", "a different PID cannot borrow the writer's transfer");
+}
+
+void aCloseIsNotMergedWithTwoOpenTransfersOfTheSameFile() {
+    Test test([](int, std::uint64_t) { return true; });
+    const auto writer = knownWriter(test);
+    auto other = writer;
+    other.process.pid = 44;
+    test.core.handle(writer);
+    test.core.handle(other);
+    test.core.handle(closeWithoutStart(writer, 2));
+    test.core.advance(6);
+    check(test.goneCalls.empty() && test.output.size() == 4 && test.output.back().state == "DONE" &&
+          test.output.back().actor.username.empty(), "two open writers on the same file prevent a merge");
+    test.core.advance(40);
+    check(test.output.size() == 6 && test.output[4].cause == "STALE" && test.output[5].cause == "STALE",
+          "an ambiguous close leaves both known writers open");
 }
 
 void handleBudgetRetiresWholeProcessEntries() {
@@ -293,6 +513,24 @@ void aUniqueClosedWriterGetsTheFinalName() {
           test.output.back().fileName == "x.tmp" && test.output.back().cause == "STALE" &&
           test.output.back().actor.username == "tester" && test.output.back().homePath == writer.source->path,
           "the old writer retains its own identity, path and state");
+}
+
+void aMergedClosedWriterGetsTheFinalName() {
+    Test test([](int, std::uint64_t) { return true; });
+    auto writer = knownWriter(test);
+    writer.path = "x.tmp";
+    test.core.handle(writer);
+    test.core.handle(closeWithoutStart(writer, 2));
+    auto move = test.event(Kind::movedTo, 3, "x", writer.handle);
+    move.process = {43, {}, {}, {}, {}, {}};
+    test.core.handle(move);
+    test.core.advance(6);
+    check(test.output.size() == 2 && test.output.back().type == "FINISH" && test.output.back().state == "DONE" &&
+          test.output.back().transferId == test.output.front().transferId && test.output.back().fileName == "x" &&
+          test.output.back().actor.username == "tester" && test.output.back().homePath == writer.source->path,
+          "aMergedClosedWriterGetsTheFinalName: the one DONE transfer keeps its writer and takes the final name");
+    test.core.advance(35);
+    check(test.output.size() == 2, "a renamed merged writer cannot become stale later");
 }
 
 void equallyRankedRenameCandidatesRemainUnmatched() {
@@ -377,7 +615,13 @@ int main() {
                       aReapedWriterAndRenamerDoNotSplitRecords, observedCloseSurvivesLossDuringTheRenameWindow,
                       anExecHandleStaysSuppressibleWhileItsProcessIsCached,
                       anUnknownCloseDoesNotCompleteAnotherProcessGeneration, handleBudgetRetiresWholeProcessEntries,
-                      aUniqueClosedWriterGetsTheFinalName, equallyRankedRenameCandidatesRemainUnmatched,
+                      aCloseAfterTheWriterExitedCompletesItsTransfer, aCloseIsNotMergedUnlessTheWriterIsVerifiedGone,
+                      aCloseIsNotMergedIntoAnAlreadyClosedTransfer, aCloseIsNotMergedWhenTheWriterLeftTheCache,
+                      aGroupedCopyFinishesDoneWhenClosesLoseIdentity, aCloseFromAnotherPidIsNotMerged,
+                      aCloseIsNotMergedWithTwoOpenTransfersOfTheSameFile,
+                      aHostToUsbFolderSummaryFinishesDone, aFolderSummaryKeepsTheCauseOfAnEarlierFailure,
+                      aFolderSummaryKeepsTheStaleCauseAfterALaterDone,
+                      aUniqueClosedWriterGetsTheFinalName, aMergedClosedWriterGetsTheFinalName, equallyRankedRenameCandidatesRemainUnmatched,
                       repeatedReadsStillAllowSeparateHomeCopies}) {
         try {
             test();

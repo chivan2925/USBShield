@@ -22,7 +22,7 @@ The Agent atomically writes `agent/enabled` with `0` or `1` and optional LF. Onl
 | `usbPath`, `homePath`, `fileName` | Path relative to the USB mount, absolute home path when inferred, and basename. |
 | `sizeBytes`, `sourceSizeBytes` | Byte counts when available. |
 | `linuxUsername`, `program`, `exe`, `occurredAt` | Optional Linux attribution and UTC event time. |
-| `groupId`, `fileCount` | Group identifier shared by file details and their folder summary. The summary records file count and total bytes. |
+| `groupId`, `fileCount` | Group identifier shared by file details and their folder summary. The summary records file count and total bytes. Its state is `DONE` unless a file finishes in another state, in which case the summary keeps the state and cause of the most recently finalized file with a non-`DONE` state. |
 | `device` | USB port, VID:PID, optional serial and a boolean `ambiguous`. |
 
 `FINISH` repeats the transfer metadata so it can be processed independently of `START`. Empty strings and absent optional fields indicate unknown or inapplicable values. `UNSUPPORTED` with operation `UNSUPPORTED_FILESYSTEM` reports a USB mount outside the supported driver. Operation `UNSUPPORTED_FANOTIFY_MARK` reports an NTFS3 mount that could not be watched. The helper skips that mount until it is removed and continues to watch other mounts.
@@ -31,7 +31,7 @@ The serializer escapes C0 controls, U+007F, U+2028, U+2029, quotes and backslash
 
 ## Observation limits
 
-- USB and home events are asynchronous. A PID recycled before the helper reads `/proc/<pid>/stat` can be attributed to the new process. Later events use the pair of PID and observed start time. Record `/proc/sys/kernel/pid_max` during native acceptance.
+- USB and home events are asynchronous. A PID recycled before the helper reads `/proc/<pid>/stat` can be attributed to the new process. Later events use the pair of PID and observed start time. A `CLOSE_WRITE` without a start time can finish a transfer only if exactly one transfer matches its volume and FID, that transfer is still open, its writer has a known start time and the same positive PID, that writer is the most recent cached generation with a known start time for the PID, and `/proc/<pid>/stat` verifies that the writer is gone. If an unobserved process reuses the PID, writes to the same file and exits before the helper handles the close while the transfer is still open, the close can keep the previous writer's identity, program and source path. Record `/proc/sys/kernel/pid_max` during native acceptance.
 - The process cache keeps at most 4,096 entries and 16,384 cached read or execution handles in total. Either limit evicts whole least-recently-used process entries. Within an entry, an execution handle remains available to suppress later open and read-close events.
 - The 60-second standalone `READ` deduplication window does not suppress copy inference. A repeated USB read still supplies a five-second candidate for a separate `USB_TO_HOST` record.
 - Malformed fanotify notices are discarded and counted in `malformed_notices`. If the event length cannot frame the notice, the helper discards the unframeable tail of that batch.

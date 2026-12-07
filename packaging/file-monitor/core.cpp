@@ -73,7 +73,7 @@ bool inUserHome(const Process& process, const std::string& path) {
     return path.size() > prefix.size() && path.compare(0, prefix.size(), prefix) == 0;
 }
 
-Core::Core(Sink sink, Id id) : sink_(std::move(sink)), id_(std::move(id)) {}
+Core::Core(Sink sink, Id id, Gone gone) : sink_(std::move(sink)), id_(std::move(id)), gone_(std::move(gone)) {}
 
 Core::ProcessKey Core::processKey(const Process& process, Seconds now) {
     auto key = ProcessKey(process.pid, process.start.has_value(), process.start.value_or(0));
@@ -113,6 +113,7 @@ void Core::handle(const Event& event) {
     if (event.directory && (event.kind == Kind::open || event.kind == Kind::execute || event.kind == Kind::closeRead ||
                             event.kind == Kind::closeWrite || event.kind == Kind::modify || event.kind == Kind::homeClose)) return;
     const FileKey file{event.volume, event.handle};
+    if (event.kind == Kind::closeWrite && !event.process.start && mergeUnknownClose(file, event)) return;
     if (event.kind == Kind::homeClose) {
         if (!event.process.start) return;
         const ProcessKey process{event.process.pid, true, *event.process.start};
@@ -170,6 +171,27 @@ void Core::handle(const Event& event) {
             break;
     }
     while (cachedHandles_ > maxCachedHandles) evictLeastRecentProcess();
+}
+
+bool Core::mergeUnknownClose(const FileKey& file, const Event& event) {
+    auto match = transfers_.end();
+    for (auto entry = transfers_.begin(); entry != transfers_.end(); ++entry) {
+        if (entry->first.second != file) continue;
+        if (match != transfers_.end()) return false;
+        match = entry;
+    }
+    if (match == transfers_.end() || match->second.closedAt) return false;
+
+    const auto& writer = match->first.first;
+    const auto [pid, known, start] = writer;
+    if (!known || pid <= 0 || pid != event.process.pid) return false;
+    const auto newest = std::find_if(recent_.begin(), recent_.end(), [pid](const ProcessKey& key) {
+        return std::get<0>(key) == pid && std::get<1>(key);
+    });
+    if (newest == recent_.end() || *newest != writer || !gone_(pid, start)) return false;
+
+    applyWrite(match->second, event);
+    return true;
 }
 
 void Core::observeRead(const ActivityKey& key, Record record, Seconds now) {
@@ -246,6 +268,9 @@ std::optional<Core::GroupKey> Core::assignGroup(const ProcessKey& process, const
         auto summary = record;
         summary.type = "OP";
         summary.operation = "COPY_DIRECTORY";
+        summary.state = "DONE";
+        summary.cause.clear();
+        summary.transferId.clear();
         summary.fileName = nameOf(usb);
         summary.usbPath = usb;
         summary.homePath = home;
@@ -261,7 +286,7 @@ std::optional<Core::GroupKey> Core::assignGroup(const ProcessKey& process, const
 
 void Core::observeWrite(const ActivityKey& key, const Event& event, const Process& actor) {
     // An unknown MODIFY cannot establish a transfer a separate sample owns.
-    // An observed close still records a transfer, with only its own identity.
+    // An unmatched close still records a transfer, with only its own identity.
     if (!event.process.start && event.kind == Kind::modify) return;
     auto found = transfers_.find(key);
     if (found == transfers_.end()) {
@@ -283,7 +308,10 @@ void Core::observeWrite(const ActivityKey& key, const Event& event, const Proces
         }
         found = transfers_.emplace(key, Transfer{std::move(record), event.now, {}, group}).first;
     }
-    auto& transfer = found->second;
+    applyWrite(found->second, event);
+}
+
+void Core::applyWrite(Transfer& transfer, const Event& event) {
     if (transfer.closedAt && event.kind == Kind::modify) transfer.closedAt.reset();
     transfer.record.device.ambiguous |= event.device.ambiguous;
     transfer.record.size = event.size;
@@ -346,8 +374,10 @@ void Core::finish(Transfer transfer, const std::string& state, const std::string
         ++group.record.fileCount;
         *group.record.size += record.size.value_or(0);
         group.record.timestamp = timestamp;
-        group.record.state = state == "DONE" ? group.record.state : state;
-        group.record.cause = cause;
+        if (state != "DONE") {
+            group.record.state = state;
+            group.record.cause = cause;
+        }
         group.until = now + copyWindow;
     }
 }

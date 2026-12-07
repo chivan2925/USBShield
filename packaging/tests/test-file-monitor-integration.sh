@@ -382,6 +382,16 @@ if sys.argv[2] == 'accepted':
         'NTFS3 accepted a long name but the helper did not record a truncated name'
     )
 assert any(r['direction'] == 'HOST_TO_USB' for r in rows), 'missing HOST_TO_USB'
+fixture_rows = [r for r in rows if r.get('fileName') == 'fixture-copy']
+to_usb = [r for r in fixture_rows if r['direction'] == 'HOST_TO_USB']
+starts = [r for r in to_usb if r['type'] == 'START']
+finishes = [r for r in to_usb if r['type'] == 'FINISH']
+assert len(starts) == 1 and len(finishes) == 1, 'fixture-copy must have one HOST_TO_USB START and one FINISH'
+assert starts[0]['transferId'] and starts[0]['transferId'] == finishes[0]['transferId'], 'fixture-copy transfer IDs differ'
+assert finishes[0]['state'] == 'DONE', 'fixture-copy must finish DONE'
+assert all(r['cause'] != 'STALE' for r in fixture_rows), 'fixture-copy has a duplicate stale transfer'
+has_identity = bool(finishes[0].get('linuxUsername') and finishes[0].get('program'))
+print('fixture-copy identity: ' + ('present' if has_identity else 'absent'))
 assert any(r['direction'] == 'USB_TO_HOST' for r in rows), 'missing USB_TO_HOST'
 assert any(r['direction'] == 'READ' for r in rows), 'missing READ'
 assert sum(r.get('fileName') == 'x' for r in rows) == 1, 'temporary-write/rename duplicate'

@@ -40,6 +40,8 @@ Guard so mẫu lệnh phổ biến. Nó không xử lý mọi wrapper, alias, sh
 | 100 Agent load | Một bài JUnit riêng trên Ubuntu 24.04 với PostgreSQL 18. Log ghi độ trễ, HTTP 503, sự kiện và ACK cuối |
 | Admin Desktop | `mvn test` trên Windows, gồm smoke FXML |
 
+Một số runner hosted mount `/run` với `noexec`, vì vậy test gọi script qua `/bin/sh` hoặc đặt tệp cần thực thi dưới `/var/tmp`.
+
 CI không thay nghiệm thu native với USB thật, USBGuard, LAN/TLS hay bộ cài Windows. Xem kết quả tại tab Actions của repository.
 
 ## Kiểm tra trước commit

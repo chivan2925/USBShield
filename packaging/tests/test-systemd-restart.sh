@@ -34,6 +34,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+work_mount_options=$(findmnt -no OPTIONS --target "$work")
+printf 'Work %s mount options: %s\n' "$work" "$work_mount_options"
+
 mkdir "$units/$daemon.d" "$units/$daemon.wants"
 ln -s "$units/$socket" "$units/$daemon.wants/$socket"
 cat > "$units/$daemon" <<'EOF'
@@ -70,7 +73,6 @@ if [ ! -e "$1" ]; then
     exit 1
 fi
 EOF
-chmod 0755 "$work/readiness"
 systemctl daemon-reload
 
 active() {
@@ -117,7 +119,7 @@ run_case() {
         sed -i '/^RestartMode=/d' "$drop_in" || return 1
     fi
     if [[ $trigger == readiness ]]; then
-        printf 'ExecStartPost=+%s %s\n' "$work/readiness" "$work/readiness-failed" >> "$drop_in" || return 1
+        printf 'ExecStartPost=+/bin/sh %s %s\n' "$work/readiness" "$work/readiness-failed" >> "$drop_in" || return 1
     fi
     systemctl daemon-reload || return 1
 
@@ -138,6 +140,13 @@ run_case() {
     else
         printf '%s/%s: units did not recover within 30 seconds.\n' "$mode" "$trigger"
         show_states
+        systemctl show -p ExecStartPost "$daemon"
+        if [[ -e $work/readiness-failed ]]; then
+            printf 'readiness-failed flag: present\n'
+        else
+            printf 'readiness-failed flag: absent\n'
+        fi
+        journalctl -u "$daemon" -b --no-pager -n 40
         [[ $mode == normal ]] && active "$daemon" && daemon_restarted
     fi
 }

@@ -100,6 +100,8 @@ cleanup() {
     if [[ $status -ne 0 ]]; then
         journalctl -u "$name" -b --no-pager >&2 || :
         if [[ $created_store == 1 ]]; then summarize_queue "$store/queue" >&2 || :; fi
+        printf 'fixture: recent NTFS3 and fanotify kernel messages (up to 40)\n' >&2
+        dmesg 2>/dev/null | grep -iE 'ntfs3|fanotify' | tail -n 40 >&2 || :
     fi
     if mountpoint -q -- "$zero_mount"; then umount -- "$zero_mount" || :; fi
     if mountpoint -q -- "$mountpoint"; then umount -- "$mountpoint" || :; fi

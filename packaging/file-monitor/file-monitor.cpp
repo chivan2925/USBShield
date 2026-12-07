@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstring>
@@ -97,6 +98,24 @@ struct Watched {
     Fsid fsid;
 };
 
+// USB failures are ordered by how far the notice reached in dispatch.
+enum class DispatchResult { fsidMismatch, openMountFailed, missingName, pathFailed, mountPrefixMismatch, outsideHome, matched };
+
+struct Diagnostics {
+    std::uint64_t noticesFiles = 0;
+    std::uint64_t noticesDirs = 0;
+    std::uint64_t noticesHome = 0;
+    std::uint64_t mountsMarked = 0;
+    std::uint64_t droppedNoFid = 0;
+    std::uint64_t droppedFsidMismatch = 0;
+    std::uint64_t droppedOpenMount = 0;
+    std::uint64_t droppedNoName = 0;
+    std::uint64_t droppedPath = 0;
+    std::uint64_t droppedMountPrefix = 0;
+    std::uint64_t noticesToCore = 0;
+    int firstOpenByHandleErrno = 0;
+};
+
 std::string key(const Fsid& fsid) {
     return std::to_string(fsid[0]) + ":" + std::to_string(fsid[1]);
 }
@@ -107,19 +126,21 @@ std::optional<Bytes> fileSize(int fd) {
     return static_cast<Bytes>(info.st_size);
 }
 
-Fd openHandle(int fd, const Handle& value) {
+Fd openHandle(int fd, const Handle& value, int& firstError) {
     if (value.bytes.size() > MAX_HANDLE_SZ) return Fd();
     alignas(file_handle) std::array<unsigned char, sizeof(file_handle) + MAX_HANDLE_SZ> storage{};
     auto* handle = new (storage.data()) file_handle{};
     handle->handle_bytes = static_cast<unsigned>(value.bytes.size());
     handle->handle_type = value.type;
     std::memcpy(handle->f_handle, value.bytes.data(), value.bytes.size());
-    return Fd(open_by_handle_at(fd, handle, O_PATH | O_CLOEXEC));
+    const auto opened = open_by_handle_at(fd, handle, O_PATH | O_CLOEXEC);
+    if (opened < 0 && firstError == 0) firstError = errno;
+    return Fd(opened);
 }
 
-std::optional<std::string> pathFor(int mount, const NamedHandle& named) {
+std::optional<std::string> pathFor(int mount, const NamedHandle& named, int& firstError) {
     if (named.name.empty() || named.name == "." || named.name == ".." || named.name.find('/') != std::string::npos) return {};
-    auto parent = openHandle(mount, named.directory);
+    auto parent = openHandle(mount, named.directory, firstError);
     if (!parent) return {};
     auto path = readLink(fs::path("/proc/self/fd") / std::to_string(parent.get()));
     if (path.empty() || path.front() != '/' || (path.size() >= 10 && path.substr(path.size() - 10) == " (deleted)")) return {};
@@ -158,15 +179,22 @@ public:
             const auto wall = timestamp();
             if (polls[0].revents && enabled_) refreshMounts(observed, wall);
             if (polls[1].revents & POLLIN) {
-                batch(files_.get(), false, observed, wall);
+                batch(files_.get(), false, observed, wall, diagnostics_.noticesFiles);
                 if (core_.watchesHome(observed)) markHome();
             }
-            if (polls[2].revents & POLLIN) batch(dirs_.get(), false, observed, wall);
-            if (polls[3].revents & POLLIN) batch(home_.get(), true, observed, wall);
+            if (polls[2].revents & POLLIN) batch(dirs_.get(), false, observed, wall, diagnostics_.noticesDirs);
+            if (polls[3].revents & POLLIN) batch(home_.get(), true, observed, wall, diagnostics_.noticesHome);
             core_.advance(observed);
         }
         std::cerr << "file-monitor stopped: home_events=" << homeEvents_ << " home_mark_errors=" << homeFailures_
-                  << " bad_agent_fields=" << invalid_ << " malformed_notices=" << malformedNotices_ << '\n';
+                  << " bad_agent_fields=" << invalid_ << " malformed_notices=" << malformedNotices_
+                  << " notices_files=" << diagnostics_.noticesFiles << " notices_dirs=" << diagnostics_.noticesDirs
+                  << " notices_home=" << diagnostics_.noticesHome << " mounts_marked=" << diagnostics_.mountsMarked
+                  << " dropped_no_fid=" << diagnostics_.droppedNoFid << " dropped_fsid_mismatch=" << diagnostics_.droppedFsidMismatch
+                  << " dropped_open_mount=" << diagnostics_.droppedOpenMount << " dropped_no_name=" << diagnostics_.droppedNoName
+                  << " dropped_path=" << diagnostics_.droppedPath << " dropped_mount_prefix=" << diagnostics_.droppedMountPrefix
+                  << " notices_to_core=" << diagnostics_.noticesToCore
+                  << " first_open_by_handle_at_errno=" << diagnostics_.firstOpenByHandleErrno << '\n';
     }
 
 private:
@@ -258,6 +286,7 @@ private:
                 unsupported(mount, *device, "UNSUPPORTED_FANOTIFY_MARK", time);
                 continue;
             }
+            ++diagnostics_.mountsMarked;
             const Fsid id{info.f_fsid.__val[0], info.f_fsid.__val[1]};
             if (std::any_of(usb_.begin(), usb_.end(), [&](const auto& entry) { return entry.second.fsid == id; }))
                 core_.markVolumeAmbiguous(key(id));
@@ -290,12 +319,25 @@ private:
         std::cerr << "file-monitor home_mark_removed home_events=" << homeEvents_ << '\n';
     }
 
-    void batch(int fd, bool home, Seconds now, const std::string& time) {
+    void countDrop(DispatchResult result) {
+        switch (result) {
+        case DispatchResult::fsidMismatch: ++diagnostics_.droppedFsidMismatch; break;
+        case DispatchResult::openMountFailed: ++diagnostics_.droppedOpenMount; break;
+        case DispatchResult::missingName: ++diagnostics_.droppedNoName; break;
+        case DispatchResult::pathFailed: ++diagnostics_.droppedPath; break;
+        case DispatchResult::mountPrefixMismatch: ++diagnostics_.droppedMountPrefix; break;
+        case DispatchResult::outsideHome:
+        case DispatchResult::matched: break;
+        }
+    }
+
+    void batch(int fd, bool home, Seconds now, const std::string& time, std::uint64_t& received) {
         std::array<char, 65536> bytes{};
         const auto length = read(fd, bytes.data(), bytes.size());
         if (length < 0 && (errno == EAGAIN || errno == EINTR)) return;
         if (length <= 0) throw std::runtime_error("fanotify-read");
         const auto events = parseNotices(std::string_view(bytes.data(), static_cast<std::size_t>(length)));
+        received += events.notices.size();
         malformedNotices_ += events.malformed;
         BatchMounts mounts;
         for (const auto& notice : events.notices) {
@@ -304,33 +346,51 @@ private:
                 std::cerr << "file-monitor overflow scope=" << (home ? "home" : "usb") << '\n';
                 continue;
             }
-            if (notice.pid == getpid() || !notice.file) continue;
+            if (notice.pid == getpid()) continue;
+            if (!notice.file) {
+                ++diagnostics_.droppedNoFid;
+                continue;
+            }
             if (home) {
                 ++homeEvents_;
                 if (!core_.matchesHomePid(notice.pid, now)) continue;
                 const auto start = processStart(notice.pid);
                 const auto actor = start ? core_.homeProcess(notice.pid, *start, now) : std::nullopt;
-                if (!actor || !notice.name) continue;
+                if (!actor) continue;
+                if (!notice.name) {
+                    ++diagnostics_.droppedNoName;
+                    continue;
+                }
                 const auto& rootFd = mounts.home([] { return Fd(open("/home", O_PATH | O_DIRECTORY | O_CLOEXEC)); });
-                if (rootFd) process(notice, *notice.name, rootFd.get(), nullptr, now, time, &*actor);
+                if (rootFd) countDrop(process(notice, *notice.name, rootFd.get(), nullptr, now, time, &*actor));
                 continue;
             }
             const auto fsid = notice.file->fsid;
+            auto result = DispatchResult::fsidMismatch;
             for (auto& [id, volume] : usb_) {
                 if (volume.fsid != fsid) continue;
                 const auto& mount = mounts.usb(id, [&] { return openMount(volume.mount); });
-                if (!mount) continue;
+                if (!mount) {
+                    result = std::max(result, DispatchResult::openMountFailed);
+                    continue;
+                }
                 const auto named = notice.newName ? notice.newName : notice.name;
-                if (named && process(notice, *named, mount.get(), &volume, now, time, nullptr)) break;
+                if (!named) {
+                    result = std::max(result, DispatchResult::missingName);
+                    continue;
+                }
+                result = std::max(result, process(notice, *named, mount.get(), &volume, now, time, nullptr));
+                if (result == DispatchResult::matched) break;
             }
+            countDrop(result);
         }
     }
 
-    bool process(const Notice& notice, const NamedHandle& named, int mount, const Watched* volume,
-                 Seconds now, const std::string& time, const Process* homeActor) {
+    DispatchResult process(const Notice& notice, const NamedHandle& named, int mount, const Watched* volume,
+                           Seconds now, const std::string& time, const Process* homeActor) {
         const bool home = homeActor != nullptr;
-        auto path = pathFor(mount, named);
-        if (!path) return false;
+        auto path = pathFor(mount, named, diagnostics_.firstOpenByHandleErrno);
+        if (!path) return DispatchResult::pathFailed;
         Event event{};
         event.now = now;
         event.timestamp = time;
@@ -339,10 +399,10 @@ private:
         event.directory = notice.mask & FAN_ONDIR;
         if (home) {
             event.process = *homeActor;
-            if (!inUserHome(event.process, *path)) return false;
+            if (!inUserHome(event.process, *path)) return DispatchResult::outsideHome;
         } else {
             const auto prefix = volume->mount.path + "/";
-            if (path->compare(0, prefix.size(), prefix) != 0) return false;
+            if (path->compare(0, prefix.size(), prefix) != 0) return DispatchResult::mountPrefixMismatch;
             path->erase(0, prefix.size());
             const auto start = processStart(notice.pid);
             const auto cached = start ? core_.cachedProcess(notice.pid, *start) : std::nullopt;
@@ -354,7 +414,7 @@ private:
         }
         event.path = std::move(*path);
         if (home || notice.mask & (FAN_CLOSE_NOWRITE | FAN_CLOSE_WRITE | FAN_MODIFY)) {
-            const auto file = openHandle(mount, *notice.file);
+            const auto file = openHandle(mount, *notice.file, diagnostics_.firstOpenByHandleErrno);
             if (file) event.size = fileSize(file.get());
         }
         if (!home && notice.mask & FAN_MODIFY) event.source = findSource(event.process);
@@ -364,13 +424,16 @@ private:
             {FAN_CREATE, Kind::create}, {FAN_DELETE, Kind::remove}, {FAN_MOVED_FROM, Kind::movedFrom},
             {FAN_MOVED_TO | FAN_RENAME, Kind::movedTo}
         };
+        bool forwarded = false;
         for (const auto& [mask, kind] : actions) {
             if (notice.mask & mask) {
                 event.kind = kind;
                 core_.handle(event);
+                forwarded = true;
             }
         }
-        return true;
+        if (forwarded) ++diagnostics_.noticesToCore;
+        return DispatchResult::matched;
     }
 
     unsigned uid_;
@@ -388,6 +451,7 @@ private:
     unsigned homeEvents_ = 0;
     unsigned homeFailures_ = 0;
     std::size_t malformedNotices_ = 0;
+    Diagnostics diagnostics_;
 };
 } // namespace
 

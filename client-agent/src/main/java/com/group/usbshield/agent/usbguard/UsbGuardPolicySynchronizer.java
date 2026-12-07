@@ -7,6 +7,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 public class UsbGuardPolicySynchronizer {
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(UsbGuardPolicySynchronizer.class);
@@ -23,8 +25,13 @@ public class UsbGuardPolicySynchronizer {
         this.builder = Objects.requireNonNull(builder);
     }
 
-    public synchronized void reconcile(List<DeviceFingerprint> desiredWhitelist) {
+    public void reconcile(List<DeviceFingerprint> desiredWhitelist) {
+        reconcile(desiredWhitelist, () -> true);
+    }
+
+    private synchronized void reconcile(List<DeviceFingerprint> desiredWhitelist, BooleanSupplier mayApply) {
         Objects.requireNonNull(desiredWhitelist, "desiredWhitelist");
+        requireCurrent(mayApply);
         Map<String, DeviceFingerprint> desired = new LinkedHashMap<>();
         for (DeviceFingerprint fingerprint : desiredWhitelist) {
             String key = builder.key(fingerprint);
@@ -61,6 +68,7 @@ public class UsbGuardPolicySynchronizer {
                 requireBaseRule(liveRules);
                 UsbGuardRuleInfo live = managedRules(liveRules).get(key);
                 if (live != null && (wanted == null || !matchesDefinition(live, wanted))) {
+                    requireCurrent(mayApply);
                     requireSuccess(runner.run("remove-rule", Long.toString(live.ruleId())), "remove-rule");
                 }
             }
@@ -69,8 +77,11 @@ public class UsbGuardPolicySynchronizer {
                 requireBaseRule(liveRules);
                 UsbGuardRuleInfo present = managedRules(liveRules).get(entry.getKey());
                 if (present == null) {
+                    String rule = builder.allowRule(entry.getValue());
+                    requireCurrent(mayApply);
                     appendAttempted.add(entry.getKey());
-                    requireSuccess(runner.run("append-rule", builder.allowRule(entry.getValue())), "append-rule");
+                    requireSuccess(runner.run("append-rule", rule), "append-rule");
+                    requireCurrent(mayApply);
                 } else if (!matchesDefinition(present, entry.getValue())) {
                     throw new IllegalStateException("Managed USBGuard rule changed during reconciliation");
                 }
@@ -90,6 +101,7 @@ public class UsbGuardPolicySynchronizer {
             }
             requireNoForeignConflict(after, desired.keySet(), actual.keySet());
             requireSafeRuleOrder(after, desired);
+            requireCurrent(mayApply);
         } catch (RuntimeException failure) {
             if (!appendAttempted.isEmpty()) {
                 try {
@@ -122,8 +134,16 @@ public class UsbGuardPolicySynchronizer {
     }
 
     public void reconcileLegacy(List<String> legacy) {
+        reconcileLegacy(legacy, () -> true);
+    }
+
+    public void reconcileLegacy(List<String> legacy, BooleanSupplier mayApply) {
         Objects.requireNonNull(legacy, "legacy");
-        reconcile(legacy.stream().map(builder::parseLegacy).toList());
+        reconcile(legacy.stream().map(builder::parseLegacy).toList(), mayApply);
+    }
+
+    private static void requireCurrent(BooleanSupplier mayApply) {
+        if (!mayApply.getAsBoolean()) throw new CancellationException("USBGuard policy revision was superseded");
     }
 
     private void removeAttemptedManagedRules(Set<String> attemptedKeys) {

@@ -211,6 +211,22 @@ class EndpointManagerTest {
     }
 
     @Test
+    void startupRemovesOnlyTheCredentialWriterTemporaryFiles() throws Exception {
+        Path temporary = tempDir.resolve(".endpoint-11111111-2222-4333-8444-555555555555.tmp");
+        Path unrelated = tempDir.resolve(".endpoint-keep.tmp");
+        Path directory = tempDir.resolve(".endpoint-22222222-3333-4444-8555-666666666666.tmp");
+        Files.writeString(temporary, "incomplete fixture");
+        Files.writeString(unrelated, "keep");
+        Files.createDirectory(directory);
+
+        endpointManager.init();
+
+        assertFalse(Files.exists(temporary));
+        assertTrue(Files.isRegularFile(unrelated));
+        assertTrue(Files.isDirectory(directory));
+    }
+
+    @Test
     void directorySyncFailurePinsCheckpointUntilOriginalSnapshotIsDurable() throws Exception {
         objectMapper.writeValue(tempDir.resolve("endpoint.json").toFile(), EndpointRegistration.builder()
                 .endpointId("EP-1").agentToken("fixture").currentPolicyVersion(1L).build());

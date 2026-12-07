@@ -41,6 +41,7 @@ class PostgreSqlPersistenceIntegrationTest {
     @Autowired EndpointRepository endpoints;
     @Autowired UsbDeviceRepository devices;
     @Autowired UsbEventRepository events;
+    @Autowired com.group.usbshield.server.event.UsbDeviceStateProjection projection;
     @Autowired MockMvc mvc;
 
     @Test
@@ -70,9 +71,10 @@ class PostgreSqlPersistenceIntegrationTest {
         var device = devices.saveAndFlush(UsbDevice.builder().workspaceId(workspace.workspaceId()).vendorId("0951")
                 .productId("1666").deviceName("PG Test USB")
                 .deviceHash("PG-" + UUID.randomUUID()).build());
-        events.saveAndFlush(UsbEvent.builder().workspaceId(workspace.workspaceId()).endpointId(endpointId).usbDeviceId(device.getId())
+        var event = events.saveAndFlush(UsbEvent.builder().workspaceId(workspace.workspaceId()).endpointId(endpointId).usbDeviceId(device.getId())
                 .eventType("CONNECTED").decision("BLOCKED")
                 .occurredAt(Instant.parse("2026-11-03T01:30:00Z")).build());
+        projection.observe(workspace.workspaceId(), event.getId());
         mvc.perform(get("/api/admin/dashboard/summary").with(workspace.adminRequest())
                     .param("from", "2026-11-03T00:00:00Z")
                     .param("to", "2026-11-04T00:00:00Z"))

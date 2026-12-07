@@ -59,7 +59,8 @@ class PolicySyncServiceTest {
         assertTrue(service.syncPolicy(registration));
         var order = inOrder(endpointManager, adminServerClient, attachedAllow);
         order.verify(adminServerClient).acknowledgePolicy(eq("EP-A"), eq("test-token"), any());
-        order.verify(attachedAllow).reconcile(registration, hashes, null);
+        order.verify(attachedAllow).reconcile(same(registration), eq(hashes), isNull(),
+                argThat(guard -> guard.getAsBoolean()));
     }
 
     @Test

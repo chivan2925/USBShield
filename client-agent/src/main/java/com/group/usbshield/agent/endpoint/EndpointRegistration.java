@@ -7,16 +7,16 @@ import lombok.NoArgsConstructor;
 import java.util.List;
 
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class EndpointRegistration {
     private String endpointId;
     @lombok.ToString.Exclude
     private String agentToken;
-    private Long currentPolicyVersion;
-    private Long pendingAckVersion;
-    private PolicyCheckpoint policyCheckpoint;
-    private RevokeDeliveryState revokeDelivery;
-    private List<AttachedAllowAttempt> attachedAllows;
+    private volatile Long currentPolicyVersion;
+    private volatile Long pendingAckVersion;
+    private volatile PolicyCheckpoint policyCheckpoint;
+    private volatile RevokeDeliveryState revokeDelivery;
+    private volatile List<AttachedAllowAttempt> attachedAllows;
 }

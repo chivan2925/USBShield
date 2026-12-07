@@ -5,6 +5,7 @@ import com.group.usbshield.server.device.UsbDeviceRepository;
 import com.group.usbshield.server.endpoint.Endpoint;
 import com.group.usbshield.server.endpoint.EndpointRepository;
 import com.group.usbshield.server.event.UsbEvent;
+import com.group.usbshield.server.event.UsbDeviceStateProjection;
 import com.group.usbshield.server.event.UsbEventRepository;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
@@ -48,6 +49,7 @@ class AdminScalabilityIntegrationTest {
     @Autowired EntityManager em;
     @Autowired EntityManagerFactory emf;
     @Autowired JdbcTemplate jdbc;
+    @Autowired UsbDeviceStateProjection projection;
 
     private UsbDevice device(String name) {
         return devices.save(UsbDevice.builder().workspaceId(workspace.workspaceId()).vendorId("0951").productId("1666")
@@ -104,6 +106,11 @@ class AdminScalabilityIntegrationTest {
                 @Override public int getBatchSize() { return count; }
             });
         }
+        long latest = jdbc.queryForObject("""
+                SELECT id FROM usb_events WHERE workspace_id = ? AND endpoint_id = ?
+                ORDER BY occurred_at DESC, ingest_order DESC LIMIT 1
+                """, Long.class, workspaceId, "P3-LARGE");
+        projection.observe(workspaceId, latest);
         mvc.perform(get("/api/admin/dashboard/summary").with(workspace.adminRequest())
                 .param("from", "2026-11-03T00:00:00Z").param("to", "2026-11-04T00:00:00Z"))
             .andExpect(status().isOk())

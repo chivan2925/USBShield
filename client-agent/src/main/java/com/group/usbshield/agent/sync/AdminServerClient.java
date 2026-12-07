@@ -17,6 +17,12 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 
 import java.util.Optional;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.concurrent.atomic.AtomicReference;
 import java.net.URI;
 import java.net.HttpURLConnection;
 import java.io.IOException;
@@ -34,12 +40,18 @@ import javax.net.ssl.TrustManagerFactory;
 public class AdminServerClient {
     private static final String PROTOCOL_HEADER = "X-USBShield-Protocol";
     private static final String PROTOCOL_VERSION = "2";
+    private static final Duration MAX_RETRY_AFTER = Duration.ofSeconds(60);
     private static final JsonMapper SYNC_JSON = syncJson();
     private static final ObjectReader HEARTBEAT_READER = SYNC_JSON.readerFor(HeartbeatResponse.class);
     private static final ObjectReader POLICY_READER = SYNC_JSON.readerFor(PolicyResponse.class);
+    private static final com.fasterxml.jackson.databind.ObjectWriter EVENT_WRITER =
+            new org.springframework.http.converter.json.MappingJackson2HttpMessageConverter()
+                    .getObjectMapper().writerFor(UsbEventPayload.class);
 
     private final RestClient restClient;
     private final AgentProperties properties;
+    private final Clock clock;
+    private final AtomicReference<Instant> retryAt = new AtomicReference<>(Instant.MIN);
     // Same-thread status from the most recent sendEvent() call. Outbox invokes
     // sendEvent synchronously, so mock/test compatibility is preserved.
     private final ThreadLocal<Boolean> permanentEventRejection = ThreadLocal.withInitial(() -> false);
@@ -152,8 +164,54 @@ public class AdminServerClient {
     }
 
     public AdminServerClient(AgentProperties properties, RestClient restClient) {
+        this(properties, restClient, Clock.systemUTC());
+    }
+
+    AdminServerClient(AgentProperties properties, RestClient restClient, Clock clock) {
         this.properties = properties;
         this.restClient = restClient;
+        this.clock = clock;
+    }
+
+    public long retryAfterMillis() {
+        Instant remaining = retryAt.get();
+        Instant now = clock.instant();
+        return remaining.isAfter(now) ? Duration.between(now, remaining).toMillis() : 0;
+    }
+
+    private void observeRetryAfter(String value) {
+        Instant now = clock.instant();
+        Instant next = retryDeadline(value, now);
+        if (next != null) {
+            retryAt.accumulateAndGet(next, (prior, incoming) -> prior.isAfter(incoming) ? prior : incoming);
+        }
+    }
+
+    private static Instant retryDeadline(String value, Instant now) {
+        if (value == null || value.isBlank()) return null;
+        try {
+            String header = value.trim();
+            Duration delay;
+            if (header.matches("[0-9]+")) {
+                try {
+                    delay = Duration.ofSeconds(Long.parseLong(header));
+                } catch (NumberFormatException tooLarge) {
+                    // A valid delay-seconds value may exceed the numeric range of a long.
+                    delay = MAX_RETRY_AFTER;
+                }
+            } else {
+                Instant date = ZonedDateTime.parse(header, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant();
+                delay = Duration.between(now, date);
+            }
+            if (!delay.isPositive()) return null;
+            return now.plus(delay.compareTo(MAX_RETRY_AFTER) > 0 ? MAX_RETRY_AFTER : delay);
+        } catch (java.time.DateTimeException | ArithmeticException invalid) {
+            return null;
+        }
+    }
+
+    public static byte[] eventBody(UsbEventPayload payload) throws IOException {
+        return EVENT_WRITER.writeValueAsBytes(payload);
     }
 
     public String getServerUrl() { return properties.getServerUrl(); }
@@ -162,6 +220,7 @@ public class AdminServerClient {
      * Đăng ký Endpoint mới với Admin Server (POST /api/agent/enroll)
      */
     public Optional<EnrollmentResponse> enroll(EnrollmentRequest request) {
+        if (retryAfterMillis() > 0) return Optional.empty();
         try {
             log.info("Sending enrollment request to {} for host: {}", properties.getServerUrl(), request.getHostname());
             EnrollmentResponse response = restClient.post()
@@ -173,6 +232,10 @@ public class AdminServerClient {
                     .body(EnrollmentResponse.class);
             return Optional.ofNullable(response);
         } catch (Exception e) {
+            if (e instanceof org.springframework.web.client.RestClientResponseException rejected
+                    && rejected.getResponseHeaders() != null) {
+                observeRetryAfter(rejected.getResponseHeaders().getFirst("Retry-After"));
+            }
             log.warn("Enrollment failed ({})", e instanceof org.springframework.web.client.RestClientResponseException rejected
                     ? "HTTP " + rejected.getStatusCode().value() : e.getClass().getSimpleName());
             return Optional.empty();
@@ -183,6 +246,7 @@ public class AdminServerClient {
      * Gửi Heartbeat định kỳ (POST /api/agent/heartbeat)
      */
     public Optional<HeartbeatResponse> sendHeartbeat(HeartbeatRequest request, String agentToken) {
+        if (retryAfterMillis() > 0) return Optional.empty();
         try {
             var requestSpec = restClient.post()
                     .uri("/api/agent/heartbeat")
@@ -202,6 +266,7 @@ public class AdminServerClient {
      * Kéo danh sách Whitelist cho chính endpoint này (GET /api/agent/policy)
      */
     public Optional<PolicyResponse> fetchPolicy(String endpointId, String agentToken) {
+        if (retryAfterMillis() > 0) return Optional.empty();
         try {
             log.info("Fetching latest policy for endpoint {}", endpointId);
             var requestSpec = restClient.get()
@@ -219,9 +284,12 @@ public class AdminServerClient {
         }
     }
 
-    private static <T> Optional<T> readSyncResponse(RestClient.RequestHeadersSpec<?> request, ObjectReader reader) {
-        T decoded = request.exchange((sent, response) -> response.getStatusCode().is2xxSuccessful()
-                ? reader.readValue(response.getBody()) : null);
+    private <T> Optional<T> readSyncResponse(RestClient.RequestHeadersSpec<?> request, ObjectReader reader) {
+        T decoded = request.exchange((sent, response) -> {
+            if (response.getStatusCode().is2xxSuccessful()) return reader.readValue(response.getBody());
+            observeRetryAfter(response.getHeaders().getFirst("Retry-After"));
+            return null;
+        });
         return Optional.ofNullable(decoded);
     }
 
@@ -229,6 +297,7 @@ public class AdminServerClient {
 
     /** A successful HTTP acknowledgment and permission to open an attached USB are distinct. */
     public Optional<Acknowledgment> acknowledgePolicy(String endpointId, String agentToken, PolicyAckRequest request) {
+        if (retryAfterMillis() > 0) return Optional.empty();
         try {
             return restClient.post()
                     .uri("/api/agent/policy/ack")
@@ -239,6 +308,7 @@ public class AdminServerClient {
                     .body(request)
                     .exchange((sent, response) -> {
                         if (!response.getStatusCode().is2xxSuccessful()) {
+                            observeRetryAfter(response.getHeaders().getFirst("Retry-After"));
                             log.warn("Policy ACK not confirmed (HTTP {})", response.getStatusCode().value());
                             return Optional.empty();
                         }
@@ -269,6 +339,7 @@ public class AdminServerClient {
     public enum EnforcementDelivery { ACCEPTED, REJECTED, WINDOW_EXPIRED, RETRY }
 
     public EnforcementDelivery reportEnforcement(String endpointId, String agentToken, EnforcementReport report) {
+        if (retryAfterMillis() > 0) return EnforcementDelivery.RETRY;
         try {
             return restClient.post().uri("/api/agent/policy/enforcement")
                     .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
@@ -276,11 +347,14 @@ public class AdminServerClient {
                     .header("X-Agent-Token", agentToken)
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(report)
-                    .exchange((sent, response) -> switch (response.getStatusCode().value()) {
-                        case 204 -> EnforcementDelivery.ACCEPTED;
-                        case 400, 404, 409, 422 -> EnforcementDelivery.REJECTED;
-                        case 410 -> EnforcementDelivery.WINDOW_EXPIRED;
-                        default -> EnforcementDelivery.RETRY;
+                    .exchange((sent, response) -> {
+                        observeRetryAfter(response.getHeaders().getFirst("Retry-After"));
+                        return switch (response.getStatusCode().value()) {
+                            case 204 -> EnforcementDelivery.ACCEPTED;
+                            case 400, 404, 409, 422 -> EnforcementDelivery.REJECTED;
+                            case 410 -> EnforcementDelivery.WINDOW_EXPIRED;
+                            default -> EnforcementDelivery.RETRY;
+                        };
                     });
         } catch (RuntimeException unavailable) {
             return EnforcementDelivery.RETRY;
@@ -292,6 +366,7 @@ public class AdminServerClient {
      */
     public boolean sendEvent(String endpointId, String agentToken, UsbEventPayload payload) {
         permanentEventRejection.set(false);
+        if (retryAfterMillis() > 0) return false;
         try {
             var result = restClient.post()
                     .uri("/api/agent/events")
@@ -299,7 +374,7 @@ public class AdminServerClient {
                     .header("X-Endpoint-Id", endpointId)
                     .header("X-Agent-Token", agentToken != null ? agentToken : "")
                     .contentType(MediaType.APPLICATION_JSON)
-                    .body(payload)
+                    .body(eventBody(payload))
                     .retrieve()
                     .toBodilessEntity();
             if (result.getStatusCode().value() != 200) {
@@ -309,6 +384,9 @@ public class AdminServerClient {
             log.info("Successfully sent USB event type={} to Admin Server", payload.getEventType());
             return true;
         } catch (org.springframework.web.client.RestClientResponseException rejected) {
+            if (rejected.getResponseHeaders() != null) {
+                observeRetryAfter(rejected.getResponseHeaders().getFirst("Retry-After"));
+            }
             int code = rejected.getStatusCode().value();
             boolean futureSkew = code == 400 && rejected.getResponseBodyAsString()
                     .contains("future clock skew");

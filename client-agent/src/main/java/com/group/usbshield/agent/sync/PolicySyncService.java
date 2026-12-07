@@ -12,6 +12,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.Optional;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongPredicate;
 
 @Slf4j
 @Service
@@ -25,6 +27,8 @@ public class PolicySyncService {
     private final AttachedStorageAllow attachedAllow;
     private EndpointRegistration recoveredRegistration;
     private PolicyCheckpoint recoveredCheckpoint;
+
+    record RevisionFence(Object publicationLock, LongPredicate isCurrent) {}
 
     @org.springframework.beans.factory.annotation.Autowired
     PolicySyncService(AdminServerClient adminServerClient,
@@ -64,14 +68,20 @@ public class PolicySyncService {
         return syncPolicy(registration, 0, null);
     }
 
-    synchronized boolean syncPolicy(EndpointRegistration registration, long advertisedVersion, String linuxUsername) {
+    boolean syncPolicy(EndpointRegistration registration, long advertisedVersion, String linuxUsername) {
+        return syncPolicy(registration, advertisedVersion, linuxUsername, null);
+    }
+
+    synchronized boolean syncPolicy(EndpointRegistration registration, long advertisedVersion, String linuxUsername,
+                                    RevisionFence fence) {
+        LongPredicate stillCurrent = fence == null ? revision -> true : fence.isCurrent();
         String endpointId = registration.getEndpointId();
         String agentToken = registration.getAgentToken();
 
         Optional<PolicyResponse> policyOpt = adminServerClient.fetchPolicy(endpointId, agentToken);
         if (policyOpt.isEmpty()) {
             log.warn("Could not retrieve desired policy from Admin Server");
-            recoverOffline(registration);
+            if (stillCurrent.test(advertisedVersion)) recoverOffline(registration);
             return false;
         }
 
@@ -81,23 +91,32 @@ public class PolicySyncService {
             snapshot = PolicySnapshot.read(endpointId, policyOpt.get(), Math.max(appliedVersion, advertisedVersion));
         } catch (IllegalArgumentException invalid) {
             log.warn("Refusing policy snapshot: {}", invalid.getMessage());
+            if (stillCurrent.test(advertisedVersion)) recoverRejectedSnapshot(registration);
             return false;
         }
         long newVersion = snapshot.checkpoint().version();
-        if (!endpointManager.preparePolicy(registration, snapshot.checkpoint())) {
+        BooleanSupplier mayApply = () -> stillCurrent.test(newVersion);
+        if (!mayApply.getAsBoolean()) return false;
+        boolean prepared = fence == null ? endpointManager.preparePolicy(registration, snapshot.checkpoint())
+                : endpointManager.preparePolicy(registration, snapshot.checkpoint(), mayApply, fence.publicationLock());
+        if (!prepared) {
             log.warn("Policy revision {} conflicts with local state or its checkpoint could not be saved", newVersion);
+            if (stillCurrent.test(newVersion)) recoverRejectedSnapshot(registration);
             return false;
         }
+        if (!stillCurrent.test(newVersion)) return false;
         var fingerprints = snapshot.hashes();
         log.info("Reconciling policy revision {} with {} allowed HASHes", newVersion, fingerprints.size());
 
         // Nạp vào USBGuard Engine (qua Adapter của Member 2)
         boolean applied = false;
         try {
-            applied = usbGuardGateway.applyWhitelist(fingerprints);
+            applied = fence == null ? usbGuardGateway.applyWhitelist(fingerprints)
+                    : usbGuardGateway.applyWhitelist(fingerprints, mayApply);
         } catch (RuntimeException error) {
             log.error("USBGuard reconciliation failed; withholding policy ACK: {}", error.getMessage());
         }
+        if (!stillCurrent.test(newVersion)) return false;
         if (!applied) {
             log.error("Failed to apply policy rules to USBGuard; withholding version update and ACK.");
             if (revokeSync != null) revokeSync.recoverLocally(registration, snapshot);
@@ -114,6 +133,7 @@ public class PolicySyncService {
 
         // Keep the complete verified managed-rule set for live health inspection.
         if (healthProbe != null) healthProbe.recordAppliedHashes(fingerprints);
+        if (!stillCurrent.test(newVersion)) return false;
 
         if (revokeSync != null) {
             try {
@@ -124,12 +144,14 @@ public class PolicySyncService {
         }
 
         // Gửi ACK lên Server
+        if (!stillCurrent.test(newVersion)) return false;
         PolicyAckRequest ackRequest = PolicyAckRequest.builder()
                 .appliedPolicyVersion(newVersion)
                 .ruleCount(fingerprints.size())
                 .linuxUsername(linuxUsername)
                 .build();
         var ack = adminServerClient.acknowledgePolicy(endpointId, agentToken, ackRequest);
+        if (!stillCurrent.test(newVersion)) return false;
         if (ack.isPresent()) {
             boolean cleared = endpointManager.clearPendingAck();
             if (cleared) {
@@ -143,7 +165,7 @@ public class PolicySyncService {
 
         if (attachedAllow != null && ack.filter(AdminServerClient.Acknowledgment::canActivateAttachedUsb).isPresent()) {
             try {
-                attachedAllow.reconcile(registration, fingerprints, linuxUsername);
+                attachedAllow.reconcile(registration, fingerprints, linuxUsername, mayApply);
             } catch (RuntimeException failure) {
                 log.warn("Attached USB Allow could not be inspected ({})", failure.getClass().getSimpleName());
             }
@@ -151,7 +173,13 @@ public class PolicySyncService {
         return true;
     }
 
+    private void recoverRejectedSnapshot(EndpointRegistration registration) {
+        // A checkpoint pinned by a failed write needs a matching retry or an offline recovery.
+        if (endpointManager.canRecoverAfterSnapshotRejection(registration)) recoverOffline(registration);
+    }
+
     synchronized void recoverOffline(EndpointRegistration registration) {
+        recheckRevokeAfterReconnect();
         var saved = registration.getPolicyCheckpoint();
         if (saved == null || saved.hashes() == null) return;
         if (registration == recoveredRegistration && saved.equals(recoveredCheckpoint)
@@ -175,5 +203,9 @@ public class PolicySyncService {
         } catch (RuntimeException failure) {
             log.warn("Offline policy recovery is pending ({})", failure.getClass().getSimpleName());
         }
+    }
+
+    synchronized void recheckRevokeAfterReconnect() {
+        if (revokeSync != null) revokeSync.recheckLiveEvidence();
     }
 }

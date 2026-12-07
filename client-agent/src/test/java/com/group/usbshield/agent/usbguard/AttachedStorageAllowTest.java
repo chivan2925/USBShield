@@ -12,11 +12,13 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class AttachedStorageAllowTest {
+    private static final BooleanSupplier CURRENT_REVISION = () -> true;
     private final UsbGuardGateway gateway = mock(UsbGuardGateway.class);
     private final AttachedStorageAllow.NativeOperation helper = mock(AttachedStorageAllow.NativeOperation.class);
     private final EventSenderService events = mock(EventSenderService.class);
@@ -47,8 +49,8 @@ class AttachedStorageAllowTest {
         when(gateway.listDevices()).thenReturn(List.of(blocked, unrelated, keyboard), List.of(active));
         when(helper.activate("granted-hash")).thenReturn(confirmation(6));
 
-        allow.reconcile(endpoint, List.of("granted-hash", "keyboard"), "usbdev");
-        allow.reconcile(endpoint, List.of("granted-hash", "keyboard"), "usbdev");
+        allow.reconcile(endpoint, List.of("granted-hash", "keyboard"), "usbdev", CURRENT_REVISION);
+        allow.reconcile(endpoint, List.of("granted-hash", "keyboard"), "usbdev", CURRENT_REVISION);
 
         verify(helper).activate("granted-hash");
         verifyNoMoreInteractions(helper);
@@ -63,10 +65,10 @@ class AttachedStorageAllowTest {
         when(gateway.listDevices()).thenReturn(List.of(blocked), List.of(active), List.of(active));
         when(helper.activate("storage")).thenReturn(Optional.empty(), confirmation(8), confirmation(6));
 
-        allow.reconcile(endpoint, List.of("storage"), "usbdev");
-        allow.reconcile(endpoint, List.of("storage"), "usbdev");
+        allow.reconcile(endpoint, List.of("storage"), "usbdev", CURRENT_REVISION);
+        allow.reconcile(endpoint, List.of("storage"), "usbdev", CURRENT_REVISION);
         verify(events, never()).enqueuePayload(any());
-        allow.reconcile(endpoint, List.of("storage"), "usbdev");
+        allow.reconcile(endpoint, List.of("storage"), "usbdev", CURRENT_REVISION);
         verify(events).verifiedAllow(eq(endpoint), eq(active), eq("usbdev"), eq(observed), any());
     }
 
@@ -77,9 +79,9 @@ class AttachedStorageAllowTest {
         when(gateway.listDevices()).thenReturn(List.of(blocked), List.of(active), List.of(active));
         when(helper.activate("storage")).thenReturn(Optional.empty());
 
-        allow.reconcile(endpoint, List.of("storage"), null);
-        allow.reconcile(endpoint, List.of("another"), null);
-        allow.reconcile(endpoint, List.of("storage"), null);
+        allow.reconcile(endpoint, List.of("storage"), null, CURRENT_REVISION);
+        allow.reconcile(endpoint, List.of("another"), null, CURRENT_REVISION);
+        allow.reconcile(endpoint, List.of("storage"), null, CURRENT_REVISION);
 
         verify(helper).activate("storage");
         verify(events, never()).enqueuePayload(any());
@@ -91,10 +93,11 @@ class AttachedStorageAllowTest {
         var active = device(6, "allow", "storage", true);
         when(gateway.listDevices()).thenReturn(List.of(blocked), List.of(active));
         when(helper.activate("storage")).thenReturn(Optional.empty(), confirmation(6));
-        allow.reconcile(endpoint, List.of("storage"), null);
+        allow.reconcile(endpoint, List.of("storage"), null, CURRENT_REVISION);
         var eventId = endpoint.getAttachedAllows().getFirst().eventId();
 
-        new AttachedStorageAllow(endpoints, gateway, helper, events).reconcile(endpoint, List.of("storage"), null);
+        new AttachedStorageAllow(endpoints, gateway, helper, events)
+                .reconcile(endpoint, List.of("storage"), null, CURRENT_REVISION);
         verify(events).verifiedAllow(endpoint, active, null, observed, eventId);
         assertTrue(endpoint.getAttachedAllows().isEmpty());
     }
@@ -105,11 +108,12 @@ class AttachedStorageAllowTest {
         when(gateway.listDevices()).thenReturn(List.of(blocked), List.of());
         when(helper.activate("storage")).thenReturn(confirmation(6));
         doThrow(new IllegalStateException("spool fixture")).doNothing().when(events).enqueuePayload(any());
-        allow.reconcile(endpoint, List.of("storage"), "usbdev");
+        allow.reconcile(endpoint, List.of("storage"), "usbdev", CURRENT_REVISION);
         var proof = endpoint.getAttachedAllows().getFirst().evidence();
         assertNotNull(proof);
 
-        new AttachedStorageAllow(endpoints, gateway, helper, events).reconcile(endpoint, List.of("storage"), null);
+        new AttachedStorageAllow(endpoints, gateway, helper, events)
+                .reconcile(endpoint, List.of("storage"), null, CURRENT_REVISION);
 
         verify(helper).activate("storage");
         verify(events, times(2)).enqueuePayload(same(proof));
@@ -123,9 +127,9 @@ class AttachedStorageAllowTest {
         when(helper.activate("first")).thenReturn(Optional.empty());
         when(helper.activate("second")).thenReturn(confirmation(7));
 
-        allow.reconcile(endpoint, List.of("first", "second"), null);
+        allow.reconcile(endpoint, List.of("first", "second"), null, CURRENT_REVISION);
         verify(helper, never()).activate("second");
-        allow.reconcile(endpoint, List.of("first", "second"), null);
+        allow.reconcile(endpoint, List.of("first", "second"), null, CURRENT_REVISION);
         verify(helper).activate("second");
         verify(helper).activate("first");
     }

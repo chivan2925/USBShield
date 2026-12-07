@@ -4,6 +4,10 @@ spring:
   main:
     # Run as a background daemon/console service without an embedded web server (Tomcat)
     web-application-type: none
+  task:
+    scheduling:
+      pool:
+        size: 2
 
 usbshield:
   agent:

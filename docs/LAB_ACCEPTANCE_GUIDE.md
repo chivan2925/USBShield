@@ -1,6 +1,6 @@
 # Nghiệm thu tổng USBShield trên VMware
 
-Hướng dẫn này dành cho thành viên chạy nghiệm thu thật **một lần, sau khi hoàn thành mọi slice**. Central chạy trực tiếp trên Windows 11, Agent chạy trong Ubuntu guest của VMware. Các ca theo mã E01–E22 của [ma trận nghiệm thu](../BLUEPRINT.md#13-acceptance-test-matrix-target). CI đã chạy test tự động. Hướng dẫn này chỉ gồm phần cần máy và USB thật.
+Hướng dẫn này dành cho thành viên chạy nghiệm thu thật **một lần, sau khi hoàn thành mọi slice**. Central chạy trực tiếp trên Windows 11, Agent chạy trong Ubuntu guest của VMware. Các ca theo mã E01–E23 của [ma trận nghiệm thu](../BLUEPRINT.md#13-acceptance-test-matrix-target). CI đã chạy test tự động. Hướng dẫn này chỉ gồm phần cần máy và USB thật.
 
 ## Chuẩn bị
 
@@ -40,7 +40,7 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 | E02 | Chạy script ở mục dưới với `--allow direct`. Sau đó làm tay: rút USB, Allow, cắm lại. Rút USB, Revoke, cắm lại | Script: Allow có hiệu lực trên cùng lần cắm, Revoke chặn USB đang cắm không cần rút, **Trạng thái thực thi Revoke** là **Đã xác minh chặn**. Làm tay: USB dùng được khi cắm lại sau Allow. Sau Revoke có **Áp dụng Revoke · Thành công** và USB bị chặn khi cắm lại |
 | E03 | Đăng ký guest thứ hai vào workspace của tài khoản thứ hai. Cắm cùng USB vào cả hai máy | Mỗi tài khoản chỉ thấy máy, USB, sự kiện và nhật ký của mình. Allow ở workspace A không mở USB trên máy B |
 | E04 | Ngắt Internet, giữ LAN. Mở Desktop, Allow/Revoke, xem heartbeat và ACK | Mọi thao tác chạy như khi có Internet |
-| E05, E07 | Ngắt riêng đường Agent–Central (tắt adapter host-only của guest). Thu hồi USB đang cắm trên Central | Central hiện desired mới, ACK chưa đổi. USB vẫn theo policy cũ. Nối lại thì Agent áp dụng, chặn USB và ACK đúng revision |
+| E05, E07 | Ngắt riêng đường Agent–Central (tắt adapter host-only của guest). Thu hồi USB A đang cắm trên Central và giữ nguyên lần cắm đó suốt ca. Khi mất LAN, tạo thêm sự kiện bằng cách cắm và rút USB B. Nối lại LAN và mở Tổng quan cùng Sự kiện USB trong lúc Agent gửi bù | Central hiện desired mới, ACK chưa đổi khi mất LAN và USB A vẫn theo policy cũ. Sau khi nối lại, kiểm trực tiếp rằng USB A bị chặn truy cập trên cùng lần cắm. Kiểm riêng ACK đúng revision trên Central. Các sự kiện tồn đọng xuất hiện đúng một lần và Desktop vẫn tải được các trang trong lúc gửi bù |
 | E06 | Khi mất LAN, khởi động lại Ubuntu. Đăng nhập user thường, thử `usbguard allow-device` | Policy cũ vẫn áp dụng sau reboot. User thường không đổi được policy. Sự kiện trong lúc mất LAN được gửi khi nối lại |
 | E08–E10 | Bấm Allow rồi Revoke nhanh trên hai USB hoặc hai máy. Khởi động lại Agent (`sudo systemctl restart usbshield-agent`) ngay sau khi bấm | Không mất thay đổi, revision tăng đúng, ACK không báo sai. Phần trùng lặp, snapshot sai và crash do CI kiểm |
 | E11, E12 | Chạy ACL verifier ở mục dưới. Từ Ubuntu, chạy `curl --cacert /etc/usbshield-agent/usbshield-ca.pem https://<IP-Central>/` | Admin route bị từ chối từ LAN. Kết nối dùng IP thay cho tên `usbshield.lab` thất bại do SAN, không có fallback HTTP |
@@ -54,6 +54,7 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 | E20 | Bằng user thường: `ls -l /run/usbshield-revoke.sock`, thử `python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/run/usbshield-revoke.sock')"`, thử sửa tệp trong `/etc/usbshield-agent` | Kết nối socket bị từ chối quyền. Không sửa được cấu hình |
 | E21 | Theo dõi tệp trên USB NTFS: chép tệp và thư mục hai chiều bằng GNOME Files và `cp`, đọc, đổi tên, xóa, thu hồi giữa lúc chép, mất LAN, tắt theo dõi | Theo [ADR 0005](adr/0005-usb-file-activity.md). **Mục tiêu, chưa triển khai**: ghi `NOT EXECUTED` cho đến khi slice theo dõi tệp bổ sung bước chi tiết |
 | E22 | Chạy các bước [kiểm tra boot và phục hồi trên Ubuntu](#kiểm-tra-boot-và-phục-hồi-trên-ubuntu-e22) | Cả ba unit tự lên, link enable của socket nằm dưới `usbguard.service.wants` và không có ordering cycle |
+| E23 | Chạy các bước [đo độ trễ Admin khi Agent gửi bù](#đo-độ-trễ-admin-khi-agent-gửi-bù-e23) trên Windows Central đã cài với hai Ubuntu guest | Ghi p95 và lỗi theo từng route trong lúc gửi bù. Ghi riêng kết quả job `load` của CI |
 
 ### Kiểm tra boot và phục hồi trên Ubuntu (E22)
 
@@ -70,6 +71,12 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 
 2. Khi ba unit đang `active`, chạy `sudo systemctl kill -s KILL usbguard`. Sau vài giây, lặp lại `systemctl is-active usbguard usbshield-revoke.socket usbshield-agent`. Cả ba unit phải tự về `active`.
 3. Trên Ubuntu đã cài bản Agent cũ và áp dụng đúng drop-in `/etc/systemd/system/usbshield-revoke.socket.d/10-boot-order.conf` theo hướng dẫn đi kèm bản cũ, nâng cấp lên gói đang nghiệm thu. Kiểm tra drop-in đã được xóa và link cũ trong `sockets.target.wants` đã được gỡ. Khởi động lại và kiểm lại các lệnh ở bước 1.
+
+### Đo độ trễ Admin khi Agent gửi bù (E23)
+
+1. Trên hai guest đã đăng ký vào cùng workspace lab, tắt adapter host-only và tạo tồn đọng bằng cách cắm, rút USB thử. Ghi cấu hình Windows Central, số sự kiện tồn đọng và khoảng thời gian gửi bù sau khi nối lại LAN.
+2. Trong lúc hai Agent gửi bù, dùng phiên Admin lab qua HTTPS loopback của Central để lặp các GET `/api/admin/device-states`, `/api/admin/events` và `/api/admin/dashboard/summary`. Giữ nguyên bộ lọc trong một lần đo và gửi `from`, `to` hợp lệ cho tổng quan. Tính thời gian từ lúc gửi yêu cầu đến khi đọc hết phản hồi. Ghi mã HTTP và đánh dấu lần đo còn nằm trong khoảng gửi bù.
+3. Với từng route, ghi số mẫu thành công, số lỗi và p95 của các mẫu thành công trong khoảng gửi bù. Sắp mẫu theo thời gian tăng dần và lấy vị trí làm tròn lên của `0,95 × số mẫu`, đếm từ 1. Nếu một đợt gửi bù kết thúc quá nhanh để lấy mẫu, tạo lại tồn đọng rồi đo thêm với cùng cấu hình. Báo số liệu Windows riêng với tiêu chí p95 dưới 1 giây của bài tải 100 Agent mô phỏng trên Ubuntu CI.
 
 ## Script kiểm luồng USB
 

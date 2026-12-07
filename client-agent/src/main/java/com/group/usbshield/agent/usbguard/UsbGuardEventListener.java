@@ -72,6 +72,7 @@ public class UsbGuardEventListener {
     private final EventSenderService eventSenderService;
     private final DesktopNotificationService desktopNotificationService;
     private final UsbGuardGateway gateway;
+    private final UsbInsertionTracker insertions;
     private final WatchProcessLauncher watchProcessLauncher;
     private final long reconnectDelayMillis;
     private final AtomicBoolean started = new AtomicBoolean();
@@ -119,10 +120,11 @@ public class UsbGuardEventListener {
     @Autowired
     public UsbGuardEventListener(UsbGuardEventParser parser, ActiveUserResolver users, EndpointManager endpoints,
                                  SystemInfoProvider system, EventSenderService sender,
-                                 DesktopNotificationService notifier, UsbGuardGateway gateway) {
+                                 DesktopNotificationService notifier, UsbGuardGateway gateway,
+                                 UsbInsertionTracker insertions) {
         this(parser, users, endpoints, system, sender, notifier, gateway,
                 () -> new ProcessBuilder("usbguard", "watch").redirectErrorStream(true).start(),
-                TimeUnit.SECONDS.toMillis(5));
+                TimeUnit.SECONDS.toMillis(5), insertions);
     }
 
     // Existing module tests do not require an actual USBGuard process or daemon.
@@ -143,6 +145,14 @@ public class UsbGuardEventListener {
     UsbGuardEventListener(UsbGuardEventParser parser, ActiveUserResolver users, EndpointManager endpoints,
                           SystemInfoProvider system, EventSenderService sender, DesktopNotificationService notifier,
                           UsbGuardGateway gateway, WatchProcessLauncher launcher, long delay) {
+        this(parser, users, endpoints, system, sender, notifier, gateway, launcher, delay,
+                new UsbInsertionTracker());
+    }
+
+    UsbGuardEventListener(UsbGuardEventParser parser, ActiveUserResolver users, EndpointManager endpoints,
+                          SystemInfoProvider system, EventSenderService sender, DesktopNotificationService notifier,
+                          UsbGuardGateway gateway, WatchProcessLauncher launcher, long delay,
+                          UsbInsertionTracker insertions) {
         if (launcher == null || delay < 0) throw new IllegalArgumentException("watch process launcher/delay");
         this.eventParser = parser;
         this.presenceParser = new UsbGuardPresenceParser(parser);
@@ -152,6 +162,7 @@ public class UsbGuardEventListener {
         this.eventSenderService = sender;
         this.desktopNotificationService = notifier;
         this.gateway = gateway;
+        this.insertions = insertions;
         this.watchProcessLauncher = launcher;
         this.reconnectDelayMillis = delay;
     }
@@ -199,6 +210,7 @@ public class UsbGuardEventListener {
 
     private synchronized void markWatchLost() {
         watchStateVersion++;
+        insertions.watchInterrupted();
         if (!pendingPolicies.isEmpty()) pendingPoliciesRequireLiveVerification = true;
         if (!observed.isEmpty()) observedRequireLiveVerification = true;
         if (!pendingInserts.isEmpty()) pendingInsertsRequireLiveVerification = true;
@@ -497,6 +509,7 @@ public class UsbGuardEventListener {
             forgetDetachedObservation(device.runtimeId(), alreadyPresent);
         }
         if ("CONNECTED".equals(type) && device.massStorage() && device.runtimeId() >= 0) {
+            insertions.inserted(device.hash());
             // This runtime ID may have belonged to another device before a missed
             // Remove. Its queued policy transitions must never be sent for this Insert.
             if (alreadyPresent == null) discardQueuedPolicies(device.runtimeId());

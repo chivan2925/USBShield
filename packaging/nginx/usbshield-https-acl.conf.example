@@ -1,6 +1,14 @@
 # Replace every @@...@@ placeholder. Use a non-loopback static IPv4 for CENTRAL_LAN_IPV4.
 # The certificate must cover IP:127.0.0.1 and the LAN DNS name. Keep backend on 127.0.0.1:18080.
 # Use explicit bind so loopback and LAN stay separate. Do not add a wildcard listener.
+upstream usbshield_backend {
+    server 127.0.0.1:18080;
+    keepalive 32;
+}
+
+proxy_http_version 1.1;
+keepalive_timeout 15s;
+
 server {
     listen 127.0.0.1:443 ssl bind;
     server_name 127.0.0.1;
@@ -11,13 +19,15 @@ server {
     client_max_body_size 1m;
 
     location ^~ /api/auth/ {
-        proxy_pass http://127.0.0.1:18080/api/auth/;
+        proxy_pass http://usbshield_backend/api/auth/;
         proxy_set_header Host $host;
+        proxy_set_header Connection "";
     }
 
     location ^~ /api/admin/ {
-        proxy_pass http://127.0.0.1:18080/api/admin/;
+        proxy_pass http://usbshield_backend/api/admin/;
         proxy_set_header Host $host;
+        proxy_set_header Connection "";
     }
 
     location / { return 404; }
@@ -36,8 +46,10 @@ server {
     location ^~ /api/agent/ {
         allow @@CLIENT_CIDR@@;
         deny all;
-        proxy_pass http://127.0.0.1:18080/api/agent/;
+        proxy_pass http://usbshield_backend/api/agent/;
         proxy_set_header Host $host;
+        proxy_set_header Connection "";
+        proxy_set_header X-Real-IP $remote_addr;
     }
 
     location / { return 403; }

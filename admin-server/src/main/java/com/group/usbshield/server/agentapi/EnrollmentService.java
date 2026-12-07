@@ -83,11 +83,27 @@ public class EnrollmentService {
 
     @Transactional
     public AgentEnrollmentResponse claim(AgentEnrollmentRequest request) {
+        return claim(request, "internal");
+    }
+
+    @Transactional
+    public AgentEnrollmentResponse claim(AgentEnrollmentRequest request, String source) {
         String token = request.getEnrollmentToken();
-        UUID id = parseTicketId(token);
-        if (!rateLimit.allow(id)) throw new ResponseStatusException(TOO_MANY_REQUESTS, "Enrollment temporarily limited");
+        UUID id;
+        try {
+            id = parseTicketId(token);
+        } catch (ResponseStatusException invalidToken) {
+            checkUnknownBudget(source);
+            throw invalidToken;
+        }
         String secret = token.substring(37);
-        var scope = tickets.findScopeById(id).orElseThrow(EnrollmentService::invalid);
+        var found = tickets.findScopeById(id);
+        if (found.isEmpty()) {
+            checkUnknownBudget(source);
+            throw invalid();
+        }
+        if (!rateLimit.allowKnown(id)) throw limited();
+        var scope = found.get();
         if (!AgentSecrets.matches(scope.getSecretDigest(), secret)) throw invalid();
 
         // Lock the endpoint before the ticket, as issuance and revocation do.
@@ -142,5 +158,13 @@ public class EnrollmentService {
 
     private static ResponseStatusException invalid() {
         return new ResponseStatusException(UNAUTHORIZED, "Invalid enrollment credential");
+    }
+
+    private void checkUnknownBudget(String source) {
+        if (!rateLimit.allowUnknown(source)) throw limited();
+    }
+
+    private static ResponseStatusException limited() {
+        return new ResponseStatusException(TOO_MANY_REQUESTS, "Enrollment temporarily limited");
     }
 }

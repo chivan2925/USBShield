@@ -45,6 +45,21 @@ class EnrollmentRetryContractTest {
     @Autowired EndpointPolicyService policies;
     @Autowired JdbcTemplate jdbc;
 
+    @Test void unrecognizedTicketsNeverConsumeTheKnownTicketBudget() {
+        var slot = enrollment.createSlot(fixture.admin(), UUID.randomUUID(), "Synthetic host");
+        var valid = enrollment.issue(fixture.admin(), slot.endpointId());
+        boolean limited = false;
+        for (int i = 0; i < 240; i++) {
+            var unknown = request(slot, valid);
+            unknown.setEnrollmentToken(UUID.randomUUID() + "." + AgentSecrets.issue());
+            var status = claimStatus(unknown);
+            assertTrue(status == UNAUTHORIZED || status == TOO_MANY_REQUESTS);
+            limited |= status == TOO_MANY_REQUESTS;
+        }
+        assertEquals(OK, claimStatus(request(slot, valid)));
+        assertTrue(limited, "Unknown ticket attempts must have a separate source limit");
+    }
+
     @Test void concurrentClaimsAuthorizeOneCandidateAndOnlyItsRetry() throws Exception {
         var admin = fixture.admin();
         var slot = enrollment.createSlot(admin, UUID.randomUUID(), "Synthetic host");

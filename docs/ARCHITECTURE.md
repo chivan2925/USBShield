@@ -6,6 +6,8 @@
 
 Windows chạy Central Admin Desktop JavaFX, Nginx, Spring Boot và PostgreSQL. Nginx kết thúc TLS trên hai listener. Listener loopback chỉ chuyển tiếp Admin và auth, listener LAN chỉ chuyển tiếp Agent API từ CIDR đã cấp. Backend và PostgreSQL bind loopback. PostgreSQL lưu tài khoản, endpoint, thiết bị, sự kiện và danh sách cho phép theo endpoint. Flyway quản lý schema.
 
+Nginx tái sử dụng kết nối HTTP/1.1 tới backend. Central dùng tối đa 20 kết nối PostgreSQL và chờ tối đa 3 giây để lấy một kết nối. Khi pool cạn, Agent API trả HTTP 503 kèm `Retry-After`.
+
 Ubuntu chạy USBGuard và Agent systemd dưới tài khoản dịch vụ `usbshield`. USBGuard quyết định trên thiết bị bằng rules đã nạp. Agent dùng gateway để quan sát, quản lý allow rules theo HASH và kiểm tra rules sau reconcile. Tách gateway khỏi đồng bộ HTTP để test được contract và failure path bằng test double. Helper trong phiên desktop nhận thông báo qua Unix socket local. Việc không có phiên phù hợp hoặc thông báo lỗi có thể làm mất thông báo desktop trong khi USBGuard vẫn xử lý thiết bị.
 
 Khi Ubuntu boot, systemd xếp thứ tự `usbguard.service` → `usbshield-revoke.socket` → `usbshield-agent.service`.
@@ -25,7 +27,11 @@ Khi Ubuntu boot, systemd xếp thứ tự `usbguard.service` → `usbshield-revo
 
 USBGuard cho thiết bị không có interface Mass Storage đi qua base allow rule. Thiết bị storage dùng managed allow rule theo HASH hoặc rơi vào mặc định block. `UsbGuardEventListener` kết hợp presence và policy event. Khi tín hiệu watch thiếu hoặc mất, listener có đường recovery qua snapshot IPC. `EventSenderService` ghi sự kiện vào outbox. Server xác thực endpoint và xử lý retry theo `eventId`. Khi LAN gián đoạn, USBGuard tiếp tục dùng rules local và Agent giữ sự kiện trong giới hạn outbox. Khi phục hồi kết nối, heartbeat yêu cầu worker gửi lại outbox. Worker giữ thứ tự gửi, chạy riêng với heartbeat và pull policy. Agent chỉ đánh dấu giao sự kiện khi Central trả HTTP 200. Sự kiện bị từ chối vĩnh viễn (400 khác lỗi lệch giờ, 409, 413, 422), JSON hỏng hoặc thuộc endpoint khác được chuyển vào `quarantine/`. Sự kiện bị từ chối vì thời điểm vượt trước giờ Central được giữ lại để gửi lại. Khi hết quota, outbox từ chối sự kiện mới. Luồng live watch thử gửi thông báo sau khi ghi sự kiện liên quan vào outbox, với điều kiện Mass Storage bị block/reject, có phiên được resolve và IPC còn dùng được.
 
+Mỗi lượt gửi bù xử lý tối đa 200 sự kiện và gửi tối đa 1 MiB JSON. Phần còn lại đợi heartbeat kế tiếp. Sự kiện riêng lẻ vượt giới hạn HTTP 1 MiB vẫn được lưu nguyên bản trong `quarantine/`.
+
 ## Admin Allow, Revoke và đồng bộ policy
+
+Central duy trì `usb_device_states` theo workspace, endpoint và định danh USB. Khi nhận sự kiện hợp lệ, Central ghi sự kiện và cập nhật quan sát mới nhất trong cùng giao dịch, theo thời điểm sự kiện rồi đến thứ tự ingest. Trang thiết bị và số đếm trạng thái trên tổng quan đọc projection. Tên máy tiếp tục lấy từ sự kiện hoặc hostname hiện tại của endpoint.
 
 ![Admin cập nhật policy, Agent reconcile rules, gửi ACK và báo kết quả Revoke riêng](../diagrams/policy-sync.svg)
 
@@ -33,9 +39,12 @@ Mỗi Allow/Revoke thực sự đổi quyền ghi actor, endpoint, HASH, revisio
 
 - Allow chỉ nhận HASH hợp lệ mà endpoint đã báo. Revoke tắt mục whitelist và ghi obligation theo đúng workspace và endpoint trong cùng giao dịch. Allow lại kết thúc obligation. Server chỉ tăng desired version khi có thay đổi thật.
 - Agent heartbeat gửi version local và health, rồi pull snapshot khi version đổi hoặc đến kỳ kiểm tra. Agent kiểm JSON, whitelist và obligation, rồi lưu checkpoint của revision cùng digest trước khi reconcile USBGuard.
+- Heartbeat đầu tiên lệch ngẫu nhiên 0–5 giây. Khi đăng ký hoặc gửi heartbeat thất bại liên tiếp, Agent chọn ngẫu nhiên từ 0 đến mức trần 5, 10, 20, 40 rồi 60 giây. Sau khi kết nối thành công, Agent trở lại nhịp mặc định 5 giây. Agent dùng thời gian chờ do Central chỉ định qua `Retry-After`, tối đa 60 giây. Đồng bộ policy có worker riêng. Heartbeat và khôi phục watch dùng pool lịch hai luồng.
 - Agent từ chối: heartbeat lùi dưới mốc đã biết trong phiên, pull thấp hơn revision đã yêu cầu, snapshot cùng revision nhưng đổi HASH hoặc obligation, và mất contract đã kích hoạt. Checkpoint giữ các ràng buộc này qua restart, kể cả khi lần reconcile trước chưa xong.
 
-Central ghi biên nhận thao tác cùng transaction và kiểm revision kỳ vọng dưới khóa endpoint. Agent có thể khôi phục dữ liệu thực thi đã lưu khi mất LAN, sau đó kéo lại policy để gửi ACK hoặc lấy cửa sổ báo cáo bằng chứng mới.
+Central ghi biên nhận thao tác cùng transaction và kiểm revision kỳ vọng dưới khóa endpoint. Agent kiểm revision mới nhất tại bước công bố checkpoint đã ghi tạm và tại mỗi lệnh đổi managed rule. Khi revision mới đến giữa lúc reconcile, Agent hủy lần reconcile cũ, gỡ các Allow vừa thử thêm và giữ lại ACK. Agent có thể khôi phục checkpoint đã công bố khi mất LAN hoặc khi Central trả revision thấp hay snapshot bị từ chối, sau đó kéo lại policy để gửi ACK hoặc lấy cửa sổ báo cáo bằng chứng mới. Agent kiểm lại bằng chứng Revoke sau khi khởi động, đổi đăng ký, nối lại Central, mất watch, cắm lại cùng HASH, đổi cửa sổ quan sát hoặc khi lần trước chưa có kết quả thành công.
+
+Fence của revision tiếp tục bảo vệ đường mở USB đang cắm sau ACK. Agent kiểm lại sau `listDevices()`, ngay trước khi gọi helper và sau khi helper trả về. Khi revision đã bị thay thế, Agent giữ lượt Allow đã lưu cho lần đồng bộ sau và dừng phát bằng chứng `POLICY_ALLOW_VERIFIED` cho lượt đó. Heartbeat vẫn có thể công bố revision mới vì lời gọi helper nằm ngoài `publicationLock`. Khoảng hở còn lại bắt đầu sau lần kiểm trước khi gọi và kéo dài trong lượt gọi helper đang chạy (timeout 8 giây). USB có thể đã mở trong khoảng này. Lần đồng bộ kế tiếp trên cùng worker xử lý revision mới qua đường Revoke hiện có.
 
 Sau khi kiểm tra rules, Agent lưu applied version và pending ACK trước khi gửi ACK. Pending ACK chỉ được xóa khi nhận HTTP 2xx. Lần thử tiếp theo đi qua pull và reconcile mới. Khi endpoint mất LAN, desired version có thể đi trước applied version. ACK xác nhận revision rules đã áp dụng. Central ghi **Áp dụng Allow** hoặc **Áp dụng Revoke** một lần cho từng thay đổi còn hiệu lực trong revision được ACK.
 

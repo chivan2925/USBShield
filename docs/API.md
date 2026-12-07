@@ -23,6 +23,8 @@ Khi ACK tiến lên, Central tạo `POLICY_ALLOW_APPLIED` và `POLICY_REVOKE_APP
 
 Central bỏ khoảng trắng hai đầu lý do Allow/Revoke và trả `400` cho lý do thiếu, rỗng, quá 240 đơn vị UTF-16 sau khi cắt khoảng trắng hoặc chứa ký tự điều khiển ISO. Các mục audit lịch sử có thể thiếu lý do. Cùng `operationId` và nội dung trả lại kết quả đã commit trong cùng endpoint. Khóa trùng với nội dung khác hoặc revision cũ với khóa mới trả `409`. Trạng thái đã đúng yêu cầu giữ nguyên revision và audit cũ.
 
+Khi Central hết thời gian chờ lấy kết nối PostgreSQL, `/api/agent/**` trả `503 Service Unavailable` và `Retry-After: 3`. Agent giữ dữ liệu chờ và dùng thời gian chờ từ header, tối đa 60 giây.
+
 Phân trang và khoảng ngày:
 
 - Các route có `page` và `size` mặc định `page=0`, `size=20`. `size` nhận 1–100. `page` tối đa 100000, riêng `/device-states` không giới hạn `page`. Giá trị ngoài khoảng trả `400`.

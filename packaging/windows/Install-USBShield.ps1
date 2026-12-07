@@ -409,7 +409,7 @@ ALTER ROLE usbshield_bootstrap NOLOGIN;
             Replace('@@USBSHIELD_DNS_NAME@@','usbshield.lab').
             Replace('@@FULLCHAIN_PEM_PATH@@',('"' + $prefix + 'central.pem"')).
             Replace('@@PRIVATE_KEY_PEM_PATH@@',('"' + $prefix + 'central-key.pem"'))
-        [IO.File]::WriteAllText((Join-Path $proxy 'nginx.conf'),"worker_processes 1;`npid logs/nginx.pid;`nevents { worker_connections 256; }`nhttp {`n$serverBlocks`n}")
+        [IO.File]::WriteAllText((Join-Path $proxy 'nginx.conf'),"worker_processes 1;`npid logs/nginx.pid;`nevents { worker_connections 1024; }`nhttp {`n$serverBlocks`n}")
         Invoke-Checked $nginx @('-p',$prefix,'-c','nginx.conf','-t')
         Start-Service $proxyService
         $env:USBSHIELD_DESKTOP_CA = Join-Path $pki 'central-ca.pem'

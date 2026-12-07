@@ -112,7 +112,7 @@ D01 đã chốt: workspace là security boundary; trong MVP mỗi Central Admin 
 - App logout xóa session/credential cache không cần thiết; state/token của Agent được bảo vệ bằng quyền OS/service; không plaintext password/token trong logs; Central Admin passwords dùng BCrypt hoặc encoder đã review. Tạo account/enrollment/reset cần flow rõ, không mở public registration tùy ý.
 - Cài đặt tài khoản trong Central Desktop chỉ phục vụ đổi username và mật khẩu của Admin đang đăng nhập. Xác nhận bằng mật khẩu hiện tại, giữ nguyên accountId/workspaceId và vô hiệu hóa các phiên cũ sau khi đổi.
 
-Các bảng chính hiện hành gồm `workspaces`, `admin_users`, `endpoints`, `usb_devices`, `endpoint_whitelist_entries`, `usb_events` và `admin_audit`. Flyway quản lý schema và khóa theo workspace. V10 loại bỏ bảng dữ liệu của pilot đã dừng. V11 liên kết sự kiện xác nhận Revoke với đúng obligation. Agent giữ applied state và outbox bền vững trên máy trạm. Secrets không commit.
+Các bảng chính hiện hành gồm `workspaces`, `admin_users`, `endpoints`, `usb_devices`, `endpoint_whitelist_entries`, `usb_events`, `usb_device_states` và `admin_audit`. Flyway quản lý schema và khóa theo workspace. V10 loại bỏ bảng dữ liệu của pilot đã dừng. V11 liên kết sự kiện xác nhận Revoke với đúng obligation. V12 dùng projection từ sự kiện để đọc trạng thái USB hiện tại. Agent giữ applied state và outbox bền vững trên máy trạm. Secrets không commit.
 
 ## 6. Policy versioning, immediate Revoke và recovery
 
@@ -242,6 +242,7 @@ Kênh phân phối dự kiến sau review tổng là GitHub Releases. Build từ
 | E20 | Normal Ubuntu user attempts policy change or forges notifier IPC | denied even without LAN; no local admin interface; no access to other endpoints/workspaces |
 | E21 | NTFS USB allowed: copy files and a folder host→USB and USB→host with GNOME Files and `cp`, read, rename, delete, Revoke during copy, LAN cut, monitoring toggled off | In-progress copies show a progress row that turns into the final state; each operation appears once in the owning workspace with correct direction, names, sizes and evidence level; Revoke or unplug mid-copy shows interrupted with its cause; unpaired home activity is never recorded; interrupted copy is not shown complete; queued events replay after reconnect; no records while disabled |
 | E22 | Reboot the Ubuntu endpoint after install | USBGuard, Agent, Revoke socket and file monitor start without manual action; no systemd ordering cycle in the boot journal |
+| E23 | 100 concurrent simulated Agents | CI job `load` meets the latency, recovery, event delivery and final policy ACK thresholds. Native acceptance uses two Ubuntu VMs. |
 
 Use unit, integration, architecture and end-to-end tests; tests must fail when invariant broken. Native gate must use actual Ubuntu USBGuard and USB storage, Windows packaging/runtime as applicable. CI/cloud mock only supplementary. Report target versions, commands, exact SHA, clean/dirty, artifact hash, environment and actual results in the Codex conversation (or existing CI output). Living test documentation explains how to reproduce the tests and expected outcomes, not per-run reports. No claim of full PASS from Windows-only or simulated tests. Historical evidence accessible from Git, not copied as current test results.
 

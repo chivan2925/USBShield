@@ -117,6 +117,38 @@ jobs:
           cache: maven
       - run: mvn -B -ntp -f admin-server/pom.xml test
 
+  load:
+    name: 100 Agent load (PostgreSQL 18)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: usbshield_test
+          POSTGRES_DB: usbshield_test
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U usbshield_test -d usbshield_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      USBSHIELD_TEST_DB_HOST: 127.0.0.1
+      USBSHIELD_TEST_DB_PORT: "5432"
+      USBSHIELD_TEST_DB_USERNAME: usbshield_test
+      USBSHIELD_TEST_DB_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B -ntp -f admin-server/pom.xml -Dusbshield.load=true -Dtest=HundredAgentsLoadTest test
+
   desktop:
     name: Admin Desktop (Windows)
     runs-on: windows-latest

@@ -282,6 +282,24 @@ try {
     Source-Contains 'admin-server/src/main/resources/application-prod.yml' 'USBSHIELD_DB_URL'
     Source-Contains 'admin-desktop/pom.xml' 'javafx-fxml'
     Source-Contains 'packaging/nginx/usbshield-https-acl.conf.example' 'listen 127.0.0.1:443 ssl bind;'
+    Source-Contains 'packaging/windows/Install-USBShield.ps1' 'worker_connections 1024;'
+    $nginxTemplate = 'packaging/nginx/usbshield-https-acl.conf.example'
+    foreach ($fragment in @(
+        'upstream usbshield_backend {',
+        'server 127.0.0.1:18080;',
+        'keepalive 32;',
+        'proxy_http_version 1.1;',
+        'proxy_set_header Connection "";',
+        'keepalive_timeout 15s;',
+        'client_max_body_size 1m;',
+        'proxy_pass http://usbshield_backend/api/auth/;',
+        'proxy_pass http://usbshield_backend/api/admin/;',
+        'proxy_pass http://usbshield_backend/api/agent/;'
+    )) { Source-Contains $nginxTemplate $fragment }
+    $nginxSource = [IO.File]::ReadAllText((Join-Path $root $nginxTemplate))
+    $agentLocation = [regex]::Match($nginxSource, '(?s)location \^~ /api/agent/ \{([^}]+)\}').Groups[1].Value
+    Assert-True ($agentLocation.Contains('proxy_set_header X-Real-IP $remote_addr;')) 'Agent proxy overwrites X-Real-IP'
+    Assert-True ($agentLocation -match '(?s)allow @@CLIENT_CIDR@@;\s*deny all;') 'Agent proxy retains the CIDR ACL'
     if (-not $AdminOnly) {
         $contracts = @{
             'packaging/systemd/usbshield-agent.service' = @(

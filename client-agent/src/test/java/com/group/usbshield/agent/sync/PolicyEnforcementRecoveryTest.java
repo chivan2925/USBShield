@@ -117,6 +117,28 @@ class PolicyEnforcementRecoveryTest {
         verify(backend).block(before);
     }
 
+    @Test void successfulEvidenceIsNotReobservedForTheSameWindow() {
+        when(server.fetchPolicy(ENDPOINT, TOKEN)).thenReturn(Optional.of(snapshot(3, WINDOW, 2, true)));
+        when(server.reportEnforcement(eq(ENDPOINT), eq(TOKEN), any())).thenReturn(ACCEPTED);
+        var manager = manager();
+        var helper = mock(AttachedStorageRevoke.class);
+        when(helper.block(HASH)).thenReturn(new AttachedStorageRevoke.Result(Outcome.CONFIRMED, 1, 1, null));
+        var insertions = new com.group.usbshield.agent.usbguard.UsbInsertionTracker();
+        var service = new PolicySyncService(server, rules, manager, null, new RevokeSync(helper, manager, server, insertions));
+        assertTrue(service.syncPolicy(manager.getCurrentRegistration()));
+        assertTrue(service.syncPolicy(manager.getCurrentRegistration()));
+        verify(helper).block(HASH);
+        verify(server).reportEnforcement(eq(ENDPOINT), eq(TOKEN), any());
+        insertions.inserted(HASH);
+        assertTrue(service.syncPolicy(manager.getCurrentRegistration()));
+        verify(helper, times(2)).block(HASH);
+        verify(server, times(2)).reportEnforcement(eq(ENDPOINT), eq(TOKEN), any());
+        service.recheckRevokeAfterReconnect();
+        assertTrue(service.syncPolicy(manager.getCurrentRegistration()));
+        verify(helper, times(3)).block(HASH);
+        verify(server, times(3)).reportEnforcement(eq(ENDPOINT), eq(TOKEN), any());
+    }
+
     @Test void changedLiveEvidenceAfterRestartUsesNewSequenceWithinTheSameWindow() throws Exception {
         when(server.fetchPolicy(ENDPOINT, TOKEN)).thenReturn(Optional.of(snapshot(3, WINDOW, 2, true)));
         when(backend.observe()).thenReturn(List.of(before), List.of(after)).thenReturn(List.of());
@@ -233,7 +255,8 @@ class PolicyEnforcementRecoveryTest {
             context.registerBean(AdminServerClient.class, () -> server);
             context.registerBean(UsbGuardGateway.class, () -> rules);
             context.registerBean(UsbGuardHealthProbe.class, () -> mock(UsbGuardHealthProbe.class));
-            context.register(AttachedStorageRevoke.class, RevokeSync.class, PolicySyncService.class);
+            context.register(AttachedStorageRevoke.class, com.group.usbshield.agent.usbguard.UsbInsertionTracker.class,
+                    RevokeSync.class, PolicySyncService.class);
             context.refresh();
             assertTrue(context.getBean(PolicySyncService.class).syncPolicy(manager.getCurrentRegistration()));
         }

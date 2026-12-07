@@ -50,6 +50,8 @@ class UsbGuardWatchReconnectReliabilityTest {
         String insertion = "[device] PresenceChanged: id=11\n"
                 + "event=Insert\ntarget=block\n"
                 + "device_rule=block id 0951:1665 hash \"HashA=\" with-interface 08:06:50\n";
+        var insertions = new UsbInsertionTracker();
+        insertions.trackOnly(List.of("HashA="));
         PipedInputStream keepOpen = new PipedInputStream();
         try (PipedOutputStream writer = new PipedOutputStream(keepOpen)) {
             AtomicInteger watches = new AtomicInteger();
@@ -62,13 +64,15 @@ class UsbGuardWatchReconnectReliabilityTest {
             };
             var listener = new UsbGuardEventListener(new UsbGuardEventParser(), users,
                     endpoint, system, mock(EventSenderService.class),
-                    mock(DesktopNotificationService.class), gateway, launcher, 0);
+                    mock(DesktopNotificationService.class), gateway, launcher, 0, insertions);
             try {
                 listener.startWatchWorker();
                 assertTrue(ipcStarted.await(3, TimeUnit.SECONDS), "IPC recovery never started");
                 assertTrue(secondWatch.await(2, TimeUnit.SECONDS),
                         "Watch reconnect was blocked waiting for list-devices IPC");
                 assertTrue(watches.get() >= 2);
+                assertEquals(2L, insertions.version("HashA="),
+                        "Insert and the subsequent watch loss both retire prior Revoke evidence");
             } finally {
                 allowIpc.countDown();
                 // Let the mocked blocking IPC complete before stopListening interrupts

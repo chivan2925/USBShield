@@ -84,6 +84,8 @@ public class EventSenderService {
                 thread.setDaemon(true);
                 return thread;
             }, (task, executor) -> log.debug("Transport drain already queued; durable spool retained"));
+    // Owned by transportWorker. New events still spool while replay waits for the heartbeat.
+    private boolean waitForHeartbeat;
 
     public void enqueuePayload(UsbEventPayload payload) {
         if (payload == null) return;
@@ -96,7 +98,7 @@ public class EventSenderService {
             throw new IllegalStateException("CRITICAL: USB event could not be durably queued");
         }
         if (registration != null && registration.getEndpointId() != null) {
-            requestOutboxDrain();
+            requestOutboxDrain(false);
         }
     }
 
@@ -115,10 +117,16 @@ public class EventSenderService {
     }
 
     public void requestOutboxDrain() {
+        requestOutboxDrain(true);
+    }
+
+    private void requestOutboxDrain(boolean heartbeat) {
         transportWorker.execute(() -> {
+            if (waitForHeartbeat && !heartbeat) return;
             EndpointRegistration live = endpointManager.getCurrentRegistration();
             if (live != null && live.getEndpointId() != null) {
-                outboxSpoolService.drainOutbox(live.getEndpointId(), live.getAgentToken(), adminServerClient);
+                waitForHeartbeat = outboxSpoolService.drainOutbox(
+                        live.getEndpointId(), live.getAgentToken(), adminServerClient);
             }
         });
     }

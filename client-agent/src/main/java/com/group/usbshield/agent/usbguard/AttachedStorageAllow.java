@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BooleanSupplier;
 
 /** In-place activation only follows a successful reconciliation of a Central snapshot. */
 @Slf4j
@@ -49,18 +50,19 @@ public final class AttachedStorageAllow {
         this.events = events;
     }
 
-    public void reconcile(EndpointRegistration registration, List<String> allowed, String linuxUsername) {
+    public void reconcile(EndpointRegistration registration, List<String> allowed, String linuxUsername,
+                          BooleanSupplier mayApply) {
         if (endpoints.getCurrentRegistration() != registration) return;
         List<AttachedAllowAttempt> previous = registration.getAttachedAllows() == null
                 ? List.of() : registration.getAttachedAllows();
 
         Set<String> grants = Set.copyOf(allowed);
+        List<UsbDeviceInfo> devices = grants.isEmpty() ? List.of() : usbGuard.listDevices();
+        if (!mayApply.getAsBoolean()) return;
         var attached = new LinkedHashMap<Candidate, UsbDeviceInfo>();
-        if (!grants.isEmpty()) {
-            for (var device : usbGuard.listDevices()) {
-                if (device.massStorage() && device.runtimeId() > 0 && device.hash() != null
-                        && grants.contains(device.hash())) attached.put(new Candidate(device), device);
-            }
+        for (var device : devices) {
+            if (device.massStorage() && device.runtimeId() > 0 && device.hash() != null
+                    && grants.contains(device.hash())) attached.put(new Candidate(device), device);
         }
 
         var pending = new LinkedHashMap<Candidate, AttachedAllowAttempt>();
@@ -86,7 +88,9 @@ public final class AttachedStorageAllow {
         if (!endpoints.storeAttachedAllows(registration, List.copyOf(pending.values()))) return;
 
         try {
+            if (!mayApply.getAsBoolean()) return;
             var result = helper.activate(next.hash());
+            if (!mayApply.getAsBoolean()) return;
             if (result.isEmpty() || result.get().runtimeId() != next.runtimeId()) {
                 log.warn("USB Allow applied in rules; attached storage is not verified yet");
                 return;

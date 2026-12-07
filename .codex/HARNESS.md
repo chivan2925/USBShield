@@ -36,6 +36,7 @@ Guard so mẫu lệnh phổ biến. Nó không xử lý mọi wrapper, alias, sh
 | Revoke helper | Build và test helper C++ trên Ubuntu 24.04 |
 | Client Agent | `mvn test` trên Ubuntu 24.04 và Windows |
 | Admin Server | `mvn test` với PostgreSQL 18 tạm thời trong CI |
+| 100 Agent load | Một bài JUnit riêng trên Ubuntu 24.04 với PostgreSQL 18. Log ghi độ trễ, HTTP 503, sự kiện và ACK cuối |
 | Admin Desktop | `mvn test` trên Windows, gồm smoke FXML |
 
 CI không thay nghiệm thu native với USB thật, USBGuard, LAN/TLS hay bộ cài Windows. Xem kết quả tại tab Actions của repository.

@@ -38,8 +38,9 @@ record FileActivityRecord(UUID eventId, UUID key, String type, String operation,
         String state = text(json, "state");
         String cause = text(json, "cause");
         boolean isTransfer = type.equals("START") || type.equals("FINISH");
-        UUID key = isTransfer ? uuid(transfer) : id;
-        require(isTransfer || transfer.isEmpty());
+        boolean incomingCopy = type.equals("OP") && operation.equals("COPY") && direction.equals("USB_TO_HOST");
+        require(isTransfer || incomingCopy || transfer.isEmpty());
+        UUID key = isTransfer || !transfer.isEmpty() ? uuid(transfer) : id;
         boolean summary = operation.equals("COPY_DIRECTORY");
         switch (type) {
             case "START" -> require(operation.equals("COPY") && direction.equals("HOST_TO_USB") &&

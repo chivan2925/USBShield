@@ -1,6 +1,6 @@
 # ADR 0005 — Theo dõi hoạt động tệp trên USB
 
-**Trạng thái** — Đã triển khai phần bản ghi kết quả và cờ bật/tắt theo máy trạm của D09. Owner duyệt hướng thiết kế ngày 03/12/2026. Nghiệm thu tổng theo [E21](../LAB_ACCEPTANCE_GUIDE.md#kiểm-hoạt-động-tệp-trên-usb-e21) còn chờ thực hiện.
+**Trạng thái** — D09 đã triển khai bản ghi kết quả, cờ bật/tắt theo máy trạm và tiến độ chép hai chiều. Nghiệm thu tổng theo [E21](../LAB_ACCEPTANCE_GUIDE.md#kiểm-hoạt-động-tệp-trên-usb-e21) còn chờ thực hiện.
 
 ## Bối cảnh
 
@@ -42,10 +42,10 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
    - Bản ghi bắt đầu và kết thúc của mỗi lần chép đi qua hàng đợi bền vững riêng của helper, giới hạn 64 MiB hoặc 20.000 sự kiện, tách khỏi outbox sự kiện USB. Hàng đợi luôn giữ chỗ cho bản ghi kết thúc của mọi lần chép đang mở. Khi đầy, helper ghi một mốc gián đoạn và tiếp tục khi có chỗ.
    - Mỗi bản ghi là một dòng JSON. Mọi ký tự điều khiển trong tên tệp được escape, tên không phải UTF-8 được giữ thêm dạng base64, và độ dài có giới hạn. Helper, Agent và Central cùng kiểm các giới hạn này, nên tên tệp không thể chèn bản ghi giả.
    - Agent đọc theo thứ tự, gửi qua Agent API bằng credential của endpoint, ghi cursor trong tệp riêng sau khi xử lý xong lô. Helper chỉ xóa mục đã qua cursor. Central chống trùng theo `eventId` kèm digest nội dung, lấy workspace từ credential, và cho cùng kết quả dù bản ghi kết thúc tới trước bản ghi bắt đầu.
-   - Tiến độ không bền vững: helper ghi ảnh chụp các lần chép đang chạy vào tmpfs (`/run`) tối đa mỗi giây. Agent gửi ảnh chụp khi có thay đổi, tối đa mỗi 2 giây, trên luồng riêng không chặn heartbeat. Mất LAN thì bỏ tiến độ, bản ghi kết thúc vẫn được gửi khi nối lại.
+   - Helper ghi tiến độ chép hai chiều vào `/run/usbshield-file-monitor/live.json` tối đa mỗi giây khi có thay đổi. Agent đọc mỗi 2 giây trên luồng riêng và gửi lại mỗi 10 giây nếu còn mục đang chép. Central giữ ảnh chụp từng máy trong bộ nhớ theo workspace, với hạn 30 giây. Mất LAN thì bỏ tiến độ. Bản ghi kết thúc vẫn được gửi khi nối lại.
 7. **Bật/tắt.** Mỗi máy trạm có cờ theo dõi tệp trong policy snapshot, **mặc định bật**. Admin đổi trong chi tiết máy trạm, việc đổi cờ được ghi audit và tăng revision. Agent ghi cờ cho helper bằng tệp tạm rồi đổi tên, lúc khởi động (từ checkpoint bền vững), khi khôi phục offline và trước khi ACK. Helper lưu giá trị cuối trong thư mục trạng thái riêng, nên thiếu tệp cờ là giữ giá trị cuối và trạng thái tắt còn sau reboot. Máy chưa đăng ký (chưa từng có cờ) thì helper không thu. Khi tắt, các bản ghi đã thu trước đó vẫn được gửi.
 8. **Lưu trữ tại Central.** Giữ 30 ngày tính từ lúc nhận hoặc tối đa 200.000 bản ghi mỗi workspace, chạm mức nào trước thì dọn theo mức đó. Dọn hằng ngày và ghi số bản ghi đã dọn. Không xuất dữ liệu và không đọc nội dung tệp.
-9. **Hiển thị.** Desktop có trang **Hoạt động tệp** với tìm kiếm, lọc theo máy trạm, USB, hướng, trạng thái và khoảng ngày, 15 dòng mỗi trang. Dòng gộp mở được chi tiết từng tệp. Trang **Sự kiện USB** giữ nguyên. Dòng **Đang chép** và trạng thái cuối phản ánh bản ghi Central đã nhận. Thanh tiến độ, tốc độ và tự tải lại là phần thiết kế tiến độ trực tiếp còn lại.
+9. **Hiển thị.** Desktop có trang **Hoạt động tệp** với tìm kiếm, bộ lọc và 15 dòng lịch sử mỗi trang. Trang cập nhật khoảng 2 giây một lần khi cửa sổ đang được chọn. Cột **Trạng thái** hiện thanh tiến độ và số byte. Khi có tổng dung lượng, thanh hiện thêm phần trăm. Dòng tạm ở trang đầu không có lọc dùng cùng khóa với bản ghi lịch sử khi bản ghi tới. Dòng gộp mở được chi tiết từng tệp.
 
 ## Hệ quả
 

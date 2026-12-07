@@ -1,5 +1,8 @@
 package com.group.usbshield.desktop;
 
+import javafx.animation.Animation;
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.concurrent.Task;
@@ -13,9 +16,11 @@ import javafx.scene.layout.*;
 
 import javax.net.ssl.SSLException;
 import java.net.http.HttpTimeoutException;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.time.temporal.ChronoUnit;
 import java.util.Arrays;
 import java.util.ArrayDeque;
@@ -60,8 +65,11 @@ final class DesktopController implements AutoCloseable {
         }
     }
     private record Location(View view, String workstation, Filters filters, int page) {}
+    private record LivePage(Page<FileActivity> history, List<LiveFileActivity> active) {}
 
     private final DesktopBackend client;
+    private final Clock clock = Clock.systemDefaultZone();
+    private final FileActivityView.LiveRows liveRows = new FileActivityView.LiveRows();
     private final boolean demo;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
         var thread = new Thread(task, "usbshield-desktop-io");
@@ -69,6 +77,12 @@ final class DesktopController implements AutoCloseable {
         return thread;
     });
     private Task<?> active;
+    private Task<LivePage> liveTask;
+    private Timeline liveTimer;
+    private Instant liveLastUpdated;
+    private Instant liveRetryAt = Instant.MIN;
+    private String liveNotice;
+    private volatile boolean closed;
     private View view = View.DASHBOARD;
     private int pageIndex;
     private boolean hasNext;
@@ -132,6 +146,8 @@ final class DesktopController implements AutoCloseable {
     }
 
     @FXML private void initialize() {
+        liveTimer = new Timeline(new KeyFrame(javafx.util.Duration.seconds(2), ignored -> pollFileActivity()));
+        liveTimer.setCycleCount(Animation.INDEFINITE);
         table.setPlaceholder(new Label("Không có kết quả."));
         table.setColumnResizePolicy(TableView.UNCONSTRAINED_RESIZE_POLICY);
         table.setRowFactory(ignored -> {
@@ -234,6 +250,7 @@ final class DesktopController implements AutoCloseable {
     }
 
     private void showLogin() {
+        stopLivePolling();
         scope = null;
         backStack.clear();
         show(workspace, false);
@@ -267,6 +284,7 @@ final class DesktopController implements AutoCloseable {
     }
 
     private void showView(View target, Location restore) {
+        stopLivePolling();
         view = target;
         table.getItems().clear();
         dashboard.getChildren().clear();
@@ -403,8 +421,7 @@ final class DesktopController implements AutoCloseable {
             case WHITELIST -> run(() -> client.whitelist(requestedPage, filters.search(), workstation, "", dates), this::presentWhitelist, true);
             case EVENTS -> loadEvents(requestedPage, workstation, filters, dates);
             case FILE_ACTIVITY -> {
-                var params = FileActivityView.filters(filters.search(), scope == null ? filters.fileEndpoint() : workstation,
-                        filters.fileUsb(), filters.state(), filters.eventType(), dates);
+                var params = fileActivityFilters(filters, dates);
                 run(() -> client.fileActivity(requestedPage, params), this::presentFileActivity, true);
             }
             case AUDIT -> run(() -> client.audit(requestedPage), page -> present(page,
@@ -526,8 +543,73 @@ final class DesktopController implements AutoCloseable {
     }
 
     private void presentFileActivity(Page<FileActivity> page) {
+        liveRows.clear();
         FileActivityView.show(table, page.content(), this::openDetails);
         presentPage(page);
+        liveLastUpdated = clock.instant();
+        liveRetryAt = Instant.MIN;
+        liveTimer.playFromStart();
+    }
+
+    private Map<String, String> fileActivityFilters(Filters filters, DateRange dates) {
+        return FileActivityView.filters(filters.search(), scope == null ? filters.fileEndpoint() : scope.endpointId(),
+                filters.fileUsb(), filters.state(), filters.eventType(), dates);
+    }
+
+    private void pollFileActivity() {
+        if (closed || view != View.FILE_ACTIVITY || liveTask != null || active != null || appliedFilters == null
+                || !focusedWorkspace() || clock.instant().isBefore(liveRetryAt)) return;
+        int page = pageIndex;
+        var params = fileActivityFilters(appliedFilters, appliedFilters.dates(ZoneId.systemDefault()));
+        String endpointId = params.get("endpointId");
+        boolean includeNew = page == 0 && params.values().stream().allMatch(String::isBlank);
+        var task = new Task<LivePage>() {
+            @Override protected LivePage call() throws Exception {
+                var live = client.fileActivityLive(endpointId);
+                return new LivePage(client.fileActivity(page, params), live);
+            }
+        };
+        task.setOnSucceeded(event -> {
+            if (liveTask != task) return;
+            liveTask = null;
+            var updates = task.getValue();
+            var now = clock.instant();
+            FileActivityView.update(table, liveRows.reconcile(updates.history().content(), updates.active(), includeNew, now));
+            presentPage(updates.history());
+            liveLastUpdated = now;
+            liveRetryAt = Instant.MIN;
+            if (Objects.equals(notice.getText(), liveNotice)) message("", false);
+            liveNotice = null;
+        });
+        task.setOnFailed(event -> {
+            if (liveTask != task) return;
+            liveTask = null;
+            liveRetryAt = clock.instant().plusSeconds(10);
+            liveNotice = "Cập nhật lúc " + DateTimeFormatter.ofPattern("HH:mm:ss").withZone(clock.getZone())
+                    .format(liveLastUpdated);
+            message(liveNotice, true);
+        });
+        liveTask = task;
+        worker.execute(task);
+    }
+
+    private boolean focusedWorkspace() {
+        var scene = workspace.getScene();
+        var window = scene == null ? null : scene.getWindow();
+        return workspace.isVisible() && window != null && window.isFocused();
+    }
+
+    private void stopLivePolling() {
+        if (liveTimer != null) liveTimer.stop();
+        cancelLiveRequest();
+        liveRows.clear();
+        liveNotice = null;
+    }
+
+    private void cancelLiveRequest() {
+        var task = liveTask;
+        liveTask = null;
+        if (task != null) task.cancel(true);
     }
 
     private void presentPage(Page<?> page) {
@@ -571,7 +653,7 @@ final class DesktopController implements AutoCloseable {
             case Endpoint endpoint -> openScope(endpoint.endpointId());
             case Rule rule -> ruleDetail(rule);
             case Event event -> run(() -> client.event(event.id()), this::eventDetail, true);
-            case FileActivity activity -> run(() -> client.fileActivityDetail(activity.id()),
+            case FileActivityView.Entry entry when entry.history() != null -> run(() -> client.fileActivityDetail(entry.history().id()),
                     fresh -> detail("Chi tiết hoạt động tệp", FileActivityView.detail(fresh)), true);
             case Audit audit -> auditDetail(audit);
             default -> { }
@@ -970,6 +1052,7 @@ final class DesktopController implements AutoCloseable {
 
     private <T> void run(Callable<T> request, Consumer<T> success, boolean cancellable, Consumer<Throwable> failure) {
         if (active != null) return;
+        cancelLiveRequest();
         var task = new Task<T>() {
             @Override protected T call() throws Exception { return request.call(); }
         };
@@ -1068,6 +1151,9 @@ final class DesktopController implements AutoCloseable {
     }
 
     @Override public void close() {
+        closed = true;
+        if (Platform.isFxApplicationThread()) stopLivePolling();
+        else if (liveTimer != null) Platform.runLater(this::stopLivePolling);
         if (active != null) active.cancel(true);
         worker.shutdownNow();
         client.close();

@@ -133,6 +133,11 @@ final class CentralClient implements DesktopBackend {
         return get("/api/admin/file-activity/" + id, FileActivity.class);
     }
 
+    @Override public List<LiveFileActivity> fileActivityLive(String endpointId) throws IOException, InterruptedException {
+        var path = query("/api/admin/file-activity/live", Map.of("endpointId", endpointId));
+        return List.of(get(path, LiveFileActivity[].class));
+    }
+
     @Override public FileMonitorRevision setFileMonitor(String endpoint, boolean enabled, String reason,
                                                         long revision, UUID operation) throws IOException, InterruptedException {
         return mutate("PUT", endpointPath(endpoint) + "/file-monitor",

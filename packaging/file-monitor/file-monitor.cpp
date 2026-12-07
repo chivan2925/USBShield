@@ -28,6 +28,7 @@ namespace fs = std::filesystem;
 using Fsid = std::array<int, 2>;
 
 constexpr auto root = "/var/lib/usbshield-file-monitor";
+constexpr auto runtime = "/run/usbshield-file-monitor";
 constexpr std::uint64_t dirMask = FAN_CREATE | FAN_DELETE | FAN_MOVED_FROM | FAN_MOVED_TO | FAN_ONDIR;
 constexpr std::uint64_t fileMask = FAN_OPEN | FAN_OPEN_EXEC | FAN_MODIFY | FAN_CLOSE_WRITE | FAN_CLOSE_NOWRITE;
 constexpr std::uint64_t homeMask = FAN_CLOSE_WRITE;
@@ -193,8 +194,10 @@ public:
             if (polls[2].revents & POLLIN) batch(dirs_.get(), false, observed, wall, diagnostics_.noticesDirs);
             if (polls[3].revents & POLLIN) batch(home_.get(), true, observed, wall, diagnostics_.noticesHome);
             core_.advance(observed);
+            if (lastLiveTick_ != observed) publishLive(observed, wall);
         }
         std::cerr << "file-monitor stopped: home_events=" << homeEvents_ << " home_mark_errors=" << homeFailures_
+                  << " live_errors=" << liveErrors_
                   << " bad_agent_fields=" << invalid_ << " malformed_notices=" << malformedNotices_
                   << " notices_files=" << diagnostics_.noticesFiles << " notices_dirs=" << diagnostics_.noticesDirs
                   << " notices_home=" << diagnostics_.noticesHome << " mounts_marked=" << diagnostics_.mountsMarked
@@ -206,6 +209,38 @@ public:
     }
 
 private:
+    void publishLive(Seconds now, const std::string& time) {
+        lastLiveTick_ = now;
+        const auto items = encodeLiveItems(enabled_ ? core_.sampleLive(now, time, findDestination) : std::vector<LiveItem>{});
+        if (items == lastLiveItems_) return;
+        const Fd directory(open(runtime, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC));
+        if (!directory) {
+            ++liveErrors_;
+            return;
+        }
+        const auto stamp = std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::system_clock::now().time_since_epoch()).count();
+        const auto generation = std::max(lastGeneration_ + 1, stamp);
+        const auto payload = "{\"schema\":1,\"generation\":" + std::to_string(generation) + ",\"items\":" + items + "}\n";
+        const auto temporary = "live." + uuid() + ".tmp";
+        const Fd output(openat(directory.get(), temporary.c_str(),
+                              O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0640));
+        if (!output) {
+            ++liveErrors_;
+            return;
+        }
+        try {
+            writeFully(output.get(), payload.data(), payload.size());
+            if (renameat(directory.get(), temporary.c_str(), directory.get(), "live.json") != 0)
+                throw std::runtime_error("rename live snapshot");
+            lastGeneration_ = generation;
+            lastLiveItems_ = items;
+        } catch (const std::exception&) {
+            unlinkat(directory.get(), temporary.c_str(), 0);
+            ++liveErrors_;
+        }
+    }
+
     fs::path checkedQueue() const {
         if (!lock_ || flock(lock_.get(), LOCK_EX | LOCK_NB)) throw std::runtime_error("queue-lock");
         return fs::path(root) / "queue";
@@ -422,7 +457,7 @@ private:
             }) > 1;
         }
         event.path = std::move(*path);
-        if (home || notice.mask & (FAN_CLOSE_NOWRITE | FAN_CLOSE_WRITE | FAN_MODIFY)) {
+        if (home || notice.mask & (FAN_OPEN | FAN_CLOSE_NOWRITE | FAN_CLOSE_WRITE | FAN_MODIFY)) {
             const auto file = openHandle(mount, *notice.file, diagnostics_.firstOpenByHandleErrno);
             if (file) event.size = fileSize(file.get());
         }
@@ -454,6 +489,10 @@ private:
     std::map<std::uint64_t, Watched> usb_;
     std::set<std::uint64_t> unsupported_;
     Seconds lastFlags_ = -1;
+    Seconds lastLiveTick_ = -1;
+    std::int64_t lastGeneration_ = 0;
+    std::string lastLiveItems_;
+    unsigned liveErrors_ = 0;
     Seconds lastRefresh_ = -1;
     bool enabled_ = false;
     unsigned invalid_ = 0;

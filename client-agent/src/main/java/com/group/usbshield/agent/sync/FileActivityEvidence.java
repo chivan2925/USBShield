@@ -174,9 +174,9 @@ public class FileActivityEvidence {
         var known = "FINISH".equals(type) ? transfers.get(transferId) : null;
         if (known != null) hash = known.hash();
         else if (device != null) {
-            String observed = fromLive(device, live);
-            if (UNKNOWN.equals(observed)) return new Attribution(UNKNOWN, null);
-            hash = observed == null ? fromJournal(device) : observed;
+            var match = hashMatch(device, live);
+            if (match.ambiguousLiveDevice()) return new Attribution(UNKNOWN, null);
+            hash = match.hash();
         }
         if ("START".equals(type) && !UNKNOWN.equals(hash)) {
             if (!transfers.containsKey(transferId) && transfers.size() >= 4096) transfers.remove(transfers.keySet().iterator().next());
@@ -196,6 +196,19 @@ public class FileActivityEvidence {
     synchronized void clear() {
         transfers.clear();
         journal.clear();
+    }
+
+    synchronized String hashForDevice(JsonNode identity, Collection<UsbDeviceInfo> devices) {
+        expire(clock.instant());
+        var device = Device.reported(identity);
+        return device == null || identity.path("ambiguous").asBoolean() ? UNKNOWN : hashMatch(device, devices).hash();
+    }
+
+    private record HashMatch(String hash, boolean ambiguousLiveDevice) {}
+
+    private HashMatch hashMatch(Device device, Collection<UsbDeviceInfo> devices) {
+        String observed = fromLive(device, devices);
+        return new HashMatch(observed == null ? fromJournal(device) : observed, UNKNOWN.equals(observed));
     }
 
     private static String fromLive(Device target, Collection<UsbDeviceInfo> devices) {

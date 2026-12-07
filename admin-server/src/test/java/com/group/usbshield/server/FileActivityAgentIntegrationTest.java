@@ -60,6 +60,49 @@ class FileActivityAgentIntegrationTest {
     @SpyBean AgentCredentialService credentials;
 
     @Test
+    void liveActivityIsScopedAndCompletesUnderTheHistoryKey() throws Exception {
+        var ep = endpoint(workspace.workspaceId());
+        var otherName = "activity-live-other";
+        admins.create(otherName, WorkspaceTestData.PASSWORD);
+        var owner = users.findByUsername(otherName).orElseThrow();
+        var other = endpoint(workspaces.findByOwnerAdminId(owner.getId()).orElseThrow().getId());
+        var records = helperRecords();
+        var finish = records.stream().filter(r -> r.path("type").asText().equals("FINISH")).findFirst().orElseThrow();
+        var incoming = records.stream().filter(r -> r.path("operation").asText().equals("COPY")
+                && r.path("direction").asText().equals("USB_TO_HOST")).findFirst().orElseThrow();
+        String outgoingId = finish.path("transferId").asText();
+        String incomingId = UUID.randomUUID().toString();
+        incoming.put("transferId", incomingId);
+
+        postLive(ep, 10, liveItem(outgoingId, "HOST_TO_USB", 20), liveItem(incomingId, "USB_TO_HOST", 40))
+                .andExpect(status().isNoContent());
+        postLive(ep, 9, liveItem(outgoingId, "HOST_TO_USB", 5)).andExpect(status().isNoContent());
+        postLive(other, 10, liveItem(UUID.randomUUID().toString(), "HOST_TO_USB", 80))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/admin/file-activity/live").with(workspace.adminRequest()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[?(@.transferId=='" + outgoingId + "')].bytesDone").value(20))
+                .andExpect(jsonPath("$[0].endpointName").value("fixture-host"));
+        mvc.perform(get("/api/admin/file-activity/live").param("endpointId", other.id).with(workspace.adminRequest()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+
+        post(ep, batch(finish, "UNKNOWN", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].result").value("ACCEPTED"));
+        postLive(ep, 10, liveItem(outgoingId, "HOST_TO_USB", 20), liveItem(incomingId, "USB_TO_HOST", 40))
+                .andExpect(status().isNoContent());
+        mvc.perform(get("/api/admin/file-activity/live").with(workspace.adminRequest()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].transferId").value(incomingId));
+        post(ep, batch(incoming, "UNKNOWN", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].result").value("ACCEPTED"));
+        mvc.perform(get("/api/admin/file-activity/live").param("endpointId", ep.id).with(workspace.adminRequest()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        mvc.perform(get("/api/admin/file-activity").param("endpointId", ep.id).with(workspace.adminRequest()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(2))
+                .andExpect(jsonPath("$.content[?(@.direction=='USB_TO_HOST')].recordKey").value(incomingId));
+    }
+
+    @Test
     void acceptsHelperRecordsAndKeepsOnlyFinalFileMetadata() throws Exception {
         var ep = endpoint(workspace.workspaceId());
         var records = helperRecords();
@@ -182,6 +225,9 @@ class FileActivityAgentIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
                 .andExpect(jsonPath("$.content[0].operation").value("COPY"));
         post(ep, batch(records.get(14), "UNKNOWN", null)).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/file-activity").param("endpointId", ep.id).with(workspace.adminRequest()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].operation").value("COPY_DIRECTORY"));
         db.update("""
                 INSERT INTO usb_devices (workspace_id, device_hash, vendor_id, product_id, device_name, created_at)
                 VALUES (?, 'GroupingHash', '1234', 'abcd', 'Fixture USB', CURRENT_TIMESTAMP)
@@ -354,6 +400,22 @@ class FileActivityAgentIntegrationTest {
 
     private ResultActions post(EndpointFixture ep, JsonNode body) throws Exception {
         return send(ep, json.writeValueAsBytes(body));
+    }
+
+    private ObjectNode liveItem(String key, String direction, int bytes) {
+        return json.createObjectNode().put("transferId", key).put("direction", direction)
+                .put("bytesDone", bytes).put("bytesTotal", 100).put("deviceHash", "UNKNOWN")
+                .put("fileName", "fixture.txt").put("startedAt", "2026-12-07T00:00:01Z")
+                .put("updatedAt", "2026-12-07T00:00:02Z");
+    }
+
+    private ResultActions postLive(EndpointFixture ep, long generation, ObjectNode... items) throws Exception {
+        var body = json.createObjectNode().put("generation", generation);
+        var list = body.putArray("items");
+        for (var item : items) list.add(item);
+        return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/agent/file-activity/live")
+                .header("X-USBShield-Protocol", "2").header("X-Endpoint-Id", ep.id)
+                .header("X-Agent-Token", ep.token).contentType("application/json").content(body.toString()));
     }
 
     private ResultActions send(EndpointFixture ep, byte[] body) throws Exception {

@@ -2,6 +2,7 @@ package com.group.usbshield.desktop;
 
 import java.io.IOException;
 import java.time.Instant;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -24,6 +25,7 @@ interface DesktopBackend extends AutoCloseable {
     Event event(long id) throws IOException, InterruptedException;
     Page<FileActivity> fileActivity(int page, Map<String, String> filters) throws IOException, InterruptedException;
     FileActivity fileActivityDetail(long id) throws IOException, InterruptedException;
+    List<LiveFileActivity> fileActivityLive(String endpointId) throws IOException, InterruptedException;
     FileMonitorRevision setFileMonitor(String endpoint, boolean enabled, String reason, long revision, UUID operation)
             throws IOException, InterruptedException;
     Page<Audit> audit(int page) throws IOException, InterruptedException;

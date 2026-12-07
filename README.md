@@ -17,7 +17,7 @@ Dùng bộ cài tích hợp đi kèm bản phát hành khi có. Tải asset `USB
 - [Hợp đồng API hiện hành](docs/API.md)
 - [Nghiệm thu tổng trên Windows và VMware](docs/LAB_ACCEPTANCE_GUIDE.md)
 
-Trang **Hoạt động tệp** hiển thị metadata thao tác trên USB NTFS dùng `ntfs3`, gồm hướng chép và trạng thái ghi nhận. Admin bật hoặc tắt theo dõi theo từng máy trạm. [Hướng dẫn Admin](docs/ADMIN_GUIDE.md#hoạt-động-tệp)
+Trang **Hoạt động tệp** hiển thị metadata thao tác trên USB NTFS dùng `ntfs3`, tiến độ chép hai chiều và trạng thái cuối. Admin bật hoặc tắt theo dõi theo từng máy trạm. [Hướng dẫn Admin](docs/ADMIN_GUIDE.md#hoạt-động-tệp)
 
 [Blueprint v2.5](BLUEPRINT.md) ghi các quyết định sản phẩm, phạm vi dự kiến và ma trận nghiệm thu.
 

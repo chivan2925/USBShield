@@ -24,7 +24,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.net.URI;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.concurrent.Callable;
@@ -32,6 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -50,6 +53,84 @@ class DesktopViewTest {
 
     @AfterAll static void stopToolkit() { Platform.exit(); }
 
+    @Test void mergesLiveAndCompletedCopiesUnderTheSameRowKey() throws Exception {
+        var time = new AtomicReference<>(Instant.parse("2026-12-07T00:00:00Z"));
+        var clock = new Clock() {
+            @Override public ZoneId getZone() { return ZoneId.of("UTC"); }
+            @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
+            @Override public Instant instant() { return time.get(); }
+        };
+        try (var demo = new DemoBackend(clock)) {
+            demo.login("demo-admin", DemoBackend.PASSWORD);
+            var view = new FileActivityView.LiveRows();
+            var active = view.reconcile(demo.fileActivity(0, java.util.Map.of()).content(),
+                    demo.fileActivityLive(""), true, time.get());
+            var copyKeys = active.stream().filter(row -> row.live() != null).map(FileActivityView.Entry::key).toList();
+            assertEquals(2, copyKeys.size());
+            var incoming = active.stream().filter(row -> row.history() == null).findFirst().orElseThrow().key();
+
+            // The live worker can clear the snapshot before the heartbeat-driven durable upload.
+            time.set(time.get().plusSeconds(18));
+            view.reconcile(demo.fileActivity(0, java.util.Map.of()).content(), demo.fileActivityLive(""), true, time.get());
+            var gap = view.reconcile(demo.fileActivity(0, java.util.Map.of()).content(),
+                    java.util.List.of(), true, time.get().plusSeconds(1));
+            var awaiting = gap.stream().filter(row -> row.key().equals(incoming)).findFirst().orElseThrow();
+            assertTrue(awaiting.awaitingHistory());
+            assertNull(awaiting.history());
+            var unrelatedPage = new FileActivityView.LiveRows();
+            assertTrue(unrelatedPage.reconcile(demo.fileActivity(0, java.util.Map.of()).content(),
+                    demo.fileActivityLive(""), false, time.get()).stream().allMatch(row -> row.history() != null));
+            unrelatedPage.reconcile(demo.fileActivity(0, java.util.Map.of()).content(), demo.fileActivityLive(""),
+                    true, time.get());
+            assertTrue(unrelatedPage.reconcile(demo.fileActivity(0, java.util.Map.of()).content(),
+                    java.util.List.of(), true, time.get().plusSeconds(11)).stream().allMatch(row -> row.history() != null));
+
+            time.set(time.get().plusSeconds(2));
+            var complete = view.reconcile(demo.fileActivity(0, java.util.Map.of()).content(),
+                    demo.fileActivityLive(""), true, time.get());
+            for (var key : copyKeys) {
+                var row = complete.stream().filter(entry -> entry.key().equals(key)).findFirst().orElseThrow();
+                assertNull(row.live());
+                assertEquals("DONE", row.history().state());
+            }
+        }
+    }
+
+    @Test void stopsLiveRequestsWhenNavigatingAway() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/file-activity/live", exchange -> {
+                requests.add("live");
+                LocalHttpsFixture.respond(exchange, 200, "[]");
+            });
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                window.requestFocus();
+                button(view, "Hoạt động tệp").fire();
+                return window;
+            });
+            try {
+                await(() -> requests.contains("live") && !view.lookup("#workspace").isDisabled());
+                int polls = fx(() -> {
+                    button(view, "Sự kiện USB").fire();
+                    return java.util.Collections.frequency(requests, "live");
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> { view.applyCss(); view.layout(); return null; });
+                Thread.sleep(2_300);
+                assertEquals(polls, java.util.Collections.frequency(requests, "live"));
+            } finally {
+                fx(() -> { stage.close(); return null; });
+            }
+        }
+    }
+
     @Test void opensFileActivityInTheExistingTableAndShowsSafeFileDetails() throws Exception {
         var backend = new DemoBackend();
         try (var controller = new DesktopController(backend)) {
@@ -64,7 +145,7 @@ class DesktopViewTest {
                 assertEquals(15, table.getItems().size());
                 assertEquals("Tệp", table.getColumns().get(5).getText());
                 var row = (DesktopTable.Row) table.getItems().get(1);
-                var activity = (CentralData.FileActivity) row.source();
+                var activity = ((FileActivityView.Entry) row.source()).history();
                 assertTrue(activity.fileName().contains("\u202e"));
                 assertEquals("Chép Máy → USB", table.getColumns().get(4).getCellObservableValue(1).getValue());
                 assertEquals("báo cáo.pdf", table.getColumns().get(5).getCellObservableValue(1).getValue());

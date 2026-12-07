@@ -30,7 +30,11 @@ final class QueuedFileActivity {
         Instant.parse(record.path("occurredAt").asText());
         require(record.path("transferId").isTextual());
         var transfer = record.path("transferId").asText();
-        require(Set.of("START", "FINISH").contains(type) ? isUuid(transfer) : transfer.isEmpty());
+        boolean transferEvent = "START".equals(type) || "FINISH".equals(type);
+        boolean incomingCopy = "OP".equals(type) && "COPY".equals(record.path("operation").asText())
+                && "USB_TO_HOST".equals(record.path("direction").asText());
+        boolean hasTransfer = transferEvent || (incomingCopy && !transfer.isEmpty());
+        require(hasTransfer ? isUuid(transfer) : transfer.isEmpty());
         for (String field : REQUIRED_TEXT) require(record.path(field).isTextual());
         var device = record.path("device");
         require(device.isObject() && device.path("ambiguous").isBoolean());

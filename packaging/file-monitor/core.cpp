@@ -14,6 +14,8 @@ constexpr Seconds readWindow = 60;
 constexpr Seconds staleWindow = 30;
 constexpr std::size_t maxProcesses = 4096;
 constexpr std::size_t maxPending = 4096;
+constexpr std::size_t maxLive = 64;
+constexpr unsigned maxDestinationMisses = 5;
 constexpr std::size_t maxCachedHandles = 16'384;
 
 std::string nameOf(const std::string& path) {
@@ -94,6 +96,9 @@ Core::ProcessKey Core::processKey(const Process& process, Seconds now) {
 void Core::evictLeastRecentProcess() {
     const auto oldest = processes_.find(recent_.back());
     cachedHandles_ -= oldest->second.executions.size() + oldest->second.reads.size();
+    for (auto open = openReads_.lower_bound({oldest->first, {}});
+         open != openReads_.end() && open->first.first == oldest->first;)
+        open = openReads_.erase(open);
     processes_.erase(oldest);
     recent_.pop_back();
 }
@@ -118,7 +123,7 @@ void Core::handle(const Event& event) {
         if (!event.process.start) return;
         const ProcessKey process{event.process.pid, true, *event.process.start};
         auto entry = processes_.find(process);
-        if (entry != processes_.end() && event.now - entry->second.lastUsb <= copyWindow)
+        if (entry != processes_.end() && (event.now - entry->second.lastUsb <= copyWindow || tracksRead(process)))
             observeHome({process, file}, event, entry->second.actor);
         return;
     }
@@ -136,12 +141,23 @@ void Core::handle(const Event& event) {
                 cachedHandles_ += process.executions.insert_or_assign(file, event.now).second;
             }
             reads_.erase(activity);
+            openReads_.erase(activity);
             break;
         }
         case Kind::open:
+            if (event.process.start && process.actor.uid.value_or(0) >= 1000 && !process.actor.username.empty()
+                && openReads_.size() < maxPending) {
+                auto record = observed(event, process.actor, "USB_TO_HOST", "COPY");
+                record.sourceSize = std::exchange(record.size, std::nullopt);
+                openReads_.try_emplace(activity, OpenRead{{std::move(record), event.timestamp}, event.now});
+            }
             break;
-        case Kind::closeRead:
-            observeRead(activity, observed(event, process.actor, "READ", "READ"), event.now);
+        case Kind::closeRead: {
+            auto record = observed(event, process.actor, "READ", "READ");
+            if (auto open = openReads_.extract(activity); !open.empty()) {
+                record.transferId = std::move(open.mapped().live.record.transferId);
+            }
+            observeRead(activity, std::move(record), event.now);
             for (auto pending = homeWrites_.lower_bound({key, {}}); pending != homeWrites_.end() && pending->first.first == key;) {
                 const auto& write = pending->second;
                 if (event.now - write.now > copyWindow ||
@@ -157,8 +173,10 @@ void Core::handle(const Event& event) {
                 break;
             }
             break;
+        }
         case Kind::modify:
         case Kind::closeWrite:
+            openReads_.erase(activity);
             observeWrite(activity, event, process.actor);
             break;
         case Kind::create:
@@ -194,6 +212,11 @@ bool Core::mergeUnknownClose(const FileKey& file, const Event& event) {
     return true;
 }
 
+void Core::emitRead(Record record) {
+    record.transferId.clear();
+    sink_(record);
+}
+
 void Core::observeRead(const ActivityKey& key, Record record, Seconds now) {
     auto& process = processes_.at(key.first);
     const auto last = process.reads.find(key.second);
@@ -207,14 +230,15 @@ void Core::observeRead(const ActivityKey& key, Record record, Seconds now) {
         if (now <= read.until) {
             // Refresh the copy window without postponing an earlier standalone READ.
             read.until = until;
+            if (!record.transferId.empty()) read.record = std::move(record);
             if (reportRead && !read.reportAt) read.reportAt = until;
             return;
         }
-        if (read.reportAt) sink_(read.record);
+        if (read.reportAt) emitRead(read.record);
         reads_.erase(existing);
     }
     if (reads_.size() >= maxPending) {
-        if (reportRead) sink_(record);
+        if (reportRead) emitRead(std::move(record));
         return;
     }
     reads_.emplace(key, Read{std::move(record), until, reportRead ? std::optional<Seconds>(until) : std::nullopt});
@@ -306,7 +330,7 @@ void Core::observeWrite(const ActivityKey& key, const Event& event, const Proces
             if (group) --groups_.at(*group).active;
             return;
         }
-        found = transfers_.emplace(key, Transfer{std::move(record), event.now, {}, group}).first;
+        found = transfers_.emplace(key, Transfer{std::move(record), event.now, {}, group, event.timestamp}).first;
     }
     applyWrite(found->second, event);
 }
@@ -398,7 +422,7 @@ void Core::advance(Seconds now) {
     for (auto entry = reads_.begin(); entry != reads_.end();) {
         auto& read = entry->second;
         if (read.reportAt && now >= *read.reportAt) {
-            sink_(read.record);
+            emitRead(read.record);
             read.reportAt.reset();
         }
         if (now >= read.until) entry = reads_.erase(entry);
@@ -427,12 +451,57 @@ void Core::advance(Seconds now) {
     }
 }
 
+std::vector<LiveItem> Core::sampleLive(Seconds now, const std::string& time, const Destination& destination) {
+    std::vector<LiveItem> items;
+    for (const auto& [key, transfer] : transfers_) {
+        (void) key;
+        if (items.size() == maxLive) break;
+        auto copy = transfer.record;
+        copy.timestamp = transfer.startedAt;
+        items.push_back({std::move(copy), transfer.record.timestamp});
+    }
+
+    for (auto entry = openReads_.begin(); entry != openReads_.end();) {
+        auto current = entry++;
+        auto& open = current->second;
+        auto& record = open.live.record;
+        if (now - open.openedAt <= 1) continue;
+        if (gone_(record.actor.pid, *record.actor.start)) {
+            openReads_.erase(current);
+            continue;
+        }
+        const auto earlier = current != openReads_.begin() && std::prev(current)->first.first == current->first.first;
+        const auto later = entry != openReads_.end() && entry->first.first == current->first.first;
+        const auto target = earlier || later ? std::nullopt : destination(record.actor);
+        if (!target) {
+            if (++open.misses >= maxDestinationMisses) openReads_.erase(current);
+            continue;
+        }
+        open.misses = 0;
+        if (record.transferId.empty()) record.transferId = id_();
+        if (record.homePath != target->path || record.size != target->size) {
+            record.homePath = target->path;
+            record.size = target->size;
+            open.live.updatedAt = time;
+        }
+        if (items.size() < maxLive) items.push_back(open.live);
+    }
+    return items;
+}
+
+bool Core::tracksRead(const ProcessKey& process) const {
+    const auto open = openReads_.lower_bound({process, {}});
+    return open != openReads_.end() && open->first.first == process;
+}
+
 bool Core::watchesHome(Seconds now) const {
-    if (!transfers_.empty()) return true;
+    if (!transfers_.empty() || !openReads_.empty()) return true;
     return !recent_.empty() && now - processes_.at(recent_.front()).lastUsb <= 2 * copyWindow;
 }
 
 bool Core::matchesHomePid(int pid, Seconds now) const {
+    const auto open = openReads_.lower_bound({{pid, false, 0}, {}});
+    if (open != openReads_.end() && std::get<0>(open->first.first) == pid) return true;
     for (const auto& key : recent_) {
         const auto& entry = processes_.at(key);
         if (now - entry.lastUsb > copyWindow) break;
@@ -447,14 +516,16 @@ std::optional<Process> Core::cachedProcess(int pid, std::uint64_t start) const {
 }
 
 std::optional<Process> Core::homeProcess(int pid, std::uint64_t start, Seconds now) const {
-    const auto found = processes_.find({pid, true, start});
-    if (found == processes_.end() || now - found->second.lastUsb > copyWindow ||
+    const ProcessKey process{pid, true, start};
+    const auto found = processes_.find(process);
+    if (found == processes_.end() || (now - found->second.lastUsb > copyWindow && !tracksRead(process)) ||
         found->second.actor.uid.value_or(0) < 1000 || found->second.actor.username.empty()) return {};
     return found->second.actor;
 }
 
 void Core::markVolumeAmbiguous(const std::string& volume) {
     for (auto& [key, read] : reads_) if (key.second.first == volume) read.record.device.ambiguous = true;
+    for (auto& [key, open] : openReads_) if (key.second.first == volume) open.live.record.device.ambiguous = true;
     for (auto& [key, transfer] : transfers_) if (key.second.first == volume) transfer.record.device.ambiguous = true;
     for (auto& [key, group] : groups_) if (std::get<1>(key) == volume) group.record.device.ambiguous = true;
 }
@@ -471,6 +542,10 @@ void Core::closeVolume(const std::optional<std::string>& volume, const std::stri
 
 void Core::removeVolume(const std::string& volume, Seconds now, const std::string& timestamp) {
     closeVolume(volume, "INTERRUPTED", "UNKNOWN", timestamp, now);
+    for (auto open = openReads_.begin(); open != openReads_.end();) {
+        if (open->first.second.first == volume) open = openReads_.erase(open);
+        else ++open;
+    }
 }
 
 void Core::overflow(bool home, Seconds now, const std::string& timestamp) {
@@ -480,9 +555,10 @@ void Core::overflow(bool home, Seconds now, const std::string& timestamp) {
     gap.cause = "OVERFLOW";
     gap.timestamp = timestamp;
     sink_(gap);
-    for (const auto& read : reads_) if (read.second.reportAt) sink_(read.second.record);
+    for (const auto& read : reads_) if (read.second.reportAt) emitRead(read.second.record);
     reads_.clear();
     homeWrites_.clear();
+    openReads_.clear();
     if (!home) {
         closeVolume({}, "UNKNOWN", "OVERFLOW", timestamp, now);
         moves_.clear();
@@ -492,6 +568,7 @@ void Core::overflow(bool home, Seconds now, const std::string& timestamp) {
 void Core::disable(Seconds now, const std::string& timestamp) {
     closeVolume({}, "UNKNOWN", "DISABLED", timestamp, now);
     reads_.clear();
+    openReads_.clear();
     homeWrites_.clear();
     moves_.clear();
     groups_.clear();

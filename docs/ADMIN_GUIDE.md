@@ -17,11 +17,13 @@ Trên **Máy trạm**, **USB**, **Danh sách cho phép**, và **Sự kiện USB*
 
 Mở **Hoạt động tệp** để xem các thao tác đã ghi nhận trên USB NTFS dùng `ntfs3`. **Tìm** áp dụng ID máy trạm, HASH USB, hướng, trạng thái, từ khóa và khoảng ngày theo giờ Windows. Nhập `UNKNOWN` vào ô HASH USB để tìm bản ghi chưa xác định USB. Chọn **Xem chi tiết** để đọc đường dẫn, mức bằng chứng, nguyên nhân, chương trình và các tệp con của dòng thư mục. Trang **Sự kiện USB** vẫn là nơi xem lần cắm, rút và ACK Allow/Revoke.
 
-- **Đang chép** là lần chép còn mở. **Không đầy đủ** cho biết lượt chép kết thúc với dữ liệu không đầy đủ. **Không rõ** cho biết hệ thống chưa xác định được kết quả.
+- **Đang chép** là lần chép còn mở. Thanh tiến độ hiện số byte và phần trăm khi biết tổng dung lượng. Ở trang đầu không lọc, dòng tạm xuất hiện trước khi Central lưu lịch sử. Khi có bản ghi cuối, dòng cùng khóa đổi sang kết quả tương ứng. **Không đầy đủ** cho biết lượt chép kết thúc với dữ liệu không đầy đủ. **Không rõ** cho biết hệ thống chưa xác định được kết quả.
 - **Bị gián đoạn** có thể kèm **Thu hồi quyền** hoặc **Đã rút USB** nếu Agent liên kết được nguyên nhân. **Mất bản ghi** và cảnh báo không hỗ trợ cho biết giới hạn quan sát.
 - **Đã xong** nghĩa là chương trình đã ghi xong. Dùng **Tháo USB an toàn** để chắc dữ liệu đã lưu.
 
 Vào **Máy trạm**, mở chi tiết một máy rồi chọn **Bật theo dõi tệp** hoặc **Tắt theo dõi tệp**. Nhập lý do và xác nhận. Khi Central báo xung đột revision, chọn **Tải lại** rồi kiểm tra trạng thái trước khi thử lại. Dòng **Agent chưa nhận thay đổi** cho biết trạng thái Agent báo đang lệch với cờ đã đặt. **Agent không ghi được cờ cho helper** cho biết lỗi ghi cờ. Xem lý do và revision đã ghi tại **Nhật ký quản trị**.
+
+Trang tự cập nhật khoảng hai giây một lần khi cửa sổ được chọn. Dòng tạm có thể hiện **Đang chờ bản ghi kết thúc** trong khoảng chờ tối đa 10 giây từ lúc nhận tiến độ lần cuối. Khi mất kết nối, **Cập nhật lúc HH:mm:ss** cho biết thời điểm dữ liệu trên màn hình được nhận lần cuối.
 
 ## Cho phép và thu hồi quyền USB
 

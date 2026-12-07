@@ -23,5 +23,6 @@ std::optional<std::uint64_t> processStart(int pid);
 bool processGone(int pid, std::uint64_t start);
 Process inspectProcess(int pid);
 std::optional<Source> findSource(const Process& process);
+std::optional<Source> findDestination(const Process& process);
 
 } // namespace monitor

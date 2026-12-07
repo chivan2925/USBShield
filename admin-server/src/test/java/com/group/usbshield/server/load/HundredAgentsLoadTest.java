@@ -74,6 +74,8 @@ class HundredAgentsLoadTest {
     private static final long VERIFY_POLICY = SECONDS.toNanos(60);
     private static final long CAPTURE_EVENT = SECONDS.toNanos(10);
     private static final int ACTIVITY_BATCH = 20;
+    private static final long LIVE_INTERVAL = SECONDS.toNanos(2);
+    private static final String LIVE_ROUTE = "/file-activity/live";
     private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(5);
     private static final String EVENT_PREFIX = "f5000000-";
     private static final String USER = "scale-test-admin";
@@ -96,11 +98,14 @@ class HundredAgentsLoadTest {
             "/device-states", new ConcurrentLinkedQueue<>(),
             "/dashboard/summary", new ConcurrentLinkedQueue<>(),
             "/events", new ConcurrentLinkedQueue<>(),
-            "/file-activity", new ConcurrentLinkedQueue<>());
+            "/file-activity", new ConcurrentLinkedQueue<>(),
+            LIVE_ROUTE, new ConcurrentLinkedQueue<>());
     private final Set<String> generated = ConcurrentHashMap.newKeySet();
     private final Set<String> accepted = ConcurrentHashMap.newKeySet();
     private final Set<UUID> generatedActivity = ConcurrentHashMap.newKeySet();
     private final Set<UUID> acceptedActivity = ConcurrentHashMap.newKeySet();
+    private final Set<String> liveAgents = ConcurrentHashMap.newKeySet();
+    private final AtomicInteger peakLiveItems = new AtomicInteger();
     private final Map<String, Long> acknowledgedBeforeDeadline = new ConcurrentHashMap<>();
     private final LongAdder agentRequests = new LongAdder();
     private final LongAdder unavailable = new LongAdder();
@@ -153,6 +158,7 @@ class HundredAgentsLoadTest {
             for (Agent agent : agents) {
                 tasks.add(workers.submit(() -> runAgent(agentHttp, agent)));
                 tasks.add(workers.submit(() -> runFileActivity(agentHttp, agent, fileActivityTemplate)));
+                tasks.add(workers.submit(() -> runLiveActivity(agentHttp, agent)));
             }
             tasks.add(workers.submit(() -> operate(operator, agents)));
 
@@ -391,6 +397,33 @@ class HundredAgentsLoadTest {
         generated.add(id);
     }
 
+    private void runLiveActivity(HttpClient client, Agent agent) {
+        long spread = new SplittableRandom(agent.index).nextLong(LIVE_INTERVAL);
+        var started = Instant.now();
+        try {
+            for (long tick = spread; tick < DURATION; tick += LIVE_INTERVAL) {
+                sleepUntil(startedAt + tick);
+                if (!withinWorkload(System.nanoTime())) break;
+                if (outage.get()) continue;
+                long generation = 1 + tick / LIVE_INTERVAL;
+                var body = json.createObjectNode().put("generation", generation);
+                var items = body.putArray("items");
+                for (int index = 0; index <= agent.index % 2; index++) {
+                    items.addObject()
+                            .put("transferId", new UUID(0x2a5b000000000000L + agent.index, index + 1).toString())
+                            .put("direction", index == 0 ? "HOST_TO_USB" : "USB_TO_HOST")
+                            .put("fileName", "synthetic-copy-" + index).put("bytesDone", generation * 10_000)
+                            .put("bytesTotal", 1_000_000).put("startedAt", started.toString())
+                            .put("updatedAt", Instant.now().toString()).put("deviceHash", hash(agent.index * USB_PER_AGENT));
+                }
+                if (agentRequest(client, agent, "POST", LIVE_ROUTE, body, false).ok()) liveAgents.add(agent.id);
+            }
+        } catch (Exception failure) {
+            errors.add("Live file activity workload exception: " + failure.getClass().getSimpleName());
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+        }
+    }
+
     private Reply agentRequest(HttpClient client, Agent agent, String method, String route,
                                Object body, boolean heartbeat) throws InterruptedException {
         long began = System.nanoTime();
@@ -405,7 +438,8 @@ class HundredAgentsLoadTest {
                 request.header("X-USBShield-Revoke", "1").header("X-USBShield-Enforcement", "1");
             }
             var response = client.send(request.build(), HttpResponse.BodyHandlers.ofString());
-            if (response.statusCode() == 200) {
+            if (LIVE_ROUTE.equals(route) && response.statusCode() == 204) return new Reply(true, null, 0);
+            if (!LIVE_ROUTE.equals(route) && response.statusCode() == 200) {
                 if (heartbeat && measured(began, plannedInterruption)) heartbeatTimes.add(System.nanoTime() - began);
                 return new Reply(true, json.readTree(response.body()), 0);
             }
@@ -472,6 +506,7 @@ class HundredAgentsLoadTest {
                     operator.read("/dashboard/summary?from=" + day + "&to=" + day.plus(Duration.ofDays(2)));
                     operator.read("/events");
                     operator.read("/file-activity");
+                    operator.read(LIVE_ROUTE);
                 } catch (IOException failure) {
                     if (!outage.get() && generation == restartGeneration.get()) failedTransports.increment();
                 }
@@ -529,9 +564,10 @@ class HundredAgentsLoadTest {
         void read(String route) throws IOException, InterruptedException {
             long began = System.nanoTime();
             if (!withinWorkload(began)) return;
-            send(request("/api/admin" + route, "GET", null), 200);
+            var result = send(request("/api/admin" + route, "GET", null), 200);
             String resource = route.split("\\?", 2)[0];
             adminTimes.get(resource).add(System.nanoTime() - began);
+            if (LIVE_ROUTE.equals(resource) && result.isArray()) peakLiveItems.accumulateAndGet(result.size(), Math::max);
         }
 
         private JsonNode send(HttpRequest.Builder request, int status) throws IOException, InterruptedException {
@@ -569,6 +605,8 @@ class HundredAgentsLoadTest {
                 UUID.class, workspace);
         System.out.printf("file-activity: generated=%d accepted=%d stored=%d%n",
                 generatedActivity.size(), acceptedActivity.size(), activity.size());
+        System.out.printf("file-activity-live: reportingAgents=%d peakItems=%d adminReads=%d%n",
+                liveAgents.size(), peakLiveItems.get(), adminTimes.get(LIVE_ROUTE).size());
         System.out.printf(java.util.Locale.ROOT,
                 "scale-100: heartbeat p95=%.1fms p99=%.1fms (%d), admin p95ms=%s, 503=%d/%d (%.2f%%), "
                         + "invalid=%d transport=%d allows=%d revokes=%d events generated=%d accepted=%d stored=%d "
@@ -584,7 +622,10 @@ class HundredAgentsLoadTest {
                 () -> assertThat(retryRate).isLessThanOrEqualTo(1d),
                 () -> assertThat(p95Heartbeat).isLessThan(500d),
                 () -> assertThat(p99Heartbeat).isLessThan(2000d),
-                () -> assertThat(p95Admin).allSatisfy((route, value) -> assertThat(value).as(route).isLessThan(1000d)),
+                () -> assertThat(p95Admin).allSatisfy((route, value) -> assertThat(value).as(route)
+                        .isLessThan(LIVE_ROUTE.equals(route) ? 300d : 1000d)),
+                () -> assertThat(liveAgents).hasSize(AGENTS),
+                () -> assertThat(peakLiveItems.get()).isPositive(),
                 () -> assertThat(allows.sum()).isPositive(),
                 () -> assertThat(revokes.sum()).isPositive(),
                 () -> assertThat(generated).hasSizeGreaterThanOrEqualTo(AGENTS * REPLAY_PER_AGENT),

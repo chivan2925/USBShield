@@ -7,6 +7,8 @@ import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
@@ -64,6 +66,7 @@ class FileActivityIngest {
     private final NamedParameterJdbcTemplate jdbc;
     private final ObjectMapper json;
     private final Clock clock;
+    private final FileActivityLiveStore live;
 
     @Transactional
     public List<Receipt> accept(AgentIdentity agent, List<Entry> entries) {
@@ -84,10 +87,28 @@ class FileActivityIngest {
             throw new ResponseStatusException(UNAUTHORIZED, "Invalid Agent credentials");
         }
         var receipts = new ArrayList<Receipt>(entries.size());
+        var completed = new ArrayList<UUID>();
         for (var entry : entries) {
-            receipts.add(new Receipt(entry.eventId(), entry.record() == null ? Result.INVALID : apply(agent, entry)));
+            var record = entry.record();
+            var result = record == null ? Result.INVALID : apply(agent, entry);
+            receipts.add(new Receipt(entry.eventId(), result));
+            if ((result == Result.ACCEPTED || result == Result.DUPLICATE) && completesLive(record)) {
+                completed.add(record.key());
+            }
+        }
+        if (!completed.isEmpty()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override public void afterCommit() {
+                    live.complete(agent.workspaceId(), agent.endpointId(), completed);
+                }
+            });
         }
         return List.copyOf(receipts);
+    }
+
+    private static boolean completesLive(FileActivityRecord record) {
+        return record.finish() || ("OP".equals(record.type()) && "USB_TO_HOST".equals(record.direction())
+                && "COPY".equals(record.operation()) && !record.key().equals(record.eventId()));
     }
 
     private Result apply(AgentIdentity agent, Entry entry) {

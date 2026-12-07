@@ -16,9 +16,9 @@ namespace fs = std::filesystem;
 namespace {
 struct Root {
     fs::path path;
-    Root() {
-        char pattern[] = "/tmp/usbshield-kernel-evidence.XXXXXX";
-        const auto result = mkdtemp(pattern);
+    explicit Root(const fs::path& base = "/tmp") {
+        auto pattern = (base / "usbshield-kernel-evidence.XXXXXX").string();
+        const auto result = mkdtemp(pattern.data());
         if (!result) throw std::runtime_error("mkdtemp");
         path = result;
     }
@@ -70,9 +70,31 @@ void detectsOnlyAGoneProcessGeneration() {
     check(zombiePresent, "an exited child still has its generation in procfs until reaped");
     check(processGone(child, *childStart), "after reap the child's generation is gone");
 }
+
+void findsTheUniqueWritableRegularFileInHome() {
+    const auto process = inspectProcess(getpid());
+    const auto home = fs::path("/home") / process.username;
+    if (!inUserHome(process, (home / "fixture").string()) || access(home.c_str(), W_OK) != 0) {
+        std::cout << "SKIP findDestination home fixture: no writable unprivileged home\n";
+        return;
+    }
+    Root root(home);
+    const auto input = root.path / "input";
+    const auto output = root.path / "output";
+    std::ofstream(input) << "input";
+    Fd readFd(open(input.c_str(), O_RDONLY | O_CLOEXEC));
+    Fd writeFd(open(output.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600));
+    check(readFd && writeFd, "open fixture source and destination");
+    writeFully(writeFd.get(), "abcd", 4);
+    const auto found = findDestination(process);
+    check(found && found->path == output && found->size == 4, "only the writable home file is the destination");
+    Fd another(open((root.path / "other").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600));
+    check(another && !findDestination(process), "two writable home files are ambiguous");
+}
 }
 
 int main() {
+    findsTheUniqueWritableRegularFileInHome();
     auto mounts = parseMounts(
         "43 29 8:33 / /media/user/my\\040usb rw,nosuid shared:2 - ntfs3 /dev/sdc1 rw\n"
         "44 29 0:68 / /media/user/old\\011usb rw - fuseblk /dev/sdc1 rw,new\n"

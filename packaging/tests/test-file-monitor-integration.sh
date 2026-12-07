@@ -96,6 +96,10 @@ cleanup() {
         printf 'fixture: failed (%s) during %s\n' "$status" "$step" >&2
         systemctl show -p Result,ExecMainCode,ExecMainStatus "$name" >&2 || :
     fi
+    if [[ -n ${live_copy:-} ]]; then
+        kill "$live_copy" 2>/dev/null || :
+        wait "$live_copy" 2>/dev/null || :
+    fi
     systemctl stop "$name" 2>/dev/null || :
     if [[ $status -ne 0 ]]; then
         journalctl -u "$name" -b --no-pager >&2 || :
@@ -355,8 +359,66 @@ else:
     raise AssertionError('final USB event or descriptor release not observed before unmount')
 PY
 same_helper
-stage 'Unmount the primary volume and stop the fixture unit'
+stage 'Observe incoming progress without holding the primary USB mount'
+runuser -u "$lab_user" -- python3 - "$mountpoint/fixture-copy" "$lab_home" <<'PY' &
+import pathlib
+import sys
+import time
+
+home = pathlib.Path(sys.argv[2])
+
+def wait_for(name):
+    deadline = time.monotonic() + 40
+    while not (home / name).exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("incoming copy fixture timed out")
+        time.sleep(0.05)
+
+with open(sys.argv[1], "rb") as source, (home / "fixture-live-copy").open("wb") as destination:
+    content = source.read()
+    destination.write(content[:1])
+    destination.flush()
+    wait_for(".live-sampled")
+    # The copier must release its own source fd before ordinary umount can succeed.
+    # It keeps the home destination open and finishes writing after unmount.
+    source.close()
+    (home / ".live-source-closed").touch()
+    wait_for(".live-unmounted")
+    destination.write(content[1:])
+PY
+live_copy=$!
+python3 - "$lab_home" <<'PY'
+import json
+import pathlib
+import sys
+import time
+
+home = pathlib.Path(sys.argv[1])
+snapshot = pathlib.Path("/run/usbshield-file-monitor/live.json")
+for _ in range(160):
+    try:
+        data = json.loads(snapshot.read_text())
+    except FileNotFoundError:
+        data = {"items": []}
+    if any(row["direction"] == "USB_TO_HOST" and row.get("homePath") == str(home / "fixture-live-copy")
+           and row["bytesDone"] == 1 and row["bytesTotal"] > 1 for row in data["items"]):
+        (home / ".live-sampled").touch()
+        break
+    time.sleep(0.1)
+else:
+    raise AssertionError("incoming live progress was not published")
+
+for _ in range(100):
+    if (home / ".live-source-closed").exists():
+        break
+    time.sleep(0.05)
+else:
+    raise AssertionError("the copy fixture did not release its source")
+PY
 umount -- "$mountpoint"
+touch "$lab_home/.live-unmounted"
+wait "$live_copy"
+live_copy=
 same_helper
 systemctl stop "$name"
 journalctl -u "$name" -b --since '-3 min' --no-pager -o cat |

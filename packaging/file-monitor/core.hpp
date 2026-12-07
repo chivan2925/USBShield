@@ -50,6 +50,11 @@ struct Record {
     Device device;
 };
 
+struct LiveItem {
+    Record record;
+    std::string updatedAt;
+};
+
 enum class Kind { open, execute, modify, closeRead, closeWrite, create, remove, movedFrom, movedTo, homeClose };
 
 struct Source {
@@ -81,9 +86,12 @@ public:
     using Id = std::function<std::string()>;
     using Gone = std::function<bool(int pid, std::uint64_t start)>;
 
+    using Destination = std::function<std::optional<Source>(const Process&)>;
+
     Core(Sink sink, Id id, Gone gone);
     void handle(const Event& event);
     void advance(Seconds now);
+    std::vector<LiveItem> sampleLive(Seconds now, const std::string& timestamp, const Destination& destination);
     bool watchesHome(Seconds now) const;
     bool matchesHomePid(int pid, Seconds now) const;
     std::optional<Process> homeProcess(int pid, std::uint64_t start, Seconds now) const;
@@ -115,6 +123,12 @@ private:
         Seconds lastActivity;
         std::optional<Seconds> closedAt;
         std::optional<GroupKey> group;
+        std::string startedAt{};
+    };
+    struct OpenRead {
+        LiveItem live;
+        Seconds openedAt;
+        unsigned misses = 0;
     };
     struct Group {
         Record record;
@@ -128,6 +142,8 @@ private:
     void evictLeastRecentProcess();
     bool continuesExecution(const Event& event, const FileKey& file, const ProcessEntry* process) const;
     ProcessEntry* latestProcess(int pid);
+    bool tracksRead(const ProcessKey& process) const;
+    void emitRead(Record record);
     void observeRead(const ActivityKey& key, Record record, Seconds now);
     void observeWrite(const ActivityKey& key, const Event& event, const Process& actor);
     void observeHome(const ActivityKey& key, const Event& event, const Process& actor);
@@ -147,6 +163,7 @@ private:
     std::map<ProcessKey, ProcessEntry> processes_;
     std::list<ProcessKey> recent_;
     std::map<ActivityKey, Read> reads_;
+    std::map<ActivityKey, OpenRead> openReads_;
     std::map<ActivityKey, Event> homeWrites_;
     std::map<ActivityKey, Transfer> transfers_;
     std::map<FileKey, Event> moves_;

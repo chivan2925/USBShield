@@ -12,11 +12,17 @@ The queue is limited to 64 MiB or 20,000 records. Admission reserves one maximum
 
 The Agent atomically writes `agent/enabled` with `0` or `1` and optional LF. Only regular files owned by the `usbshield` user and at most 64 bytes can supply these Agent inputs. The last valid flag is stored in `state/enabled`. With neither flag the helper starts inactive. Disabling finishes active transfers as `UNKNOWN/DISABLED` and removes marks.
 
+## Live transfers
+
+The helper atomically replaces `/run/usbshield-file-monitor/live.json` at most once per second when its contents change. Systemd creates the directory as root:usbshield with mode 0750. The file has mode 0640. Its schema is `{"schema":1,"generation":n,"items":[...]}`. An empty list clears the view. The file is limited to 64 items and 256 KiB. Each item carries the transfer UUID, copy direction, byte counts, times and available path, actor and device metadata. Strings use the same escaping, truncation and lossy encoding as queue records.
+
+For host-to-USB copies, progress uses the existing write transfer. For USB-to-host copies, the helper samples the unique writable regular file in the same process's home and pairs it with the open USB source. The sampler keeps metadata and releases all USB descriptors within the event batch. The Agent reads snapshots separately from the durable queue.
+
 ## Record contract
 
 | Field | Meaning |
 | --- | --- |
-| `schema`, `eventId`, `transferId`, `type` | Schema 1, a UUID per record, a shared UUID for START/FINISH, and `START`, `FINISH`, `OP`, `GAP` or `UNSUPPORTED`. Other records have an empty transfer ID. |
+| `schema`, `eventId`, `transferId`, `type` | Schema 1, a UUID per record, a shared UUID for START/FINISH, and `START`, `FINISH`, `OP`, `GAP` or `UNSUPPORTED`. A `COPY` OP in direction `USB_TO_HOST` may carry its live transfer UUID. Other records have an empty transfer ID. |
 | `operation`, `direction`, `evidence` | Copy, folder summary, read, exec, directory creation, delete or move operation. Direction is `HOST_TO_USB`, `USB_TO_HOST`, `READ`, `EXEC` or `ON_USB`. Evidence is `OBSERVED`, `INFERRED` or `UNKNOWN`. |
 | `state`, `cause` | Transfer status and reason, including `ACTIVE`, `DONE`, `INCOMPLETE`, `INTERRUPTED/UNKNOWN` and `UNKNOWN` with `RESTART`, `DISABLED`, `OVERFLOW` or `STALE`. |
 | `usbPath`, `homePath`, `fileName` | Path relative to the USB mount, absolute home path when inferred, and basename. |

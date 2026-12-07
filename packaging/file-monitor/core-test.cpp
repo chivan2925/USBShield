@@ -135,6 +135,65 @@ void incoming() {
     check(test.output.back().direction == "READ", "outside home records only READ");
 }
 
+
+void liveCopiesKeepTheirIdentityUntilCompletion() {
+    Test test;
+    auto outgoing = knownWriter(test);
+    outgoing.size = 64;
+    test.core.handle(outgoing);
+    const auto destination = [](const Process&) -> std::optional<Source> {
+        return Source{"/home/tester/from-usb", 64};
+    };
+    auto open = test.event(Kind::open, 2, "from-usb", "incoming");
+    open.size = 128;
+    test.core.handle(open);
+    const auto live = test.core.sampleLive(10, "2026-12-07T00:00:10Z", destination);
+    check(live.size() == 2, "live copies sampled in both directions");
+    check(live[0].record.direction == "HOST_TO_USB" && live[0].record.size == 64 &&
+          live[0].record.sourceSize == 128 && live[0].record.transferId == test.output[0].transferId,
+          "outgoing progress reuses the durable START identity");
+    check(live[1].record.direction == "USB_TO_HOST" && live[1].record.size == 64 &&
+          live[1].record.sourceSize == 128 && test.core.watchesHome(10) && test.core.matchesHomePid(42, 10),
+          "incoming progress keeps home observation after the normal pairing window");
+    const auto incomingId = live[1].record.transferId;
+    auto home = test.event(Kind::homeClose, 11, "/home/tester/from-usb", "home-destination");
+    home.size = 128;
+    test.core.handle(home);
+    open.kind = Kind::closeRead;
+    open.now = 11;
+    test.core.handle(open);
+    check(test.output.back().direction == "USB_TO_HOST" && test.output.back().transferId == incomingId,
+          "the USB_TO_HOST OP carries the same live identity");
+}
+
+void nonCopyOpNeverCarriesALiveIdentity() {
+    Test test;
+    auto open = test.event(Kind::open, 1, "read", "read-file");
+    open.size = 128;
+    test.core.handle(open);
+    const auto destination = [](const Process&) -> std::optional<Source> {
+        return Source{"/home/tester/another-file", 64};
+    };
+    check(test.core.sampleLive(4, "2026-12-07T00:00:04Z", destination).size() == 1,
+          "fixture records a live identity before an unmatched read");
+    open.kind = Kind::closeRead;
+    open.now = 5;
+    test.core.handle(open);
+    test.core.advance(11);
+    check(test.output.size() == 1 && test.output[0].operation == "READ" && test.output[0].transferId.empty(),
+          "standalone READ discards the inferred live identity");
+    open = test.event(Kind::open, 12, "written", "written-file");
+    open.size = 128;
+    test.core.handle(open);
+    open.now = 13;
+    open.kind = Kind::closeWrite;
+    test.core.handle(open);
+    const auto afterClose = test.core.sampleLive(15, "2026-12-07T00:00:15Z", destination);
+    check(std::none_of(afterClose.begin(), afterClose.end(), [](const auto& item) {
+        return item.record.direction == "USB_TO_HOST";
+    }), "closeWrite removes the tentative incoming item");
+}
+
 void transfers() {
     Test test;
     auto write = test.event(Kind::modify, 1, "folder/x.tmp");
@@ -622,7 +681,8 @@ int main() {
                       aHostToUsbFolderSummaryFinishesDone, aFolderSummaryKeepsTheCauseOfAnEarlierFailure,
                       aFolderSummaryKeepsTheStaleCauseAfterALaterDone,
                       aUniqueClosedWriterGetsTheFinalName, aMergedClosedWriterGetsTheFinalName, equallyRankedRenameCandidatesRemainUnmatched,
-                      repeatedReadsStillAllowSeparateHomeCopies}) {
+                      repeatedReadsStillAllowSeparateHomeCopies, liveCopiesKeepTheirIdentityUntilCompletion,
+                      nonCopyOpNeverCarriesALiveIdentity}) {
         try {
             test();
         } catch (const std::runtime_error& error) {

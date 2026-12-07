@@ -58,7 +58,7 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 
 ### Kiểm hoạt động tệp trên USB (E21)
 
-Dùng USB thử và tệp tổng hợp. Mở **Hoạt động tệp** trong workspace của máy được thử. Chọn **Tải lại** sau khi Agent gửi bản ghi.
+Dùng USB thử và tệp tổng hợp. Mở **Hoạt động tệp** trong workspace của máy được thử. Giữ cửa sổ Desktop được chọn và dùng trang đầu không lọc khi kiểm dòng tiến độ.
 
 1. Allow và mount USB NTFS. `systemctl is-active usbshield-file-monitor` trả `active`. `findmnt -no FSTYPE --target <đường-dẫn-mount>` trả `ntfs3`.
 2. Dùng GNOME Files chép một tệp và một thư mục có ba tệp từ máy sang USB. Desktop hiện **Chép Máy → USB · Đã xong** và dòng thư mục. Mở chi tiết kiểm đủ ba tệp con. Helper tạo dòng thư mục từ hai tệp trở lên.
@@ -68,6 +68,9 @@ Dùng USB thử và tệp tổng hợp. Mở **Hoạt động tệp** trong work
 6. Lặp lại với tệp thử khác, chọn **Thu hồi quyền** khi đang chép. Desktop hiện **Bị gián đoạn · Thu hồi quyền**. Allow lại trước bước tiếp theo.
 7. Chọn **Tắt theo dõi tệp** trong chi tiết máy trạm, chờ Agent báo cờ tương ứng rồi chép tệp mới. Kiểm không có dòng mới. Bật lại, chờ trạng thái Agent và chép tệp khác. Kiểm có dòng mới.
 8. Ngắt LAN, chép một tệp rồi nối lại LAN. Kiểm dòng đó xuất hiện đúng một lần.
+9. Dùng GNOME Files chép một tệp ít nhất 1 GB từ máy sang USB. Kiểm **Đang chép** hiện phần trăm tăng dần, rồi cùng dòng đổi sang **Đã xong**.
+10. Lặp lại từ USB về home. Kiểm thanh tiến độ và dòng kết quả cùng khóa hiển thị ở chiều **Chép USB → Máy**.
+11. Khi lượt chép hoàn tất, dùng **Tháo USB an toàn** ngay. Kiểm thao tác tháo thành công.
 
 ### Kiểm audit Allow bị từ chối (E14)
 

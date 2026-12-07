@@ -80,13 +80,13 @@ std::optional<unsigned> realUid(const fs::path& proc) {
     return result;
 }
 
-bool readOnly(const fs::path& path) {
+std::optional<unsigned> accessMode(const fs::path& path) {
     const auto flags = statusField(read(path, 512), "flags:");
-    if (!flags) return false;
+    if (!flags) return {};
     unsigned value{};
     const auto end = std::from_chars(flags->data(), flags->data() + flags->size(), value, 8);
-    return end.ec == std::errc{} && end.ptr == flags->data() + flags->size() &&
-           (value & (O_ACCMODE | O_PATH)) == O_RDONLY;
+    if (end.ec != std::errc{} || end.ptr != flags->data() + flags->size() || (value & O_PATH)) return {};
+    return value & O_ACCMODE;
 }
 
 } // namespace
@@ -192,7 +192,8 @@ bool processGone(int pid, std::uint64_t start) {
     return observed && *observed != start;
 }
 
-std::optional<Source> findSource(const Process& process) {
+namespace {
+std::optional<Source> findHomeFile(const Process& process, bool writable) {
     if (!process.start || process.uid.value_or(0) < 1000 || process.username.empty()) return {};
     const auto proc = fs::path("/proc") / std::to_string(process.pid);
     std::error_code error;
@@ -201,7 +202,9 @@ std::optional<Source> findSource(const Process& process) {
     for (auto fd = fs::directory_iterator(proc / "fd", error); !error && fd != fs::directory_iterator(); fd.increment(error)) {
         if (++scanned > 4096) return {};
         const auto path = readLink(fd->path());
-        if (!inUserHome(process, path) || !readOnly(proc / "fdinfo" / fd->path().filename())) continue;
+        if (!inUserHome(process, path)) continue;
+        const auto mode = accessMode(proc / "fdinfo" / fd->path().filename());
+        if (writable ? mode != O_WRONLY && mode != O_RDWR : mode != O_RDONLY) continue;
         struct stat attr{};
         if (stat(fd->path().c_str(), &attr) != 0 || !S_ISREG(attr.st_mode) || attr.st_size < 0 || readLink(fd->path()) != path)
             continue;
@@ -210,6 +213,15 @@ std::optional<Source> findSource(const Process& process) {
     }
     if (error || parseStartTime(read(proc / "stat", 4096)) != process.start) return {};
     return result;
+}
+} // namespace
+
+std::optional<Source> findSource(const Process& process) {
+    return findHomeFile(process, false);
+}
+
+std::optional<Source> findDestination(const Process& process) {
+    return findHomeFile(process, true);
 }
 
 } // namespace monitor

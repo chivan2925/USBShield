@@ -147,6 +147,36 @@ std::string encodeRecord(const Record& record, const std::string& eventId) {
     return json;
 }
 
+std::string encodeLiveItems(const std::vector<LiveItem>& items) {
+    std::string array = "[";
+    for (const auto& item : items) {
+        const auto& record = item.record;
+        auto json = "{\"transferId\":" + quoteAscii(record.transferId) + ",\"direction\":" + quoteAscii(record.direction) +
+                    ",\"startedAt\":" + quoteAscii(record.timestamp) + ",\"updatedAt\":" + quoteAscii(item.updatedAt) +
+                    ",\"bytesDone\":" + std::to_string(record.size.value_or(0)) + ",\"bytesTotal\":" +
+                    (record.sourceSize ? std::to_string(*record.sourceSize) : "null");
+        bool truncated = false;
+        textField(json, "fileName", record.fileName, 255, 1600, truncated);
+        textField(json, "program", record.actor.program, 256, 1600, truncated);
+        textField(json, "linuxUsername", record.actor.username, 256, 1600, truncated);
+        textField(json, "usbPath", record.usbPath, 4096, 4096, truncated);
+        textField(json, "homePath", record.homePath, 4096, 4096, truncated);
+        json += ",\"device\":{\"ambiguous\":";
+        json += record.device.ambiguous ? "true" : "false";
+        textField(json, "port", record.device.port, 255, 700, truncated);
+        textField(json, "vidPid", record.device.vidPid, 9, 60, truncated);
+        textField(json, "serial", record.device.serial, 255, 1600, truncated);
+        json += '}';
+        if (truncated) json += ",\"truncated\":true";
+        json += '}';
+        // Reserve room for the snapshot envelope as well as the item separator.
+        if (array.size() + json.size() + 128 > 256 * 1024) break;
+        if (array.size() > 1) array += ',';
+        array += json;
+    }
+    return array + ']';
+}
+
 std::string recoveryLine(const std::string& id, const std::string& time, const std::string& details) {
     return header(uuid(), id, "FINISH", "UNKNOWN", "RESTART", time) + details;
 }

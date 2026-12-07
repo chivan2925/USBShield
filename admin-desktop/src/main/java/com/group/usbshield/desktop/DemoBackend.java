@@ -36,6 +36,7 @@ final class DemoBackend implements DesktopBackend {
         private final List<Rule> rules = new ArrayList<>();
         private final List<Event> events = new ArrayList<>();
         private final List<FileActivity> fileActivity;
+        private Instant liveStarted;
         private final List<Audit> audits = new ArrayList<>();
         private final Map<String, List<Enforcement>> enforcement = new HashMap<>();
         private final Set<UUID> installations = new HashSet<>();
@@ -229,11 +230,12 @@ final class DemoBackend implements DesktopBackend {
     }
 
     @Override public Page<FileActivity> fileActivity(int page, Map<String, String> filters) throws DesktopBackend.RequestFailure {
+        var account = signedIn();
         String query = get(filters, "q");
         String hash = get(filters, "deviceHash");
         Instant from = instant(filters, "from");
         Instant to = instant(filters, "to");
-        return page(page, signedIn().fileActivity.stream()
+        return page(page, fileActivityHistory(account).stream()
                 .filter(r -> equal(get(filters, "endpointId"), r.endpointId()))
                 .filter(r -> "UNKNOWN".equals(hash) ? r.deviceHash() == null : equal(hash, r.deviceHash()))
                 .filter(r -> equal(get(filters, "direction"), r.direction()))
@@ -246,7 +248,24 @@ final class DemoBackend implements DesktopBackend {
     }
 
     @Override public FileActivity fileActivityDetail(long id) throws DesktopBackend.RequestFailure {
-        return signedIn().fileActivity.stream().filter(r -> r.id() == id).findFirst().orElseThrow(() -> reject(404));
+        return fileActivityHistory(signedIn()).stream().filter(r -> r.id() == id).findFirst().orElseThrow(() -> reject(404));
+    }
+
+    @Override public List<LiveFileActivity> fileActivityLive(String endpointId) throws DesktopBackend.RequestFailure {
+        var account = signedIn();
+        var now = clock.instant();
+        return DemoFileActivity.live(account.devices, liveStarted(account, now), now).stream()
+                .filter(item -> equal(endpointId, item.endpointId())).toList();
+    }
+
+    private List<FileActivity> fileActivityHistory(Account account) {
+        var now = clock.instant();
+        return DemoFileActivity.history(account.fileActivity, account.devices, liveStarted(account, now), now);
+    }
+
+    private static Instant liveStarted(Account account, Instant now) {
+        if (account.liveStarted == null) account.liveStarted = now;
+        return account.liveStarted;
     }
 
     @Override public FileMonitorRevision setFileMonitor(String id, boolean enabled, String reason, long revision, UUID operation)

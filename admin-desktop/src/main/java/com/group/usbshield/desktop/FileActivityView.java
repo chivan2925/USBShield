@@ -1,12 +1,22 @@
 package com.group.usbshield.desktop;
 
+import javafx.scene.control.Label;
+import javafx.scene.control.ProgressBar;
+import javafx.scene.control.TableCell;
+import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
+import javafx.scene.control.skin.VirtualFlow;
+import javafx.scene.layout.VBox;
 
 import java.math.BigInteger;
+import java.math.BigDecimal;
 import java.text.NumberFormat;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -62,9 +72,188 @@ final class FileActivityView {
                 "to", dates.before() == null ? "" : iso(dates.before().minus(1, ChronoUnit.MICROS)));
     }
 
+    record Key(String endpointId, String transferOrRow) {}
+    record Entry(FileActivity history, LiveFileActivity live, boolean awaitingHistory) {
+        Entry(FileActivity history, LiveFileActivity live) { this(history, live, false); }
+
+        Key key() {
+            if (history == null) return new Key(live.endpointId(), live.transferId());
+            return new Key(history.endpointId(), history.recordKey() == null ? "row-" + history.id() : history.recordKey());
+        }
+    }
+
+    static final class LiveRows {
+        private static final int MAX_REMEMBERED = 100 * 64;
+        private static final long HISTORY_GRACE_SECONDS = 10;
+        private record Observed(LiveFileActivity item, Instant expiresAt) {}
+
+        private final LinkedHashMap<Key, Observed> recent = new LinkedHashMap<>();
+
+        List<Entry> reconcile(List<FileActivity> history, List<LiveFileActivity> live, boolean includeNew, Instant now) {
+            var current = merge(history, live, includeNew);
+            if (!includeNew) {
+                clear();
+                return current;
+            }
+            var visible = new HashSet<Key>();
+            for (var row : current) {
+                var key = row.key();
+                visible.add(key);
+                if (row.history() == null) {
+                    recent.putLast(key, new Observed(row.live(), now.plusSeconds(HISTORY_GRACE_SECONDS)));
+                } else {
+                    recent.remove(key);
+                }
+            }
+            recent.values().removeIf(observed -> !observed.expiresAt().isAfter(now));
+            while (recent.size() > MAX_REMEMBERED) recent.pollFirstEntry();
+
+            var rows = new ArrayList<Entry>();
+            recent.forEach((key, observed) -> {
+                if (!visible.contains(key)) rows.add(new Entry(null, observed.item(), true));
+            });
+            rows.addAll(current);
+            return rows;
+        }
+
+        void clear() { recent.clear(); }
+    }
+
+    private static List<Entry> merge(List<FileActivity> rows, List<LiveFileActivity> live, boolean includeNew) {
+        var active = new LinkedHashMap<Key, LiveFileActivity>();
+        for (var item : live) active.put(new Key(item.endpointId(), item.transferId()), item);
+        var history = new ArrayList<Entry>(rows.size());
+        for (var row : rows) {
+            var key = new Entry(row, null).key();
+            var progress = active.remove(key);
+            history.add(new Entry(row, "ACTIVE".equals(row.state()) ? progress : null));
+        }
+        if (!includeNew || active.isEmpty()) return history;
+        var result = new ArrayList<Entry>(history.size() + active.size());
+        active.values().stream()
+                .sorted(java.util.Comparator.comparing(LiveFileActivity::startedAt,
+                                java.util.Comparator.nullsLast(java.util.Comparator.reverseOrder()))
+                        .thenComparing(LiveFileActivity::endpointId).thenComparing(LiveFileActivity::transferId))
+                .forEach(item -> result.add(new Entry(null, item)));
+        result.addAll(history);
+        return result;
+    }
+
     static void show(TableView<DesktopTable.Row> table, List<FileActivity> rows, Consumer<Object> openDetails) {
-        DesktopTable.show(table, rows, HEADINGS, FileActivityView::cells, openDetails, null,
-                Map.of("Trạng thái", value -> DONE.equals(value) ? SAFE_REMOVAL : value));
+        DesktopTable.showRows(table, tableRows(merge(rows, List.of(), false)), HEADINGS, openDetails, null, Map.of());
+        @SuppressWarnings("unchecked")
+        var column = (TableColumn<DesktopTable.Row, String>) table.getColumns().getLast();
+        column.setPrefWidth(205);
+        column.setMinWidth(185);
+        column.setCellFactory(ignored -> new StatusCell());
+    }
+
+    static void update(TableView<DesktopTable.Row> table, List<Entry> entries) {
+        var visible = table.getItems();
+        var updated = tableRows(entries);
+        var selected = key(table.getSelectionModel().getSelectedItem());
+        int anchorIndex = table.lookup(".virtual-flow") instanceof VirtualFlow<?> flow && flow.getFirstVisibleCell() != null
+                ? flow.getFirstVisibleCell().getIndex() : -1;
+        var anchor = anchorIndex >= 0 && anchorIndex < visible.size() ? key(visible.get(anchorIndex)) : null;
+        boolean sameOrder = visible.size() == updated.size();
+        for (int i = 0; sameOrder && i < updated.size(); i++) {
+            sameOrder = key(updated.get(i)).equals(key(visible.get(i)));
+        }
+        if (sameOrder) {
+            for (int i = 0; i < updated.size(); i++) {
+                if (!updated.get(i).equals(visible.get(i))) visible.set(i, updated.get(i));
+            }
+        } else {
+            visible.setAll(updated);
+        }
+        int selectedIndex = index(updated, selected);
+        if (selectedIndex >= 0 && !selected.equals(key(table.getSelectionModel().getSelectedItem()))) {
+            table.getSelectionModel().select(selectedIndex);
+        } else if (!sameOrder && selected != null && selectedIndex < 0) {
+            table.getSelectionModel().clearSelection();
+        }
+        int updatedAnchor = index(updated, anchor);
+        if (!sameOrder && anchorIndex > 0 && updatedAnchor >= 0 && updatedAnchor != anchorIndex) table.scrollTo(updatedAnchor);
+    }
+
+    private static Key key(DesktopTable.Row row) {
+        return row == null ? null : ((Entry) row.source()).key();
+    }
+
+    private static int index(List<DesktopTable.Row> rows, Key key) {
+        if (key != null) {
+            for (int i = 0; i < rows.size(); i++) if (key.equals(key(rows.get(i)))) return i;
+        }
+        return -1;
+    }
+
+    private static List<DesktopTable.Row> tableRows(List<Entry> entries) {
+        return entries.stream().map(entry -> {
+            var live = entry.live();
+            var history = entry.history();
+            if (live == null) return new DesktopTable.Row(entry, cells(history));
+            if (history != null) {
+                var cells = new ArrayList<>(cells(history));
+                cells.set(5, size(live.bytesDone()));
+                cells.set(cells.size() - 1, progressLabel(live));
+                return new DesktopTable.Row(entry, cells);
+            }
+            String host = hasText(live.endpointName()) ? live.endpointName() : live.endpointId();
+            String usb = !hasText(live.deviceHash()) ? "Không xác định USB"
+                    : name(hasText(live.deviceName()) ? live.deviceName() : live.deviceHash());
+            return new DesktopTable.Row(entry, List.of(time(live.startedAt()), name(host), usb, direction(live.direction()),
+                    name(live.fileName()), size(live.bytesDone()), name(live.linuxUsername()), name(live.program()),
+                    entry.awaitingHistory() ? "Đang chờ bản ghi kết thúc" : progressLabel(live)), false);
+        }).toList();
+    }
+
+    private static final class StatusCell extends TableCell<DesktopTable.Row, String> {
+        private final ProgressBar bar = new ProgressBar();
+        private final Label label = new Label();
+        private final VBox content = new VBox(2, label, bar);
+
+        StatusCell() { bar.setMaxWidth(Double.MAX_VALUE); }
+
+        @Override protected void updateItem(String text, boolean empty) {
+            super.updateItem(text, empty);
+            var table = getTableView();
+            int index = getIndex();
+            var live = !empty && table != null && index >= 0 && index < table.getItems().size()
+                    && table.getItems().get(index).source() instanceof Entry entry && !entry.awaitingHistory()
+                    ? entry.live() : null;
+            setAccessibleText(empty ? null : text);
+            setText(empty || live != null ? null : text);
+            setTooltip(empty || text == null || "—".equals(text) ? null
+                    : DesktopTable.tooltip(DONE.equals(text) ? SAFE_REMOVAL : text));
+            if (live == null) {
+                setGraphic(null);
+                return;
+            }
+            label.setText(text);
+            bar.setProgress(progress(live));
+            bar.setAccessibleText(text);
+            setGraphic(content);
+        }
+    }
+
+    private static double progress(LiveFileActivity live) {
+        var total = live.bytesTotal();
+        var done = Objects.requireNonNullElse(live.bytesDone(), BigInteger.ZERO);
+        return total == null || total.signum() <= 0 ? ProgressBar.INDETERMINATE_PROGRESS
+                : Math.min(1.0, Math.max(0.0, done.doubleValue() / total.doubleValue()));
+    }
+
+    private static String progressLabel(LiveFileActivity live) {
+        double progress = progress(live);
+        if (progress < 0) return "Đang chép · " + liveSize(live.bytesDone());
+        return "Đang chép " + (int) (100 * progress) + "% · " + liveSize(live.bytesDone()) + "/" + liveSize(live.bytesTotal());
+    }
+
+    private static String liveSize(BigInteger bytes) {
+        if (bytes == null || bytes.compareTo(BigInteger.valueOf(1_000_000)) < 0) return size(bytes);
+        var format = NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN"));
+        format.setMaximumFractionDigits(1);
+        return format.format(new BigDecimal(bytes, 6)) + " MB";
     }
 
     static List<String> cells(FileActivity row) {

@@ -21,6 +21,7 @@ struct Cursor {
 
 std::string uuid();
 std::string encodeRecord(const Record& record, const std::string& eventId);
+std::string encodeLiveItems(const std::vector<LiveItem>& items);
 std::string segmentName(std::uint64_t number);
 std::optional<std::string> readAgentText(const std::filesystem::path& path, unsigned uid);
 std::optional<Cursor> parseCursor(std::string_view text);

@@ -20,14 +20,15 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.springframework.http.HttpStatus.NOT_FOUND;
 
 @Repository
 @RequiredArgsConstructor
 class AdminFileActivityQuery {
-    private static final String JOINED = """
-            FROM usb_file_activity a
+    private static final String ACTIVITY = " FROM usb_file_activity a ";
+    private static final String JOINED = ACTIVITY + """
             LEFT JOIN endpoints ep ON ep.workspace_id=a.workspace_id AND ep.endpoint_id=a.endpoint_id
             LEFT JOIN usb_devices d ON d.workspace_id=a.workspace_id AND d.device_hash=a.device_hash
             """;
@@ -60,7 +61,7 @@ class AdminFileActivityQuery {
                String usbPath, String homePath, String fileName, BigDecimal sizeBytes, BigDecimal sourceSizeBytes,
                String linuxUsername, String program, String exe, String groupId, Long fileCount,
                Instant occurredAt, Instant finishedAt, Instant receivedAt, List<String> lossyFields,
-               boolean truncated, boolean deviceAmbiguous, String deviceVidPid) {}
+               boolean truncated, boolean deviceAmbiguous, String deviceVidPid, UUID recordKey) {}
     record Detail(@JsonUnwrapped Row activity, Map<String, String> rawBytesB64, String devicePort,
                   String deviceSerial, List<Row> children) {}
 
@@ -82,12 +83,13 @@ class AdminFileActivityQuery {
         else equal(where, params, "device_hash", filter.deviceHash());
         equal(where, params, "direction", filter.direction());
         equal(where, params, "state", filter.state());
-        if (filter.q() != null && !filter.q().isBlank()) {
+        boolean searching = filter.q() != null && !filter.q().isBlank();
+        if (searching) {
             params.addValue("q", "%" + filter.q().strip().toLowerCase(Locale.ROOT)
                     .replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
             where.append(' ').append(SEARCH);
         }
-        long count = jdbc.queryForObject("SELECT count(*) " + JOINED + where, params, Long.class);
+        long count = jdbc.queryForObject("SELECT count(*) " + (searching ? JOINED : ACTIVITY) + where, params, Long.class);
         List<Row> rows = jdbc.query(SELECT + JOINED + where + " ORDER BY a.occurred_at DESC, a.id DESC LIMIT :limit OFFSET :offset",
                 params, AdminFileActivityQuery::row);
         return new Page(rows, filter.page(), filter.size(), count, (count + filter.size() - 1) / filter.size());
@@ -122,7 +124,7 @@ class AdminFileActivityQuery {
                 rs.getObject("file_count", Long.class), rs.getTimestamp("occurred_at").toInstant(),
                 finished == null ? null : finished.toInstant(), rs.getTimestamp("received_at").toInstant(),
                 List.of((String[]) rs.getArray("lossy_fields").getArray()), rs.getBoolean("truncated"),
-                rs.getBoolean("device_ambiguous"), rs.getString("device_vid_pid"));
+                rs.getBoolean("device_ambiguous"), rs.getString("device_vid_pid"), rs.getObject("record_key", UUID.class));
     }
 
     private Map<String, String> rawBytes(String raw) {

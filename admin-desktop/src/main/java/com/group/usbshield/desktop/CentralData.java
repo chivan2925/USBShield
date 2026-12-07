@@ -43,12 +43,16 @@ final class CentralData {
                         BigInteger sizeBytes, String linuxUsername, String program, String exe, String groupId,
                         Long fileCount, String occurredAt, List<String> lossyFields, boolean truncated,
                         boolean deviceAmbiguous, String deviceVidPid, String devicePort, String deviceSerial,
-                        Map<String, String> rawBytesB64, List<FileActivity> children) {
+                        Map<String, String> rawBytesB64, List<FileActivity> children, String recordKey) {
         FileActivity {
             lossyFields = lossyFields == null ? List.of() : List.copyOf(lossyFields);
             children = children == null ? List.of() : List.copyOf(children);
         }
     }
+    record LiveFileActivity(String transferId, String endpointId, String endpointName, String deviceHash,
+                            String deviceName, String direction, String fileName, String usbPath, String homePath,
+                            BigInteger bytesDone, BigInteger bytesTotal, String startedAt, String updatedAt,
+                            String program, String linuxUsername) {}
     record Enforcement(String hash, long revokeRevision, String status, String receivedAt,
                        String validUntil, Integer matched, Integer verified, String failure) {}
     record EndpointDetail(Endpoint endpoint, List<Enforcement> enforcement) {}

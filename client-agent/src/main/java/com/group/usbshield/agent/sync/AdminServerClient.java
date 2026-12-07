@@ -366,6 +366,23 @@ public class AdminServerClient {
         }
     }
 
+    boolean sendFileActivityLive(String endpointId, String agentToken, byte[] encoded) {
+        if (retryAfterMillis() > 0) return false;
+        try {
+            return restClient.post().uri("/api/agent/file-activity/live")
+                    .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
+                    .header("X-Endpoint-Id", endpointId)
+                    .header("X-Agent-Token", agentToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(encoded).exchange((sent, response) -> {
+                        observeRetryAfter(response.getHeaders().getFirst("Retry-After"));
+                        return response.getStatusCode().value() == 204;
+                    });
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
     private static FileActivityReply fileReceipts(byte[] bytes) throws IOException {
         if (bytes.length == 64 * 1024) return FileActivityReply.RETRY;
         var receipts = SYNC_JSON.readerForListOf(FileReceipt.class).<java.util.List<FileReceipt>>readValue(bytes);

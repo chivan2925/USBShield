@@ -48,14 +48,59 @@ zero_loop=''
 created_agent=0
 created_lab=0
 created_store=0
+summarize_queue() {
+    python3 - "$1" <<'PY'
+from collections import Counter
+import json
+from pathlib import Path
+import re
+import sys
+
+fields = ('type', 'direction', 'state', 'cause')
+counts = Counter()
+malformed = unreadable = 0
+
+def label(value):
+    if value is None or value == '':
+        return '-'
+    if isinstance(value, str) and re.fullmatch(r'[A-Z][A-Z0-9_]{0,31}', value):
+        return value
+    return '<invalid>'
+
+for segment in Path(sys.argv[1]).glob('*.jsonl'):
+    try:
+        with segment.open('rb') as records:
+            for line in records:
+                try:
+                    record = json.loads(line)
+                except (ValueError, RecursionError):
+                    malformed += 1
+                    continue
+                if not isinstance(record, dict):
+                    malformed += 1
+                    continue
+                counts[tuple(label(record.get(field)) for field in fields)] += 1
+    except OSError:
+        unreadable += 1
+
+for labels, count in sorted(counts.items()):
+    dimensions = ' '.join(f'{field}={value}' for field, value in zip(fields, labels))
+    print(f'fixture: queue {dimensions} count={count}')
+print(f'fixture: queue total={sum(counts.values())} malformed={malformed} unreadable_segments={unreadable}')
+PY
+}
+
 cleanup() {
     local status=$?
     if [[ $status -ne 0 ]]; then
         printf 'fixture: failed (%s) during %s\n' "$status" "$step" >&2
         systemctl show -p Result,ExecMainCode,ExecMainStatus "$name" >&2 || :
-        journalctl -u "$name" -b --no-pager >&2 || :
     fi
     systemctl stop "$name" 2>/dev/null || :
+    if [[ $status -ne 0 ]]; then
+        journalctl -u "$name" -b --no-pager >&2 || :
+        if [[ $created_store == 1 ]]; then summarize_queue "$store/queue" >&2 || :; fi
+    fi
     if mountpoint -q -- "$zero_mount"; then umount -- "$zero_mount" || :; fi
     if mountpoint -q -- "$mountpoint"; then umount -- "$mountpoint" || :; fi
     if [[ -n $zero_loop ]]; then losetup -d "$zero_loop" || :; fi
@@ -219,14 +264,13 @@ with open(sys.argv[1], 'rb') as source:
     time.sleep(0.5)
 PY
 
-sleep 12
 home_count() {
     journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat |
         sed -n 's/.*file-monitor home_mark_removed home_events=\([0-9][0-9]*\)$/\1/p' | tail -n 1
 }
 home_mark_absent() {
-    same_helper
-    python3 - "$helper_pid" <<'PY'
+    same_helper || return 1
+    python3 - "$helper_pid" <<'PY' || return 1
 import pathlib
 import re
 import sys
@@ -239,14 +283,31 @@ for entry in entries:
     except FileNotFoundError:
         # The helper may close a short-lived descriptor during the scan.
         continue
-    assert not re.search(r'^fanotify .* mask:0*8(?:\s|$)', text, re.M), 'home mark remains active'
+    if re.search(r'^fanotify .* mask:0*8(?:\s|$)', text, re.M):
+        sys.exit(1)
 PY
     same_helper
 }
-stage 'Check home mark expiry and copy an unrelated home file'
-before=$(home_count)
-[[ $before =~ ^[0-9]+$ ]]
-home_mark_absent
+
+wait_for_home_mark_removal() {
+    local deadline=$((SECONDS + 60))
+    local count
+    while (( SECONDS < deadline )); do
+        same_helper || return 1
+        count=$(home_count) || return 1
+        if [[ $count =~ ^[0-9]+$ ]] && home_mark_absent; then
+            printf '%s\n' "$count"
+            return 0
+        fi
+        sleep 1
+    done
+    printf 'fixture: timed out after 60 s waiting for home_mark_removed and an absent home mark\n' >&2
+    return 1
+}
+
+stage 'Wait for home mark removal'
+before=$(wait_for_home_mark_removal)
+stage 'Copy an unrelated home file after home mark removal'
 runuser -u "$lab_user" -- cp "$lab_home/fixture-source" "$lab_home/fixture-unrelated"
 home_mark_absent
 after=$(home_count)

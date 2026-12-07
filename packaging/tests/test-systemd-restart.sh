@@ -8,6 +8,7 @@ if (( EUID != 0 )) || [[ $(ps -p 1 -o comm=) != systemd ]]; then
 fi
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+source "$repo/packaging/tests/agent-service-hardening.sh"
 policy="$repo/packaging/usbguard/40-usbshield-boot-policy.conf"
 if ! grep -Fxq 'RestartMode=direct' "$policy"; then
     printf 'Shipped USBGuard policy is missing RestartMode=direct.\n' >&2
@@ -141,9 +142,27 @@ run_case() {
     fi
 }
 
+smoke_agent_hardening() {
+    check_agent_hardening "$repo/packaging/systemd/usbshield-agent.service" || return 1
+    local java python property
+    java=$(command -v java) || { printf 'Java is required for the Agent hardening smoke test.\n' >&2; return 1; }
+    python=$(command -v python3) || return 1
+    local -a properties=(-p User=nobody)
+    for property in "${agent_hardening[@]}"; do
+        properties+=(-p "$property")
+    done
+    systemd-run --wait --collect --pipe "${properties[@]}" /bin/sh -ec '
+        "$1" -version
+        "$2" -c "import socket
+with socket.socket(socket.AF_UNIX), socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, socket.NETLINK_ROUTE):
+    print(\"Agent sandbox opened AF_UNIX and AF_NETLINK.\")"
+    ' smoke "$java" "$python"
+}
+
 status=0
 for trigger in readiness kill; do
     run_case direct "$trigger" || status=1
     run_case normal "$trigger" || status=1
 done
+smoke_agent_hardening || status=1
 exit "$status"

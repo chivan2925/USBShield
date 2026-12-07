@@ -1,6 +1,7 @@
 package com.group.usbshield.server.agentapi;
 
 import com.group.usbshield.server.auth.AdminIdentity;
+import com.group.usbshield.server.auth.AuditedAdminAction;
 import com.group.usbshield.server.auth.WorkspaceAudit;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -22,6 +23,7 @@ public class AdminEnrollmentController {
     public record SlotRequest(@NotNull UUID installationId, @NotBlank @Size(max = 150) String hostname) {}
 
     @PostMapping("/slots")
+    @AuditedAdminAction("ENDPOINT_SLOT_CREATED")
     @ResponseStatus(HttpStatus.CREATED)
     public EnrollmentService.Slot create(@AuthenticationPrincipal AdminIdentity admin, @Valid @RequestBody SlotRequest request) {
         return audit.trackRejection(admin, "ENDPOINT_SLOT_CREATED",
@@ -29,6 +31,7 @@ public class AdminEnrollmentController {
     }
 
     @PostMapping("/{endpointId}/ticket")
+    @AuditedAdminAction("ENROLLMENT_TICKET_ISSUED")
     @ResponseStatus(HttpStatus.CREATED)
     public org.springframework.http.ResponseEntity<EnrollmentService.IssuedTicket> issue(
             @AuthenticationPrincipal AdminIdentity admin, @PathVariable String endpointId) {
@@ -38,6 +41,7 @@ public class AdminEnrollmentController {
     }
 
     @DeleteMapping("/{endpointId}/credential")
+    @AuditedAdminAction("ENDPOINT_CREDENTIAL_REVOKED")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void revoke(@AuthenticationPrincipal AdminIdentity admin, @PathVariable String endpointId) {
         audit.trackRejection(admin, "ENDPOINT_CREDENTIAL_REVOKED", () -> enrollment.revoke(admin, endpointId));

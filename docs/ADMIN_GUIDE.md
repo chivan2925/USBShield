@@ -2,6 +2,10 @@
 
 Sau khi [cài Central và triển khai Agent](IT_SETUP_GUIDE.md#cài-nhanh-từ-gói-r1), mở **USBShield** từ Start Menu trên máy Windows Central. Đăng nhập bằng tài khoản của workspace. **Tổng quan** hiển thị số máy trạm, số máy trực tuyến/ngoại tuyến, **USB từng ghi nhận**, **Sự kiện đã lưu** và tối đa 15 sự kiện USB mới nhất. **Xem tất cả** mở trang **Sự kiện USB**. Các bảng danh sách dùng 15 dòng mỗi trang. Rê chuột lên ô để đọc nội dung đầy đủ. Khi cửa sổ hẹp, có thể cuộn ngang các bảng rộng. Dấu `—` chỉ giá trị thiếu hoặc không áp dụng cho dòng đó.
 
+Central dọn sự kiện USB đã nhận quá 30 ngày hoặc vượt 200.000 bản ghi mỗi workspace, đồng thời luôn giữ lần thấy mới nhất của mỗi USB có HASH trên mỗi máy.
+
+Dòng **Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay** xuất hiện dưới trường có ký tự điều khiển do máy trạm hoặc USB báo. Các ký tự này có thể đánh lừa cách đọc tên. Central vẫn lưu giá trị gốc. Danh tính USB dựa trên HASH.
+
 - **Máy trạm** hiển thị kết nối, USBGuard, lần liên lạc cuối và **Policy/ACK**. Hai số lần lượt là revision mong muốn tại Central và revision Agent đã xác nhận. USBGuard hiện **Hoạt động** khi kiểm tra gần đây báo khỏe, và **Không khả dụng** khi kiểm tra lỗi, thiếu hoặc đã cũ, hoặc khi Policy/ACK chưa khớp. Mở **Xem chi tiết** để xem thông tin và danh sách riêng của máy.
 - **USB** hiển thị trạng thái ghi nhận gần nhất theo từng máy, gồm **Đã rút** nếu sự kiện cuối là rút USB. Dùng nút **Cho phép** (USB **Chưa cấp quyền**) hoặc **Thu hồi** (USB **Có quyền**) trực tiếp ở dòng USB. Dòng **Chưa xác định quyền** hoặc thiếu HASH không có nút. **Danh sách cho phép** hiển thị quyền đã lưu và tên máy trạm. Mở chi tiết quy tắc để xem ID máy trạm và mã nhận dạng USB (HASH).
 - **Sự kiện USB** phân biệt **Đã cắm**, **Đã rút**, **Áp dụng Allow** và **Áp dụng Revoke**. Dòng **Đã rút** hiện `—` ở **Quyết định / Kết quả**. Cột **Người dùng** hiển thị tài khoản Linux do Agent ghi cùng sự kiện. Với Allow/Revoke, đó là phiên Agent quan sát trong chu kỳ áp dụng. Bản ghi thiếu tên hiển thị **Chưa xác định**.

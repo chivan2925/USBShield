@@ -34,6 +34,10 @@ import java.util.regex.Pattern;
 import static com.group.usbshield.desktop.CentralData.*;
 import static com.group.usbshield.desktop.DesktopLabels.time;
 import static com.group.usbshield.desktop.DesktopLabels.status;
+import static com.group.usbshield.desktop.DesktopLabels.displayName;
+import static com.group.usbshield.desktop.DesktopLabels.field;
+import static com.group.usbshield.desktop.DesktopLabels.lines;
+import static com.group.usbshield.desktop.DesktopLabels.text;
 import com.group.usbshield.desktop.DesktopTable.Row;
 
 final class DesktopController implements AutoCloseable {
@@ -268,7 +272,7 @@ final class DesktopController implements AutoCloseable {
             button.pseudoClassStateChanged(CURRENT_PAGE, page == target);
             button.setAccessibleHelp(page == target ? "Trang hiện hành" : null);
         });
-        title.setText(scope == null ? target.title : text(scope.hostname()) + " · " + target.title);
+        title.setText(scope == null ? target.title : text(displayName(scope.hostname())) + " · " + target.title);
         title.setTooltip(scope == null ? null : new Tooltip(title.getText()));
         show(scopeHeader, scope != null);
         show(createSlotButton, target == View.ENDPOINTS && scope == null);
@@ -371,19 +375,15 @@ final class DesktopController implements AutoCloseable {
             case DASHBOARD -> loadDashboard();
             case ENDPOINTS -> run(() -> client.endpoints(requestedPage, filters.search(), filters.state(), dates), page -> present(page,
                     List.of("Máy trạm", "Kết nối", "IP", "OS", "Người dùng", "Policy/ACK", "USBGuard", "Liên lạc cuối"),
-                    e -> cells(e.hostname(), status(e.status()), e.ipAddress(), e.operatingSystem(), e.currentUser(),
-                            text(e.policyVersion()) + " / " + text(e.appliedPolicyVersion()), health(e), time(e.lastSeen()))), true);
+                    e -> endpointCells(e, health(e))), true);
             case DEVICES -> run(() -> client.devices(requestedPage, filters.search(), workstation, filters.state(), null, dates), page -> present(page,
                     List.of("USB", "Máy trạm", "VID:PID", "Serial", "Trạng thái", "Whitelist", "Ghi nhận cuối"),
-                    d -> cells(d.name(), d.endpointName(), vidPid(d.vendorId(), d.productId()), d.serialNumber(),
-                            status(d.status()), whitelistStatus(d), time(d.detectedAt()))), true);
+                    DesktopController::deviceCells), true);
             case WHITELIST -> run(() -> client.whitelist(requestedPage, filters.search(), workstation, "", dates), this::presentWhitelist, true);
             case EVENTS -> loadEvents(requestedPage, workstation, filters, dates);
             case AUDIT -> run(() -> client.audit(requestedPage), page -> present(page,
                     List.of("Thời điểm", "Tài khoản", "Thao tác", "Lý do", "Máy trạm", "USB", "Revision", "Kết quả"),
-                    a -> cells(time(a.occurredAt()), a.actorUsername(), status(a.action()),
-                            auditReason(a), DesktopLabels.auditWorkstation(a), DesktopLabels.auditUsb(a), a.policyVersion(),
-                            DesktopLabels.adminOutcome(a.outcome()))), true);
+                    DesktopController::auditCells), true);
             case SETTINGS -> throw new IllegalStateException("Settings has no data refresh");
         }
         if (active != null && active != previousTask) activeLoadFilters = filters;
@@ -391,7 +391,7 @@ final class DesktopController implements AutoCloseable {
 
     private void presentWhitelist(Page<Rule> page) {
         present(page, List.of("USB", "Máy trạm", "VID:PID", "Serial", "Thời điểm cấp"),
-                w -> cells(w.name(), w.endpointName(), vidPid(w.vendorId(), w.productId()), w.serial(), time(w.createdAt())));
+                DesktopController::ruleCells);
     }
 
     private void loadDashboard() {
@@ -406,7 +406,7 @@ final class DesktopController implements AutoCloseable {
                             metric("USB từng ghi nhận", totals.totalDevices()),
                             metric("Sự kiện đã lưu", totals.recentEvents()));
                     displayRows(snapshot.recent().stream().limit(DesktopBackend.PAGE_SIZE).toList(),
-                            eventHeadings(), this::eventCells);
+                            eventHeadings(), DesktopController::eventCells);
                 }, true);
     }
 
@@ -414,7 +414,7 @@ final class DesktopController implements AutoCloseable {
         var filters = Map.of("endpointId", workstation, "q", draft.search(), "outcome", draft.state(),
                 "eventType", draft.eventType(), "from", iso(dates.from()),
                 "to", dates.before() == null ? "" : dates.before().minus(1, ChronoUnit.MICROS).toString());
-        run(() -> client.events(index, filters), page -> present(page, eventHeadings(), this::eventCells), true);
+        run(() -> client.events(index, filters), page -> present(page, eventHeadings(), DesktopController::eventCells), true);
     }
 
     private static String iso(Instant time) { return time == null ? "" : time.toString(); }
@@ -459,9 +459,32 @@ final class DesktopController implements AutoCloseable {
         return List.of("Thời điểm", "Sự kiện", "Quyết định / Kết quả", "Máy trạm", "USB", "Người dùng");
     }
 
-    private List<String> eventCells(Event event) {
-        return cells(time(event.occurredAt()), DesktopLabels.eventType(event), DesktopLabels.eventResult(event), event.hostname(),
-                event.device() == null ? null : event.device().name(), DesktopLabels.eventUser(event));
+    static List<String> endpointCells(Endpoint endpoint, String health) {
+        return cells(displayName(endpoint.hostname()), status(endpoint.status()), endpoint.ipAddress(),
+                displayName(endpoint.operatingSystem()), displayName(endpoint.currentUser()),
+                text(endpoint.policyVersion()) + " / " + text(endpoint.appliedPolicyVersion()), health, time(endpoint.lastSeen()));
+    }
+
+    static List<String> deviceCells(Device usb) {
+        return cells(displayName(usb.name()), displayName(usb.endpointName()), vidPid(usb.vendorId(), usb.productId()),
+                displayName(usb.serialNumber()), status(usb.status()), whitelistStatus(usb), time(usb.detectedAt()));
+    }
+
+    static List<String> ruleCells(Rule rule) {
+        return cells(displayName(rule.name()), displayName(rule.endpointName()), vidPid(rule.vendorId(), rule.productId()),
+                displayName(rule.serial()), time(rule.createdAt()));
+    }
+
+    static List<String> eventCells(Event event) {
+        var usb = event.device();
+        return cells(time(event.occurredAt()), DesktopLabels.eventType(event), DesktopLabels.eventResult(event),
+                displayName(event.hostname()), displayName(usb == null ? null : usb.name()), displayName(DesktopLabels.eventUser(event)));
+    }
+
+    static List<String> auditCells(Audit audit) {
+        return cells(time(audit.occurredAt()), audit.actorUsername(), status(audit.action()), auditReason(audit),
+                DesktopLabels.auditWorkstation(audit), DesktopLabels.auditUsb(audit), audit.policyVersion(),
+                DesktopLabels.adminOutcome(audit.outcome()));
     }
 
     private <T> void present(Page<T> page, List<String> headings, Function<T, List<String>> adapter) {
@@ -512,24 +535,38 @@ final class DesktopController implements AutoCloseable {
     }
 
     private void ruleDetail(Rule rule) {
-        String summary = lines("ID máy trạm", rule.endpointId(),
-                "Mã nhận dạng USB (HASH)", rule.fingerprintValue(),
-                "VID:PID", vidPid(rule.vendorId(), rule.productId()), "Serial", rule.serial(),
-                "Thời điểm cấp", time(rule.createdAt()));
-        var dialog = detailDialog("Chi tiết quy tắc", summary);
+        var dialog = detailDialog("Chi tiết quy tắc", ruleDetailText(rule));
         var revoke = new ButtonType("Thu hồi quyền USB", ButtonBar.ButtonData.OTHER);
         dialog.getDialogPane().getButtonTypes().addFirst(revoke);
         if (dialog.showAndWait().orElse(ButtonType.CLOSE) == revoke) revokeRule(rule);
     }
 
+    static String ruleDetailText(Rule rule) {
+        return lines("ID máy trạm", rule.endpointId(), "Mã nhận dạng USB (HASH)", rule.fingerprintValue(),
+                "VID:PID", vidPid(rule.vendorId(), rule.productId()))
+                + field("Serial", rule.serial()) + lines("Thời điểm cấp", time(rule.createdAt()));
+    }
+
     private void auditDetail(Audit a) {
+        var dialog = detailDialog("Nhật ký quản trị", auditDetailText(a));
+        var checkRevoke = new ButtonType("Trạng thái thực thi Revoke", ButtonBar.ButtonData.OTHER);
+        if ("POLICY_REVOKE".equals(a.action()) && a.endpointId() != null && a.deviceHash() != null) {
+            dialog.getDialogPane().getButtonTypes().addFirst(checkRevoke);
+        }
+        if (dialog.showAndWait().orElse(ButtonType.CLOSE) == checkRevoke) {
+            run(() -> client.endpointDetail(a.endpointId()),
+                    fresh -> endpointDetail(fresh, a.deviceHash(), a.policyVersion()), true);
+        }
+    }
+
+    static String auditDetailText(Audit a) {
         String endpointId = DesktopLabels.auditEndpointId(a);
         String details = lines("Thao tác", status(a.action()), "Mã thao tác", a.action(),
                 "Tài khoản", a.actorUsername(), "Thời điểm", time(a.occurredAt()),
-                "Kết quả", DesktopLabels.adminOutcome(a.outcome()), "Lý do", auditReason(a),
-                "Máy trạm", DesktopLabels.singleLineAuditName(a.endpointName()));
+                "Kết quả", DesktopLabels.adminOutcome(a.outcome()), "Lý do", auditReason(a))
+                + field("Máy trạm", a.endpointName());
         if (endpointId != null) details += lines("ID máy trạm", endpointId);
-        details += lines("USB", DesktopLabels.singleLineAuditName(a.deviceName()));
+        details += field("USB", a.deviceName());
         if (a.deviceHash() != null && !a.deviceHash().isBlank()) details += lines("HASH", a.deviceHash());
         String targetId = a.targetId();
         if (targetId != null && !targetId.isBlank() && !"—".equals(targetId)
@@ -541,16 +578,8 @@ final class DesktopController implements AutoCloseable {
         String enforcement = a.enforcementOutcome() == null ? "" : lines("Bằng chứng Revoke gần nhất đã lưu",
                 DesktopLabels.enforcement(a.enforcementOutcome()), "Central nhận", time(a.enforcementReceivedAt()),
                 "USB phù hợp", a.enforcementMatched(),
-                "Đã xác minh", a.enforcementVerified(), "Lỗi", a.enforcementFailure());
-        var dialog = detailDialog("Nhật ký quản trị", details + policy + enforcement);
-        var checkRevoke = new ButtonType("Trạng thái thực thi Revoke", ButtonBar.ButtonData.OTHER);
-        if ("POLICY_REVOKE".equals(a.action()) && a.endpointId() != null && a.deviceHash() != null) {
-            dialog.getDialogPane().getButtonTypes().addFirst(checkRevoke);
-        }
-        if (dialog.showAndWait().orElse(ButtonType.CLOSE) == checkRevoke) {
-            run(() -> client.endpointDetail(a.endpointId()),
-                    fresh -> endpointDetail(fresh, a.deviceHash(), a.policyVersion()), true);
-        }
+                "Đã xác minh", a.enforcementVerified()) + field("Lỗi", a.enforcementFailure());
+        return details + policy + enforcement;
     }
 
     private static String auditReason(Audit audit) {
@@ -600,7 +629,8 @@ final class DesktopController implements AutoCloseable {
         scopeSummary.setText(summary);
         scopeSummary.setTooltip(DesktopTable.tooltip(summary));
         scopeActions.getChildren().clear();
-        scopeAction("Thông tin máy trạm", () -> detail(workstation.hostname(), endpointSummary(workstation)));
+        scopeAction("Thông tin máy trạm", () -> detail(text(displayName(workstation.hostname())),
+                endpointSummary(workstation, health(workstation))));
         scopeAction("USB đã thấy", () -> showView(View.DEVICES, null));
         scopeAction("Quyền cho phép", () -> showView(View.WHITELIST, null));
         scopeAction("Sự kiện USB", () -> showView(View.EVENTS, null));
@@ -629,10 +659,11 @@ final class DesktopController implements AutoCloseable {
         return DesktopLabels.usbModel(vendor, product);
     }
 
-    private String endpointSummary(Endpoint e) {
-        return lines("Tên máy", e.hostname(), "ID máy trạm", e.endpointId(), "Hệ điều hành", e.operatingSystem(),
-                "Địa chỉ", e.ipAddress(), "Người dùng Ubuntu", e.currentUser(), "Kết nối", status(e.status()),
-                "Liên lạc cuối", time(e.lastSeen()), "USBGuard", health(e), "Kiểm tra cuối", time(e.usbGuardCheckedAt()),
+    static String endpointSummary(Endpoint e, String health) {
+        return field("Tên máy", e.hostname()) + lines("ID máy trạm", e.endpointId())
+                + field("Hệ điều hành", e.operatingSystem()) + lines("Địa chỉ", e.ipAddress())
+                + field("Người dùng Ubuntu", e.currentUser()) + lines("Kết nối", status(e.status()),
+                "Liên lạc cuối", time(e.lastSeen()), "USBGuard", health, "Kiểm tra cuối", time(e.usbGuardCheckedAt()),
                 "Policy mong muốn", e.policyVersion(), "Policy Agent đã ACK", e.appliedPolicyVersion());
     }
 
@@ -642,7 +673,7 @@ final class DesktopController implements AutoCloseable {
                 .filter(result -> Objects.equals(revision, result.revokeRevision())).toList());
         String content = lines("ID máy trạm", e.endpointId(), "Policy mong muốn", e.policyVersion(),
                 "Policy Agent đã ACK", e.appliedPolicyVersion()) + "\n" + enforcementText(sameRevoke, hash, Instant.now());
-        detail("Kết quả Revoke · " + text(e.hostname()), content);
+        detail("Kết quả Revoke · " + text(displayName(e.hostname())), content);
     }
 
     static String enforcementText(EndpointDetail snapshot, String hash, Instant now) {
@@ -652,19 +683,27 @@ final class DesktopController implements AutoCloseable {
         if (results.isEmpty()) content.append("Chưa có yêu cầu Revoke đang hiệu lực.\n");
         for (var result : results) {
             content.append(lines("HASH", result.hash(), "Revision Revoke", result.revokeRevision()));
-            if (result.validUntil() != null && !Instant.parse(result.validUntil()).isAfter(now)) {
-                content.append(lines("Kết quả", "Bằng chứng đã hết hạn", "Hết hạn lúc", time(result.validUntil()))).append('\n');
+            Instant expiry = DesktopLabels.parseTime(result.validUntil());
+            if (result.validUntil() != null && (expiry == null || !expiry.isAfter(now))) {
+                content.append(lines("Kết quả", "Bằng chứng đã hết hạn", "Hết hạn lúc", DesktopLabels.expiryTime(expiry))).append('\n');
                 continue;
             }
             content.append(lines("Kết quả", DesktopLabels.enforcement(result.status()), "Đã xác minh", result.verified(),
                     "USB phù hợp", result.matched(),
-                    "Central nhận", time(result.receivedAt()), "Bằng chứng có hiệu lực đến", time(result.validUntil()),
-                    "Lỗi", result.failure())).append('\n');
+                    "Central nhận", time(result.receivedAt()), "Bằng chứng có hiệu lực đến", time(result.validUntil())))
+                    .append(field("Lỗi", result.failure())).append('\n');
         }
         return content.toString();
     }
 
     private void eventDetail(Event e) {
+        var dialog = detailDialog("Sự kiện USB", eventDetailText(e));
+        var endpointLink = new ButtonType("Mở máy trạm", ButtonBar.ButtonData.OTHER);
+        if (e.endpointId() != null) dialog.getDialogPane().getButtonTypes().addFirst(endpointLink);
+        if (dialog.showAndWait().orElse(ButtonType.CLOSE) == endpointLink) openScope(e.endpointId());
+    }
+
+    static String eventDetailText(Event e) {
         var d = e.device();
         String reason = "CONNECTED".equals(e.eventType()) && "USB_POLICY_BLOCKED".equals(e.decisionReason())
                 ? lines("Lý do", "Agent ghi nhận quyết định chặn USB trong sự kiện này.") : "";
@@ -677,23 +716,20 @@ final class DesktopController implements AutoCloseable {
                 : lines("Thời điểm", time(e.occurredAt()), "Central nhận", time(e.receivedAt()));
         String workstationUser = DesktopLabels.eventUser(e);
         String attribution = revoke
-                ? lines("Người dùng máy trạm trong chu kỳ áp dụng", workstationUser,
-                        "Admin yêu cầu", e.revokeRequestedBy(), "Nguồn xác nhận",
+                ? field("Người dùng máy trạm trong chu kỳ áp dụng", workstationUser)
+                        + lines("Admin yêu cầu", e.revokeRequestedBy(), "Nguồn xác nhận",
                         revokeAck ? "Agent đã áp dụng quy tắc Revoke. Xem trạng thái chặn trong Nhật ký quản trị."
                                 : "Agent đã xác minh chặn USB.")
-                : allowAck ? lines("Người dùng máy trạm trong chu kỳ áp dụng", workstationUser,
-                        "Nguồn xác nhận", "Agent đã áp dụng quy tắc Allow.")
-                : lines("Người dùng", workstationUser, "UID", e.linuxUid(),
-                        "Phiên", e.sessionId(), "Loại phiên", e.sessionType(), "Seat", e.seat());
-        String content = lines("Máy trạm", e.hostname(), "ID máy trạm", e.endpointId(),
-                "USB", d == null ? null : d.name(), "HASH", d == null ? null : d.hash(),
+                : allowAck ? field("Người dùng máy trạm trong chu kỳ áp dụng", workstationUser)
+                        + lines("Nguồn xác nhận", "Agent đã áp dụng quy tắc Allow.")
+                : field("Người dùng", workstationUser) + lines("UID", e.linuxUid(), "Phiên", e.sessionId())
+                        + field("Loại phiên", e.sessionType()) + field("Seat", e.seat());
+        String content = field("Máy trạm", e.hostname()) + lines("ID máy trạm", e.endpointId())
+                + field("USB", d == null ? null : d.name()) + lines("HASH", d == null ? null : d.hash(),
                 "Sự kiện", DesktopLabels.eventType(e), "Mã sự kiện", e.eventType(), application ? "Kết quả áp dụng" : "Quyết định", DesktopLabels.eventResult(e))
                 + timestamps + attribution + reason;
         if (application && !allowAck && !revokeAck) content += lines("Trạng thái USB ghi nhận", status(e.decision()));
-        var dialog = detailDialog("Sự kiện USB", content);
-        var endpointLink = new ButtonType("Mở máy trạm", ButtonBar.ButtonData.OTHER);
-        if (e.endpointId() != null) dialog.getDialogPane().getButtonTypes().addFirst(endpointLink);
-        if (dialog.showAndWait().orElse(ButtonType.CLOSE) == endpointLink) openScope(e.endpointId());
+        return content;
     }
 
     private void allowDevice(Device value) {
@@ -744,13 +780,13 @@ final class DesktopController implements AutoCloseable {
     }
 
     static String deviceIdentity(Device device) {
-        return lines("USB", device.name(), "ID máy trạm", device.endpointId(),
-                "USB ID", device.usbDeviceId(), "HASH", device.hash()).stripTrailing();
+        return (field("USB", device.name()) + lines("ID máy trạm", device.endpointId(),
+                "USB ID", device.usbDeviceId(), "HASH", device.hash())).stripTrailing();
     }
 
     static String ruleIdentity(Rule rule) {
-        return lines("USB", rule.name(), "ID máy trạm", rule.endpointId(),
-                "Rule ID", rule.id(), "HASH", rule.fingerprintValue()).stripTrailing();
+        return (field("USB", rule.name()) + lines("ID máy trạm", rule.endpointId(),
+                "Rule ID", rule.id(), "HASH", rule.fingerprintValue())).stripTrailing();
     }
 
     private void revokeCredential(Endpoint value) {
@@ -965,16 +1001,7 @@ final class DesktopController implements AutoCloseable {
         }
         return !e.usbGuardStale() && "HEALTHY".equals(e.usbGuardStatus()) ? "Hoạt động" : "Không khả dụng";
     }
-    private static List<String> cells(Object... values) { return Arrays.stream(values).map(DesktopController::text).toList(); }
-    private static String text(Object value) { return value == null || value.toString().isBlank() ? "—" : value.toString(); }
-
-    private static String lines(Object... pairs) {
-        var result = new StringBuilder();
-        for (int i = 0; i < pairs.length; i += 2) {
-            result.append(pairs[i]).append(": ").append(text(pairs[i + 1])).append('\n');
-        }
-        return result.toString();
-    }
+    private static List<String> cells(Object... values) { return Arrays.stream(values).map(DesktopLabels::text).toList(); }
 
     private static void show(Node node, boolean visible) {
         node.setVisible(visible);

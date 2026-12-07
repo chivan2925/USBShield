@@ -33,6 +33,10 @@ Mỗi lượt gửi bù xử lý tối đa 200 sự kiện và gửi tối đa 1
 
 Central duy trì `usb_device_states` theo workspace, endpoint và định danh USB. Khi nhận sự kiện hợp lệ, Central ghi sự kiện và cập nhật quan sát mới nhất trong cùng giao dịch, theo thời điểm sự kiện rồi đến thứ tự ingest. Trang thiết bị và số đếm trạng thái trên tổng quan đọc projection. Tên máy tiếp tục lấy từ sự kiện hoặc hostname hiện tại của endpoint.
 
+Job retention hằng ngày xóa sự kiện USB nhận quá 30 ngày hoặc vượt 200.000 bản ghi mỗi workspace, theo thứ tự `(received_at, ingest_order)`. Lần nhận mới nhất của mỗi USB có HASH trên mỗi máy luôn được giữ để Central còn bằng chứng đã từng thấy USB khi xét Allow. Những dòng được giữ vẫn tính vào giới hạn và có thể vượt giới hạn nếu workspace chỉ còn các dòng này.
+
+Mỗi lô xóa đồng thời các dòng `event:` tương ứng trong `usb_device_states`. Projection giữ các dòng `hash:` và `serial:` kể cả khi sự kiện gốc bị xóa. Trên **Tổng quan**, số đếm USB giảm theo các dòng `event:` bị xóa. **Sự kiện đã lưu** giảm theo các sự kiện thuộc danh sách Admin bị xóa.
+
 ![Admin cập nhật policy, Agent reconcile rules, gửi ACK và báo kết quả Revoke riêng](../diagrams/policy-sync.svg)
 
 Mỗi Allow/Revoke thực sự đổi quyền ghi actor, endpoint, HASH, revision và lý do vào `admin_audit` cùng giao dịch cập nhật policy. Central ghi kết quả từ chối vào audit ở các luồng Admin hỗ trợ. ACK và biên nhận Revoke thuộc phía Agent. Desktop hiện **Đã cắm · Bị chặn** từ quyết định USBGuard đã ghi. Sự kiện rút giữ dữ liệu gốc ở API và hiện `—` ở cột quyết định trong Desktop.

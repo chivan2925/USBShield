@@ -3,6 +3,8 @@ set -euo pipefail
 export LC_ALL=C
 
 repo=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+source "$repo/packaging/tests/agent-service-hardening.sh"
+check_agent_hardening "$repo/packaging/systemd/usbshield-agent.service"
 units=$(mktemp -d)
 trap 'rm -rf -- "$units"' EXIT
 
@@ -25,7 +27,7 @@ add_want() {
 }
 
 verify() {
-    SYSTEMD_UNIT_PATH="$units:" systemd-analyze verify --man=no default.target
+    SYSTEMD_UNIT_PATH="$units:" systemd-analyze verify --man=no default.target "$@"
 }
 
 cycle='ordering cycle|deleted to break'
@@ -56,7 +58,7 @@ case "$socket_target" in
 esac
 
 verify_status=0
-output=$(verify 2>&1) || verify_status=$?
+output=$(verify usbshield-agent.service 2>&1) || verify_status=$?
 if grep -Eiq "$cycle" <<< "$output"; then
     printf 'Packaged units have an ordering cycle.\n%s\n' "$output" >&2
     exit 1

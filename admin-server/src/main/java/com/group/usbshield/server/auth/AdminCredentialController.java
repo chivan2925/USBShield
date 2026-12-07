@@ -32,6 +32,7 @@ public class AdminCredentialController {
     }
 
     @PostMapping(path = "/credentials", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @AuditedAdminAction("ADMIN_CREDENTIAL_CHANGED")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void change(@AuthenticationPrincipal AdminIdentity identity,
                        @SessionAttribute(name = AdminSessionVersionFilter.SESSION_VERSION, required = false) Long version,

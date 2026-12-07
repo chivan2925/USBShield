@@ -3,8 +3,11 @@ package com.group.usbshield.server.auth;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataAccessException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.web.context.request.RequestAttributes;
+import org.springframework.web.context.request.RequestContextHolder;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.function.Supplier;
@@ -13,6 +16,7 @@ import java.util.function.Supplier;
 @RequiredArgsConstructor
 @Slf4j
 public class WorkspaceAudit {
+    private static final String REJECTION_RECORDED = WorkspaceAudit.class.getName() + ".rejectionRecorded";
     private final JdbcTemplate jdbc;
 
     public enum PolicyAction { POLICY_ALLOW, POLICY_REVOKE }
@@ -50,6 +54,9 @@ public class WorkspaceAudit {
             int status = rejection.getStatusCode().value();
             if (status >= 400 && status < 500 && status != 401 && status != 403) recordRejection(admin, action);
             throw rejection;
+        } catch (DataIntegrityViolationException conflict) {
+            recordRejection(admin, action);
+            throw conflict;
         }
     }
 
@@ -58,12 +65,17 @@ public class WorkspaceAudit {
     }
 
     public void recordRejection(AdminIdentity admin, String action) {
+        RequestAttributes request = RequestContextHolder.getRequestAttributes();
+        if (request != null && request.getAttribute(REJECTION_RECORDED, RequestAttributes.SCOPE_REQUEST) != null) {
+            return;
+        }
         // Capture the authenticated actor and operation, never unchecked target IDs or submitted secrets.
         try {
             jdbc.update("""
                 INSERT INTO admin_audit (workspace_id, actor_admin_id, actor_username, action, target_id, occurred_at, outcome)
                 VALUES (?, ?, ?, ?, '—', statement_timestamp(), 'FAILED')
                 """, admin.workspaceId(), admin.adminUserId(), admin.username(), action);
+            if (request != null) request.setAttribute(REJECTION_RECORDED, true, RequestAttributes.SCOPE_REQUEST);
         } catch (DataAccessException failure) {
             log.warn("Could not persist rejected admin action of type {}", action);
         }

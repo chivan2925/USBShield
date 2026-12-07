@@ -6,6 +6,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -13,6 +14,75 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.*;
 
 class DemoBackendTest {
+    @Test void demoFilterSemanticsMatchTheAdminPages() throws Exception {
+        var now = Instant.parse("2026-12-06T12:00:00Z");
+        var oneSecond = new CentralData.DateRange(now, now.plusSeconds(1));
+        var previousSecond = new CentralData.DateRange(now.minusSeconds(1), now);
+        var all = CentralData.DateRange.ALL;
+        var ruleTime = now.minusSeconds(6300);
+        try (var demo = new DemoBackend(Clock.fixed(now, ZoneOffset.UTC))) {
+            demo.login("demo-admin", DemoBackend.PASSWORD);
+            for (String search : List.of(" BUNTU-A-1 ", "demo-a-1", "192.0.2.20")) {
+                assertEquals(1, demo.endpoints(0, search, "online").totalElements(), search);
+            }
+            assertEquals(5, demo.endpoints(0, "24.04", "").totalElements());
+            assertEquals(1, demo.endpoints(0, "", "", oneSecond).totalElements());
+            assertEquals(0, demo.endpoints(0, "", "", previousSecond).totalElements());
+
+            record Case(String filter, long matches) {}
+            org.junit.jupiter.api.Assertions.assertAll(
+                    () -> {
+                        for (var example : List.of(new Case("0951 1665", 20), new Case("DEMO-A-1", 4),
+                                new Case("USB MẪU 1", 11), new Case("fixture-A-usb-20", 1), new Case("%", 0))) {
+                            assertEquals(example.matches(), demo.devices(0, example.filter(), "", "").totalElements(), example.filter());
+                        }
+                        assertEquals(0, demo.devices(0, "", "ep-demo-a-1", "").totalElements());
+                        assertEquals(1, demo.devices(0, "", "EP-DEMO-A-1", "allowed", 1L, oneSecond).totalElements());
+                        assertEquals(0, demo.devices(0, "", "", "", null, previousSecond).totalElements());
+                    },
+                    () -> {
+                        for (String search : List.of("TURE-A-USB-1", "A-DEMO-1", "USB MẪU 1")) {
+                            assertEquals(1, demo.whitelist(0, search, "EP-DEMO-A-1").totalElements(), search);
+                        }
+                        assertEquals(2, demo.whitelist(0, "untu-a-1", "").totalElements());
+                        assertEquals(0, demo.whitelist(0, "", "ep-demo-a-1").totalElements());
+                        assertEquals(0, demo.whitelist(0, "", "EP-DEMO-A-1", "FIXTURE-A-USB-1").totalElements());
+                        assertEquals(1, demo.whitelist(0, "", "EP-DEMO-A-1", "fixture-A-usb-1",
+                                new CentralData.DateRange(ruleTime, ruleTime.plusSeconds(1))).totalElements());
+                        assertEquals(0, demo.whitelist(0, "", "", "",
+                                new CentralData.DateRange(ruleTime.minusSeconds(1), ruleTime)).totalElements());
+                    },
+                    () -> {
+                        for (var example : List.of(
+                                Map.entry(Map.of("endpointId", "ep-demo-a-1"), 0L),
+                                Map.entry(Map.of("endpoint", "BUNTU-A-1"), 16L),
+                                Map.entry(Map.of("linuxUsername", "lab-use"), 0L),
+                                Map.entry(Map.of("username", "AB-USE"), 80L),
+                                Map.entry(Map.of("device", "01"), 4L),
+                                Map.entry(Map.of("device", "1"), 44L),
+                                Map.entry(Map.of("q", "01"), 4L),
+                                Map.entry(Map.of("q", "ĐÃ RÚT"), 22L),
+                                Map.entry(Map.of("deviceId", "1"), 4L),
+                                Map.entry(Map.of("outcome", "SUCCEEDED", "eventType", "POLICY_ALLOW_APPLIED"), 8L),
+                                Map.entry(Map.of("decision", "DETECTED"), 0L),
+                                Map.entry(Map.of("from", now.toString(), "to", now.toString()), 1L))) {
+                            assertEquals(example.getValue(), demo.events(0, example.getKey()).totalElements(), example.getKey().toString());
+                        }
+                    });
+        }
+    }
+
+    @Test void searchesTheVisiblePolicyEventCodes() throws Exception {
+        try (var demo = new DemoBackend()) {
+            demo.login("demo-admin", DemoBackend.PASSWORD);
+            assertAll(
+                    () -> assertEquals(8, demo.events(0, Map.of("q", "POLICY_ALLOW_APPLIED")).totalElements()),
+                    () -> assertEquals(8, demo.events(0, Map.of("q", "POLICY_REVOKE_APPLIED")).totalElements()),
+                    () -> assertEquals(0, demo.events(0, Map.of("q", "POLICY_APPLIED")).totalElements()),
+                    () -> assertEquals(0, demo.events(0, Map.of("eventType", "POLICY_APPLIED")).totalElements()));
+        }
+    }
+
     @Test void demoRejectsAnEmptyOrUnchangedReplacementAndKeepsTheSession() throws Exception {
         try (var demo = new DemoBackend()) {
             demo.login("demo-admin", DemoBackend.PASSWORD);

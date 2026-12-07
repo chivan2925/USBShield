@@ -161,7 +161,8 @@ final class DemoBackend implements DesktopBackend {
     }
 
     @Override public Page<Endpoint> endpoints(int page, String search, String status, DateRange dates) throws DesktopBackend.RequestFailure {
-        return page(page, signedIn().endpoints.values().stream().filter(e -> equal(status, e.status()))
+        return page(page, signedIn().endpoints.values().stream()
+                .filter(e -> equal(status, e.status().toLowerCase(Locale.ROOT)))
                 .filter(e -> within(e.lastSeen(), dates))
                 .filter(e -> matches(search, e.hostname(), e.endpointId(), e.ipAddress(),
                         e.operatingSystem(), e.currentUser())).toList());
@@ -190,8 +191,8 @@ final class DemoBackend implements DesktopBackend {
                 .filter(d -> equal(endpoint, d.endpointId()) && equal(status, d.status()))
                 .filter(d -> deviceId == null || deviceId.equals(d.usbDeviceId()))
                 .filter(d -> within(d.detectedAt(), dates))
-                .filter(d -> matches(search, d.name(), d.hash(), d.serialNumber(), usbModel(d.vendorId(), d.productId()),
-                        d.endpointName(), d.endpointId()))
+                .filter(d -> matches(search, searchableColumns(d.name(), d.vendorId(), d.productId(),
+                        modelKey(d.vendorId(), d.productId()), d.serialNumber(), d.endpointId(), d.endpointName(), d.hash())))
                 .sorted(Comparator.comparing((Device d) -> Instant.parse(d.detectedAt())).reversed()).toList());
     }
 
@@ -201,8 +202,8 @@ final class DemoBackend implements DesktopBackend {
         return page(page, account.rules.stream().filter(r -> equal(endpoint, r.endpointId()))
                 .filter(r -> hash.isEmpty() || hash.equals(r.fingerprintValue()))
                 .filter(r -> within(r.createdAt(), dates))
-                .filter(r -> matches(search, r.name(), r.endpointId(), r.endpointName(),
-                        r.serial(), usbModel(r.vendorId(), r.productId())))
+                .filter(r -> matches(search, searchableColumns(r.name(), r.endpointId(), r.endpointName(),
+                        r.fingerprintValue(), r.vendorId(), r.productId(), modelKey(r.vendorId(), r.productId()), r.serial())))
                 .sorted(Comparator.comparing((Rule r) -> Instant.parse(r.createdAt())).reversed()).toList());
     }
 
@@ -210,11 +211,11 @@ final class DemoBackend implements DesktopBackend {
         return page(page, signedIn().events.stream()
                 .filter(e -> equal(get(filters, "endpointId"), e.endpointId()))
                 .filter(e -> matches(get(filters, "endpoint"), e.endpointId(), e.hostname()))
-                .filter(e -> equal(get(filters, "deviceId"), e.usbDeviceId().toString()))
-                .filter(e -> matches(get(filters, "device"), e.device().name(), e.usbDeviceId().toString()))
+                .filter(e -> get(filters, "deviceId").isEmpty() || matchesDeviceId(get(filters, "deviceId"), e))
+                .filter(e -> matchesEventDevice(get(filters, "device"), e))
+                .filter(e -> equal(get(filters, "linuxUsername"), e.linuxUsername()))
                 .filter(e -> matches(get(filters, "username"), e.linuxUsername()))
-                .filter(e -> matches(get(filters, "q"), e.endpointId(), e.hostname(), e.linuxUsername(),
-                        e.device().name(), eventType(e), e.eventType()))
+                .filter(e -> matchesEventSearch(get(filters, "q"), e))
                 .filter(e -> matchesEventType(get(filters, "eventType"), e))
                 .filter(e -> matchesEventResult(get(filters, "outcome"), e) && equal(get(filters, "decision"), e.decision()))
                 .filter(e -> within(e.occurredAt(), instant(filters, "from"), instant(filters, "to"), true))
@@ -380,7 +381,7 @@ final class DemoBackend implements DesktopBackend {
 
     private static DesktopBackend.RequestFailure reject(int status) { return new DesktopBackend.RequestFailure(status); }
     private static <T> long count(List<T> values, Predicate<T> predicate) { return values.stream().filter(predicate).count(); }
-    private static String get(Map<String, String> filters, String name) { return filters.getOrDefault(name, "").strip(); }
+    private static String get(Map<String, String> filters, String name) { return filters.getOrDefault(name, ""); }
     private static Instant instant(Map<String, String> filters, String name) {
         String value = get(filters, name);
         return value.isEmpty() ? null : Instant.parse(value);
@@ -394,12 +395,53 @@ final class DemoBackend implements DesktopBackend {
         if (dates.from() == null && dates.before() == null) return true;
         return timestamp != null && within(timestamp, dates.from(), dates.before(), false);
     }
-    private static boolean equal(String filter, String value) { return filter.isBlank() || filter.equalsIgnoreCase(value); }
+    private static boolean equal(String filter, String value) { return filter.isEmpty() || filter.equals(value); }
+
+    private static String searchableColumns(String... values) {
+        var columns = new StringJoiner(" ");
+        for (String value : values) columns.add(Objects.toString(value, ""));
+        return columns.toString();
+    }
+
+    private static String modelKey(String vendor, String product) {
+        return Objects.toString(vendor, "") + ":" + Objects.toString(product, "");
+    }
+
+    private static boolean matchesDeviceId(String filter, Event event) {
+        try {
+            long id = Long.parseLong(filter.strip());
+            return id > 0 && Long.valueOf(id).equals(event.usbDeviceId());
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
+    }
+
+    private static boolean matchesEventDevice(String filter, Event event) {
+        return matches(filter, event.device() == null ? null : event.device().name()) || matchesDeviceId(filter, event);
+    }
+
+    private static boolean matchesEventSearch(String filter, Event event) {
+        String user = "UNKNOWN".equals(event.linuxUsername()) ? "Chưa xác định" : event.linuxUsername();
+        String code = visibleEventCode(event);
+        return matches(filter, event.endpointId(), event.hostname(), user, eventType(event), code)
+                || matchesEventDevice(filter, event)
+                || "POLICY_ALLOW_APPLIED".equals(code) && matches(filter, "Áp dụng Policy");
+    }
     private static boolean matchesEventType(String filter, Event event) {
         return switch (filter) {
             case "DEMO_ALLOW" -> event.demoPolicy() != null && event.demoPolicy().action() == ALLOW;
             case "DEMO_REVOKE" -> event.demoPolicy() != null && event.demoPolicy().action() == REVOKE;
-            default -> equal(filter, event.eventType());
+            default -> equal(filter, visibleEventCode(event));
+        };
+    }
+
+    private static String visibleEventCode(Event event) {
+        var policy = event.demoPolicy();
+        if (policy == null) return event.eventType();
+        if (!policy.succeeded()) return null;
+        return switch (policy.action()) {
+            case ALLOW -> "POLICY_ALLOW_APPLIED";
+            case REVOKE -> "POLICY_REVOKE_APPLIED";
         };
     }
 

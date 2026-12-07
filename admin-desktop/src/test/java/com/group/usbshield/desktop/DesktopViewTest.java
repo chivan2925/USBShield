@@ -50,6 +50,47 @@ class DesktopViewTest {
 
     @AfterAll static void stopToolkit() { Platform.exit(); }
 
+    @Test void opensAuditDetailsWithAVisibleWarningForAReportedHostname() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/audit", exchange -> LocalHttpsFixture.respond(exchange, 200, """
+                    {"content":[{"actorUsername":"fixture-admin","action":"POLICY_ALLOW","targetId":"12",
+                      "endpointId":"EP-TEST","endpointName":"Máy\u202e thử","deviceHash":"full-hash","outcome":"SUCCEEDED"}],
+                      "page":0,"size":15,"totalElements":1}
+                    """));
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                button(view, "Nhật ký quản trị").fire();
+                return window;
+            });
+            try {
+                await(() -> !view.lookup("#workspace").isDisabled());
+                Platform.runLater(() -> openFirstRow(view));
+                await(() -> activeDialog(stage) != null);
+                String details = fx(() -> {
+                    var pane = (javafx.scene.control.DialogPane) activeDialog(stage).getScene().getRoot();
+                    return ((javafx.scene.control.TextArea) pane.getContent()).getText();
+                });
+                assertTrue(details.contains("Máy trạm: Máy thử\n"
+                        + "Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay (Máy trạm)\nID máy trạm: EP-TEST"));
+                assertTrue(details.contains("HASH: full-hash"));
+            } finally {
+                fx(() -> {
+                    var dialog = activeDialog(stage);
+                    if (dialog != null) dialog.hide();
+                    stage.close();
+                    return null;
+                });
+            }
+        }
+    }
+
     @Test void accountCreationConfirmsPasswordBeforeCallingTheWindowsAdapter() throws Exception {
         var calls = new CopyOnWriteArrayList<java.util.List<String>>();
         var stage = fx(Stage::new);

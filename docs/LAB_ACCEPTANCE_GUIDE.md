@@ -45,7 +45,7 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 | E08–E10 | Bấm Allow rồi Revoke nhanh trên hai USB hoặc hai máy. Khởi động lại Agent (`sudo systemctl restart usbshield-agent`) ngay sau khi bấm | Không mất thay đổi, revision tăng đúng, ACK không báo sai. Phần trùng lặp, snapshot sai và crash do CI kiểm |
 | E11, E12 | Chạy ACL verifier ở mục dưới. Từ Ubuntu, chạy `curl --cacert /etc/usbshield-agent/usbshield-ca.pem https://<IP-Central>/` | Admin route bị từ chối từ LAN. Kết nối dùng IP thay cho tên `usbshield.lab` thất bại do SAN, không có fallback HTTP |
 | E13 | Allow, đợi ACK, rút rồi cắm lại USB hai lần | **Sự kiện USB** chỉ có một dòng **Áp dụng Allow** cho lần cấp quyền đó |
-| E14 | Đăng xuất, đăng nhập user Linux khác rồi cắm USB. Mở một dòng Allow/Revoke trong **Nhật ký quản trị**. Đổi tên máy và [đăng ký lại vào cùng slot](DEVELOPER_GUIDE.md#bảo-trì-và-chẩn-đoán), rồi tải lại nhật ký và mở dòng cũ | Cột **Người dùng** đổi theo phiên mới. Cột **Tài khoản** trong nhật ký giữ tài khoản USBShield đã thao tác. Cột **Máy trạm** và **USB** hiện tên, dòng cũ hiện tên máy mới và chi tiết có ID máy cùng HASH đầy đủ |
+| E14 | Đăng xuất, đăng nhập user Linux khác rồi cắm USB. Mở một dòng Allow/Revoke trong **Nhật ký quản trị**. Đổi tên máy và [đăng ký lại vào cùng slot](DEVELOPER_GUIDE.md#bảo-trì-và-chẩn-đoán), rồi tải lại nhật ký và mở dòng cũ. Gửi Allow với revision cũ theo [bước kiểm audit](#kiểm-audit-allow-bị-từ-chối-e14) | Cột **Người dùng** đổi theo phiên mới. Cột **Tài khoản** trong nhật ký giữ tài khoản USBShield đã thao tác. Cột **Máy trạm** và **USB** hiện tên, dòng cũ hiện tên máy mới và chi tiết có ID máy cùng HASH đầy đủ. Allow bị từ chối có đúng một dòng `FAILED` |
 | E15 | Khi USB đang cắm, chạy `sudo systemctl restart usbguard`, rồi rút và cắm lại | Sự kiện vẫn được ghi. Khi thiếu bằng chứng, quyết định hiện **Chưa xác định** |
 | E16 | Trong lúc mất LAN, cắm và rút USB vài lần rồi nối lại | Mỗi sự kiện xuất hiện đúng một lần, đúng workspace |
 | E17 | Khởi động lại Windows. Rút USB đã Allow, chạy lại `Deploy-USBShieldAgent.ps1` từ Windows với `-ReleaseManifest <đường dẫn usbshield-agent.release.json của gói mới>`. Làm bước gỡ sau cùng, khi mọi ca khác đã xong: trên Ubuntu chạy `sudo apt remove usbshield-agent` | Dịch vụ Windows tự chạy lại. Nâng cấp giữ đăng ký và policy. Gỡ xóa các rule USBShield quản lý. Không có gói mới hơn thì ghi phần nâng cấp `NOT EXECUTED`. Cài đè Windows bị từ chối theo thiết kế: ghi `UNSUPPORTED` |
@@ -53,8 +53,12 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 | E19 | Thu hồi khi đang chép tệp lớn vào USB, với USB nhiều phân vùng, và khi rút USB giữa chừng. Khoảng boot: giữ một USB còn Allow và một USB vừa Revoke đã ACK. Tắt nguồn VM (**Power Off**), bật lại và cắm cả hai USB ngay khi màn hình đăng nhập hiện, trước khi Agent chạy xong | Chặn trực tiếp không cần rút. Có thể mất dữ liệu đang ghi. Thất bại không bao giờ báo thành công. Khi boot, cả hai USB bị chặn ngay từ đầu. Sau khi Agent khôi phục, USB còn Allow dùng được (có thể cần rút và cắm lại), USB đã Revoke vẫn bị chặn |
 | E20 | Bằng user thường: `ls -l /run/usbshield-revoke.sock`, thử `python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/run/usbshield-revoke.sock')"`, thử sửa tệp trong `/etc/usbshield-agent` | Kết nối socket bị từ chối quyền. Không sửa được cấu hình |
 | E21 | Theo dõi tệp trên USB NTFS: chép tệp và thư mục hai chiều bằng GNOME Files và `cp`, đọc, đổi tên, xóa, thu hồi giữa lúc chép, mất LAN, tắt theo dõi | Theo [ADR 0005](adr/0005-usb-file-activity.md). **Mục tiêu, chưa triển khai**: ghi `NOT EXECUTED` cho đến khi slice theo dõi tệp bổ sung bước chi tiết |
-| E22 | Chạy các bước [kiểm tra boot và phục hồi trên Ubuntu](#kiểm-tra-boot-và-phục-hồi-trên-ubuntu-e22) | Cả ba unit tự lên, link enable của socket nằm dưới `usbguard.service.wants` và không có ordering cycle |
+| E22 | Chạy các bước [kiểm tra boot và phục hồi trên Ubuntu](#kiểm-tra-boot-và-phục-hồi-trên-ubuntu-e22) | Cả ba unit tự lên, link enable của socket nằm dưới `usbguard.service.wants` và không có ordering cycle. Heartbeat, Allow/Revoke và phục hồi rule sau khi USBGuard bị kill hoạt động như mô tả |
 | E23 | Chạy các bước [đo độ trễ Admin khi Agent gửi bù](#đo-độ-trễ-admin-khi-agent-gửi-bù-e23) trên Windows Central đã cài với hai Ubuntu guest | Ghi p95 và lỗi theo từng route trong lúc gửi bù. Ghi riêng kết quả job `load` của CI |
+
+### Kiểm audit Allow bị từ chối (E14)
+
+Chuẩn bị hai USB có HASH đã được cùng một máy trạm báo lên và chưa được Allow. Mở hai phiên Desktop trong cùng workspace. Ở phiên A, mở hộp **Cho phép USB** cho USB thứ nhất và giữ nguyên hộp thoại. Ở phiên B, Allow USB thứ hai rồi kiểm revision của máy đó đã tăng. Xác nhận hộp thoại ở phiên A để gửi revision cũ. Desktop báo lỗi xung đột. Tải lại **Nhật ký quản trị** và kiểm có đúng một dòng **Cấp quyền USB · Thất bại** cho lần gửi của phiên A.
 
 ### Kiểm tra boot và phục hồi trên Ubuntu (E22)
 
@@ -67,9 +71,16 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
    ls /etc/systemd/system/*.wants/usbshield-revoke.socket
    ```
 
-   Cả ba unit báo `active`, journal không có dòng ordering cycle liên quan, `After=` có `usbguard.service` và `WantedBy=` có `usbguard.service`. Link enable nằm trong `usbguard.service.wants`.
+   Cả ba unit báo `active`, journal không có dòng ordering cycle liên quan, `After=` có `usbguard.service` và `WantedBy=` có `usbguard.service`. Link enable nằm trong `usbguard.service.wants`. Với gói mới, kiểm Central nhận heartbeat của Agent và làm thử cả Allow lẫn Revoke trên USB thử.
 
-2. Khi ba unit đang `active`, chạy `sudo systemctl kill -s KILL usbguard`. Sau vài giây, lặp lại `systemctl is-active usbguard usbshield-revoke.socket usbshield-agent`. Cả ba unit phải tự về `active`.
+2. Khi ba unit đang `active`, cắm sẵn một USB đã Allow và một USB chưa Allow. Xác nhận USB đã Allow truy cập được và USB chưa Allow bị chặn. Ghi giờ rồi chạy `sudo systemctl kill -s KILL usbguard`. Sau vài giây, kiểm cả ba unit đã tự về `active` bằng `systemctl is-active usbguard usbshield-revoke.socket usbshield-agent`.
+
+   Khi USBGuard khởi động, `usbshield-boot-policy` bỏ các rule `usbshield-managed`. Với `RestartMode=direct`, Agent tiếp tục chạy và thêm lại rule ở lần kiểm policy kế tiếp (60 giây sau lần thành công).
+
+   - Chạy ngay `sudo usbguard list-rules` để kiểm rule `usbshield-managed` đã mất. Nếu lần kiểm của Agent đã chạy và rule xuất hiện lại trước lệnh, dùng `sudo journalctl -u usbshield-agent` để xác nhận có lần reconcile sau thời điểm kill. Trường hợp đó không ghi FAIL vì bỏ lỡ khoảng rule vắng mặt.
+   - Trong vòng 75 giây kể từ lúc kill, chạy lại `sudo usbguard list-rules` và kiểm rule `usbshield-managed` đã trở lại.
+   - Kiểm USB đã Allow dùng lại được trên cùng lần cắm. Nếu phải rút và cắm lại, ghi FAIL kèm ghi chú. USB chưa Allow phải vẫn bị chặn.
+
 3. Trên Ubuntu đã cài bản Agent cũ và áp dụng đúng drop-in `/etc/systemd/system/usbshield-revoke.socket.d/10-boot-order.conf` theo hướng dẫn đi kèm bản cũ, nâng cấp lên gói đang nghiệm thu. Kiểm tra drop-in đã được xóa và link cũ trong `sockets.target.wants` đã được gỡ. Khởi động lại và kiểm lại các lệnh ở bước 1.
 
 ### Đo độ trễ Admin khi Agent gửi bù (E23)

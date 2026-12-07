@@ -25,13 +25,17 @@ Central bỏ khoảng trắng hai đầu lý do Allow/Revoke và trả `400` cho
 
 Khi Central hết thời gian chờ lấy kết nối PostgreSQL, `/api/agent/**` trả `503 Service Unavailable` và `Retry-After: 3`. Agent giữ dữ liệu chờ và dùng thời gian chờ từ header, tối đa 60 giây.
 
-Phân trang và khoảng ngày:
+Phân trang, tìm kiếm và khoảng ngày:
 
 - Các route có `page` và `size` mặc định `page=0`, `size=20`. `size` nhận 1–100. `page` tối đa 100000, riêng `/device-states` không giới hạn `page`. Giá trị ngoài khoảng trả `400`.
+- Trên `/endpoints/page`, `q` tìm chuỗi con không phân biệt hoa thường trong ID máy trạm, hostname, IP, hệ điều hành hoặc người dùng hiện tại. `status` nhận đúng `online` hoặc `offline`.
+- Trên `/device-states` và `/whitelist/page`, `q` tìm chuỗi con không phân biệt hoa thường theo tên USB, HASH, VID, PID, cặp VID:PID, serial, ID và tên máy trạm. `endpointId`, `deviceId` và `hash` là bộ lọc chính xác. `status` trên `/device-states` nhận đúng `allowed`, `blocked`, `detected` hoặc `disconnected`.
 - `/endpoints/page`, `/device-states` và `/whitelist/page` nhận `from` và `before` tùy chọn (ISO-8601), lần lượt lọc lần liên lạc, lần ghi nhận USB gần nhất và thời điểm cấp quyền. `from` gồm mốc đầu, `before` loại mốc cuối.
-- `/events` nhận `from` và `to` theo thời điểm quan sát, gồm cả hai mốc. `from` sau `to` trả `400`.
+- Trên `/events`, `endpointId`, `deviceId`, `linuxUsername`, `decision` và `eventType` so khớp chính xác. `endpoint` tìm chuỗi con theo ID hoặc tên máy trạm, `device` tìm theo chuỗi con của tên USB hoặc khớp chính xác ID dạng số, `username` tìm chuỗi con theo tên Linux. `q` kết hợp tìm máy trạm, USB, tên Linux hiển thị và loại sự kiện (mã hoặc nhãn được hỗ trợ). Tìm chuỗi con không phân biệt hoa thường. `from` và `to` lọc theo thời điểm quan sát, gồm cả hai mốc. `from` sau `to` trả `400`.
 
-Audit trước V9 có `outcome` là `SUCCEEDED`. Central lưu `FAILED` khi từ chối thao tác policy, thao tác slot, vé hoặc credential Agent, hoặc đổi thông tin đăng nhập của Admin đã xác thực. Lỗi `/api/agent/enroll` không ghi audit. Các hàng từ chối dùng đối tượng chung để tránh lưu tài nguyên ngoài workspace và dữ liệu gửi lên chưa xác minh. Lỗi hết phiên và lỗi vận chuyển chưa biết kết quả giao dịch được xử lý ngoài audit hành động.
+Audit trước V9 có `outcome` là `SUCCEEDED`. Central lưu `FAILED` khi từ chối thao tác policy, thao tác slot, vé hoặc credential Agent, hoặc đổi thông tin đăng nhập của Admin đã xác thực. Phạm vi ghi audit gồm lỗi thiếu hoặc sai định dạng body, sai kiểu tham số, không qua kiểm tra hợp lệ và vi phạm ràng buộc dữ liệu. Lỗi `/api/agent/enroll` không ghi audit. Các hàng từ chối dùng đối tượng chung để tránh lưu tài nguyên ngoài workspace và dữ liệu gửi lên chưa xác minh. Lỗi hết phiên và lỗi vận chuyển chưa biết kết quả giao dịch được xử lý ngoài audit hành động.
+
+Central dọn sự kiện USB theo thời điểm nhận, với ngưỡng 30 ngày và 200.000 sự kiện mỗi workspace. Central giữ lần nhận mới nhất của mỗi USB có HASH trên mỗi máy. Sau khi một sự kiện bị xóa, Central nhận bản gửi lại cùng `eventId` như sự kiện mới. Trong vận hành bình thường, hàng chờ gửi của Agent không giữ sự kiện đến 30 ngày.
 
 Agent mới gửi `X-USBShield-Revoke: 1` khi pull. Central trả thêm `revokeContract` bằng `1` và `revokeObligations` là mảng, kể cả khi rỗng. Mỗi phần tử có `id` (UUID), `hash` và `revokeRevision`. Allow lại cùng HASH loại obligation khỏi snapshot. Revoke tiếp theo tạo ID mới. Response dành cho Agent chỉ biết rules giữ nguyên. Sau khi Agent đã lưu snapshot có contract v1, Central cần tiếp tục hỗ trợ contract đó trong mọi lần pull, kể cả khi rollback phiên bản.
 

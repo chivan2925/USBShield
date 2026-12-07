@@ -142,7 +142,7 @@ printf '1\n' > "$store/agent/enabled"
 chown usbshield:usbshield "$store/agent/enabled"
 chmod 0640 "$store/agent/enabled"
 stage 'Format and attach the primary NTFS image'
-truncate -s 96M "$work/fixture.img"
+truncate -s 128M "$work/fixture.img"
 mkfs.ntfs -F -Q "$work/fixture.img" >"$work/mkfs.log" 2>&1
 loop=$(losetup --find --show "$work/fixture.img")
 stage 'Format and attach the zero-serial NTFS image'
@@ -311,8 +311,48 @@ wait_for_home_mark_removal() {
     return 1
 }
 
+stage 'Copy 64 MiB from USB to home with cp'
+cp_source="$mountpoint/fixture-terminal-copy"
+head -c 67108864 /dev/urandom > "$cp_source"
+cp_home="$lab_home/fixture-terminal-copy"
+runuser -u "$lab_user" -- cp -- "$cp_source" "$cp_home"
+same_helper
+
+stage 'Copy 64 MiB from USB to /var/tmp with cp'
+cp_var_tmp=''
+if [[ $(stat -c %d /home) == "$(stat -c %d /var/tmp)" ]]; then
+    install -d -m 0750 -o "$lab_user" -g "$lab_user" "$work/cp-destination"
+    cp_var_tmp="$work/cp-destination/fixture-terminal-copy"
+    runuser -u "$lab_user" -- cp -- "$cp_source" "$cp_var_tmp"
+    same_helper
+else
+    echo 'SKIP cp to /var/tmp: /var/tmp and /home have different st_dev'
+fi
+
 stage 'Wait for home mark removal'
 before=$(wait_for_home_mark_removal)
+stage 'Check the terminal cp records'
+python3 - "$store/queue" "$cp_home" "$cp_var_tmp" <<'PY'
+import json
+import pathlib
+import sys
+
+queue = pathlib.Path(sys.argv[1])
+paths = [path for path in sys.argv[2:] if path]
+copies = [row for segment in queue.glob('*.jsonl')
+          for line in segment.read_bytes().split(b'\n')[:-1] if line
+          for row in (json.loads(line),)
+          if row.get('fileName') == 'fixture-terminal-copy' and row['direction'] == 'USB_TO_HOST'
+          and row['operation'] == 'COPY']
+recorded = [row.get('homePath') for row in copies]
+print(f'fixture: terminal cp homePath={recorded}', flush=True)
+assert sorted(path or '' for path in recorded) == sorted(paths), 'expected one USB_TO_HOST COPY per cp destination'
+print('PASS cp USB to home')
+if sys.argv[3]:
+    print('PASS cp USB to /var/tmp')
+PY
+rm -f -- "$cp_home"
+if [[ -n $cp_var_tmp ]]; then rm -f -- "$cp_var_tmp"; fi
 stage 'Copy an unrelated home file after home mark removal'
 runuser -u "$lab_user" -- cp "$lab_home/fixture-source" "$lab_home/fixture-unrelated"
 home_mark_absent
@@ -321,6 +361,7 @@ after=$(home_count)
 printf 'PASS unrelated large home copy: home events added = %s\n' "$((after - before))"
 
 stage 'Check final USB activity and release of USB descriptors'
+rm -f -- "$cp_source"
 runuser -u "$lab_user" -- mkdir "$mountpoint/fixture-detach"
 python3 - "$store/queue" "$helper_pid" "$mountpoint" <<'PY'
 import json

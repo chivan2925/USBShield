@@ -29,7 +29,7 @@ std::string parentOf(const std::string& path) {
 }
 
 bool hiddenDirectory(const std::string& path) {
-    for (auto i = path.find('/', 6); i != std::string::npos; i = path.find('/', i + 1)) {
+    for (auto i = path.find('/', 1); i != std::string::npos; i = path.find('/', i + 1)) {
         if (i + 1 < path.size() && path[i + 1] == '.' && path.find('/', i + 1) != std::string::npos) return true;
     }
     return false;
@@ -69,8 +69,10 @@ bool enabledFlag(std::optional<bool> current, std::optional<bool> saved) {
     return current.value_or(saved.value_or(false));
 }
 
-bool inUserHome(const Process& process, const std::string& path) {
+bool inUserArea(const Process& process, const std::string& path) {
     if (process.uid.value_or(0) < 1000 || process.username.empty()) return false;
+    if (path.compare(0, 5, "/tmp/") == 0) return path.size() > 5;
+    if (path.compare(0, 9, "/var/tmp/") == 0) return path.size() > 9;
     const auto prefix = "/home/" + process.username + "/";
     return path.size() > prefix.size() && path.compare(0, prefix.size(), prefix) == 0;
 }
@@ -245,7 +247,7 @@ void Core::observeRead(const ActivityKey& key, Record record, Seconds now) {
 }
 
 void Core::observeHome(const ActivityKey& key, const Event& event, const Process& actor) {
-    if (!inUserHome(actor, event.path) || hiddenDirectory(event.path)) return;
+    if (!inUserArea(actor, event.path) || hiddenDirectory(event.path)) return;
     auto match = reads_.end();
     for (auto read = reads_.lower_bound({key.first, {}}); read != reads_.end() && read->first.first == key.first; ++read) {
         if (event.now > read->second.until) continue;
@@ -281,7 +283,7 @@ std::optional<Core::GroupKey> Core::assignGroup(const ProcessKey& process, const
     while (nameOf(usb) == nameOf(home)) {
         auto usbParent = parentOf(usb);
         auto homeParent = parentOf(home);
-        if (usbParent.empty() || !inUserHome(record.actor, homeParent)) break;
+        if (usbParent.empty() || !inUserArea(record.actor, homeParent)) break;
         usb = std::move(usbParent);
         home = std::move(homeParent);
     }
@@ -320,7 +322,7 @@ void Core::observeWrite(const ActivityKey& key, const Event& event, const Proces
         record.state = "ACTIVE";
         record.transferId = id_();
         record.evidence = "UNKNOWN";
-        if (event.source && inUserHome(actor, event.source->path)) {
+        if (event.source && inUserArea(actor, event.source->path)) {
             record.homePath = event.source->path;
             record.sourceSize = event.source->size;
             record.evidence = "INFERRED";
@@ -521,6 +523,18 @@ std::optional<Process> Core::homeProcess(int pid, std::uint64_t start, Seconds n
     if (found == processes_.end() || (now - found->second.lastUsb > copyWindow && !tracksRead(process)) ||
         found->second.actor.uid.value_or(0) < 1000 || found->second.actor.username.empty()) return {};
     return found->second.actor;
+}
+
+std::optional<Process> Core::exitedProcess(int pid, Seconds now) const {
+    if (pid <= 0) return {};
+    const auto newest = std::find_if(recent_.begin(), recent_.end(), [pid](const ProcessKey& key) {
+        return std::get<0>(key) == pid && std::get<1>(key);
+    });
+    if (newest == recent_.end()) return {};
+    const auto start = std::get<2>(*newest);
+    auto actor = homeProcess(pid, start, now);
+    if (!actor || !gone_(pid, start)) return {};
+    return actor;
 }
 
 void Core::markVolumeAmbiguous(const std::string& volume) {

@@ -62,15 +62,16 @@ Dùng USB thử và tệp tổng hợp. Mở **Hoạt động tệp** trong work
 
 1. Allow và mount USB NTFS. `systemctl is-active usbshield-file-monitor` trả `active`. `findmnt -no FSTYPE --target <đường-dẫn-mount>` trả `ntfs3`.
 2. Dùng GNOME Files chép một tệp và một thư mục có ba tệp từ máy sang USB. Desktop hiện **Chép Máy → USB · Đã xong** và dòng thư mục. Mở chi tiết kiểm đủ ba tệp con. Helper tạo dòng thư mục từ hai tệp trở lên.
-3. Chép một tệp từ USB về home. Desktop hiện **Chép USB → Máy · Đã xong**.
-4. Mở, đổi tên rồi xóa một tệp trên USB. Desktop hiện **Đọc trên USB**, **Đổi tên/di chuyển** và **Xóa**.
-5. Rút USB giữa lúc đang chép tệp lớn vào USB. Desktop hiện **Bị gián đoạn · Đã rút USB**.
-6. Lặp lại với tệp thử khác, chọn **Thu hồi quyền** khi đang chép. Desktop hiện **Bị gián đoạn · Thu hồi quyền**. Allow lại trước bước tiếp theo.
-7. Chọn **Tắt theo dõi tệp** trong chi tiết máy trạm, chờ Agent báo cờ tương ứng rồi chép tệp mới. Kiểm không có dòng mới. Bật lại, chờ trạng thái Agent và chép tệp khác. Kiểm có dòng mới.
-8. Ngắt LAN, chép một tệp rồi nối lại LAN. Kiểm dòng đó xuất hiện đúng một lần.
-9. Dùng GNOME Files chép một tệp ít nhất 1 GB từ máy sang USB. Kiểm **Đang chép** hiện phần trăm tăng dần, rồi cùng dòng đổi sang **Đã xong**.
-10. Lặp lại từ USB về home. Kiểm thanh tiến độ và dòng kết quả cùng khóa hiển thị ở chiều **Chép USB → Máy**.
-11. Khi lượt chép hoàn tất, dùng **Tháo USB an toàn** ngay. Kiểm thao tác tháo thành công.
+3. Dùng GNOME Files chép một tệp ít nhất 100 MB từ USB về home. Desktop hiện **Chép USB → Máy · Đã xong**.
+4. Chạy `stat -c %d /home /var/tmp`. Nếu hai số khác nhau, ghi **UNSUPPORTED** cho bước này. Nếu giống nhau, dùng `cp` trong terminal để chép một tệp ít nhất 100 MB từ USB vào `/var/tmp`. Desktop hiện **Chép USB → Máy · Đã xong** với đường dẫn trong `/var/tmp`.
+5. Mở, đổi tên rồi xóa một tệp trên USB. Desktop hiện **Đọc trên USB**, **Đổi tên/di chuyển** và **Xóa**.
+6. Rút USB giữa lúc đang chép tệp lớn vào USB. Desktop hiện **Bị gián đoạn · Đã rút USB**.
+7. Lặp lại với tệp thử khác, chọn **Thu hồi quyền** khi đang chép. Desktop hiện **Bị gián đoạn · Thu hồi quyền**. Allow lại trước bước tiếp theo.
+8. Chọn **Tắt theo dõi tệp** trong chi tiết máy trạm, chờ Agent báo cờ tương ứng rồi chép tệp mới. Kiểm không có dòng mới. Bật lại, chờ trạng thái Agent và chép tệp khác. Kiểm có dòng mới.
+9. Ngắt LAN, chép một tệp rồi nối lại LAN. Kiểm dòng đó xuất hiện đúng một lần.
+10. Dùng GNOME Files chép một tệp ít nhất 1 GB từ máy sang USB. Kiểm **Đang chép** hiện phần trăm tăng dần, rồi cùng dòng đổi sang **Đã xong**.
+11. Lặp lại từ USB về home. Kiểm thanh tiến độ và dòng kết quả cùng khóa hiển thị ở chiều **Chép USB → Máy**.
+12. Khi lượt chép hoàn tất, dùng **Tháo USB an toàn** ngay. Kiểm thao tác tháo thành công.
 
 ### Kiểm audit Allow bị từ chối (E14)
 
@@ -103,7 +104,7 @@ Chuẩn bị hai USB có HASH đã được cùng một máy trạm báo lên v�
 
 1. Trên hai guest đã đăng ký vào cùng workspace lab, tắt adapter host-only và tạo tồn đọng bằng cách cắm, rút USB thử. Ghi cấu hình Windows Central, số sự kiện tồn đọng và khoảng thời gian gửi bù sau khi nối lại LAN.
 2. Trong lúc hai Agent gửi bù, dùng phiên Admin lab qua HTTPS loopback của Central để lặp các GET `/api/admin/device-states`, `/api/admin/events` và `/api/admin/dashboard/summary`. Giữ nguyên bộ lọc trong một lần đo và gửi `from`, `to` hợp lệ cho tổng quan. Tính thời gian từ lúc gửi yêu cầu đến khi đọc hết phản hồi. Ghi mã HTTP và đánh dấu lần đo còn nằm trong khoảng gửi bù.
-3. Với từng route, ghi số mẫu thành công, số lỗi và p95 của các mẫu thành công trong khoảng gửi bù. Sắp mẫu theo thời gian tăng dần và lấy vị trí làm tròn lên của `0,95 × số mẫu`, đếm từ 1. Nếu một đợt gửi bù kết thúc quá nhanh để lấy mẫu, tạo lại tồn đọng rồi đo thêm với cùng cấu hình. Báo số liệu Windows riêng với tiêu chí p95 dưới 1 giây của bài tải 100 Agent mô phỏng trên Ubuntu CI.
+3. Với từng route, ghi số mẫu thành công, số lỗi và p95 của các mẫu thành công trong khoảng gửi bù. Sắp mẫu theo thời gian tăng dần và lấy vị trí làm tròn lên của `0,95 × số mẫu`, đếm từ 1. Nếu một đợt gửi bù kết thúc quá nhanh để lấy mẫu, tạo lại tồn đọng rồi đo thêm với cùng cấu hình. Báo số liệu Windows riêng. Bài tải 100 Agent trên Ubuntu CI yêu cầu p95 dưới 300 ms cho `/api/admin/file-activity/live` và dưới 1 giây cho các route Admin còn lại.
 
 ## Script kiểm luồng USB
 

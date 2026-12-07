@@ -96,6 +96,40 @@ class DesktopViewTest {
         }
     }
 
+    @Test void returnsToLoginWhenLivePollingGetsUnauthorized() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            var liveRequests = new java.util.concurrent.atomic.AtomicInteger();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/file-activity/live", exchange -> {
+                liveRequests.incrementAndGet();
+                LocalHttpsFixture.respond(exchange, 401, "{}");
+            });
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                window.requestFocus();
+                button(view, "Hoạt động tệp").fire();
+                return window;
+            });
+            try {
+                await(() -> liveRequests.get() > 0);
+                await(() -> view.lookup("#login").isVisible());
+                assertEquals("Phiên đã hết hiệu lực. Hãy đăng nhập lại.",
+                        fx(() -> ((Label) view.lookup("#notice")).getText()));
+                assertFalse(fx(() -> view.lookup("#workspace").isVisible()));
+                Thread.sleep(2_300);
+                assertEquals(1, liveRequests.get());
+            } finally {
+                fx(() -> { stage.close(); return null; });
+            }
+        }
+    }
+
     @Test void stopsLiveRequestsWhenNavigatingAway() throws Exception {
         try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
              var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {

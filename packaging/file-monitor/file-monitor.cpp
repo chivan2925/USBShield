@@ -100,6 +100,13 @@ struct Watched {
 };
 
 // USB failures are ordered by how far the notice reached in dispatch.
+Fd openHomeFilesystem() {
+    struct stat rootInfo{}, homeInfo{};
+    const bool sharesRoot = stat("/", &rootInfo) == 0 && stat("/home", &homeInfo) == 0
+                            && rootInfo.st_dev == homeInfo.st_dev;
+    return Fd(open(sharesRoot ? "/" : "/home", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
+}
+
 enum class DispatchResult { fsidMismatch, openMountFailed, missingName, pathFailed, mountPrefixMismatch, outsideHome, matched };
 
 struct Diagnostics {
@@ -398,13 +405,13 @@ private:
                 ++homeEvents_;
                 if (!core_.matchesHomePid(notice.pid, now)) continue;
                 const auto start = processStart(notice.pid);
-                const auto actor = start ? core_.homeProcess(notice.pid, *start, now) : std::nullopt;
+                const auto actor = start ? core_.homeProcess(notice.pid, *start, now) : core_.exitedProcess(notice.pid, now);
                 if (!actor) continue;
                 if (!notice.name) {
                     ++diagnostics_.droppedNoName;
                     continue;
                 }
-                const auto& rootFd = mounts.home([] { return Fd(open("/home", O_RDONLY | O_DIRECTORY | O_CLOEXEC)); });
+                const auto& rootFd = mounts.home(openHomeFilesystem);
                 if (rootFd) countDrop(process(notice, &*notice.name, rootFd.get(), nullptr, now, time, &*actor));
                 continue;
             }
@@ -443,13 +450,16 @@ private:
         event.directory = notice.mask & FAN_ONDIR;
         if (home) {
             event.process = *homeActor;
-            if (!inUserHome(event.process, *path)) return DispatchResult::outsideHome;
+            if (!inUserArea(event.process, *path)) return DispatchResult::outsideHome;
         } else {
             const auto prefix = volume->mount.path + "/";
             if (path->compare(0, prefix.size(), prefix) != 0) return DispatchResult::mountPrefixMismatch;
             path->erase(0, prefix.size());
             const auto start = processStart(notice.pid);
-            const auto cached = start ? core_.cachedProcess(notice.pid, *start) : std::nullopt;
+            auto cached = start ? core_.cachedProcess(notice.pid, *start) : std::nullopt;
+            if (!start && (notice.mask & FAN_CLOSE_NOWRITE) && !(notice.mask & (FAN_CLOSE_WRITE | FAN_MODIFY))) {
+                cached = core_.exitedProcess(notice.pid, now);
+            }
             event.process = cached ? *cached : inspectProcess(notice.pid);
             event.device = volume->device;
             event.device.ambiguous = std::count_if(usb_.begin(), usb_.end(), [&](const auto& value) {

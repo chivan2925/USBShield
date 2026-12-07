@@ -98,6 +98,48 @@ void execAndRead() {
     check(test.output.size() == 7 && test.output.back().direction == "READ", "script read is coalesced");
 }
 
+void recoversOnlyTheRecentExitedReaderForACopy() {
+    bool gone = false;
+    Test test([&](int, std::uint64_t) { return gone; });
+    auto open = test.event(Kind::open, 1, "reaped-copy", "usb-fid");
+    open.size = 64;
+    test.core.handle(open);
+    check(!test.core.exitedProcess(42, 2), "a live cached process is not an exited reader");
+    gone = true;
+    auto actor = test.core.exitedProcess(42, 2);
+    check(actor && actor->start == open.process.start && actor->username == "tester",
+          "an exited reader retains the verified process generation");
+
+    auto home = test.event(Kind::homeClose, 2, "/home/tester/reaped-copy", "home-fid");
+    home.process = *actor;
+    home.size = 64;
+    test.core.handle(home);
+    open.kind = Kind::closeRead;
+    open.now = 2;
+    open.process = *test.core.exitedProcess(42, 2);
+    test.core.handle(open);
+    test.core.advance(12);
+    check(test.output.size() == 1 && test.output.front().operation == "COPY" &&
+          test.output.front().direction == "USB_TO_HOST", "exited close events produce exactly one incoming copy");
+    check(!test.core.exitedProcess(42, 8), "no stale attribution after copy window without a tracked read");
+
+    auto system = test.event(Kind::open, 12, "fixture", "system-fid");
+    system.process = {54, 1, 999, "fixture", "cp", "/usr/bin/cp"};
+    test.core.handle(system);
+    check(!test.core.exitedProcess(54, 13), "system users cannot recover exited readers");
+
+    open.kind = Kind::open;
+    open.now = 13;
+    open.process.start = 2;
+    test.core.handle(open);
+    auto unknown = open;
+    unknown.now = 14;
+    unknown.process.start.reset();
+    test.core.handle(unknown);
+    const auto tracked = test.core.exitedProcess(42, 20);
+    check(tracked && tracked->start == 2, "a tracked read uses the newest known generation beyond the copy window");
+}
+
 void incoming() {
     Test test;
     auto read = test.event(Kind::closeRead, 1, "photo.png");
@@ -129,12 +171,38 @@ void incoming() {
     auto different = test.event(Kind::closeRead, 22, "other", "other");
     test.core.handle(different);
     home.now = 23;
-    home.path = "/tmp/other";
+    home.path = "/etc/other";
     test.core.handle(home);
     test.core.advance(29);
     check(test.output.back().direction == "READ", "outside home records only READ");
 }
 
+
+void infersCopiesInTheAllowedUserAreas() {
+    for (const auto* path : {"/tmp/x", "/var/tmp/x", "/tmp/.cache/x", "/var/tmp/.x/y", "/etc/x"}) {
+        Test test;
+        auto read = test.event(Kind::closeRead, 1, "x", "usb-fid");
+        read.size = 64;
+        test.core.handle(read);
+        auto write = test.event(Kind::homeClose, 2, path, "host-fid");
+        write.size = 64;
+        test.core.handle(write);
+        test.core.advance(7);
+        const bool allowed = write.path == "/tmp/x" || write.path == "/var/tmp/x";
+        check(test.output.size() == 1, "one operation after a source read");
+        check(test.output.front().direction == (allowed ? "USB_TO_HOST" : "READ"),
+              path);
+        if (allowed) check(test.output.front().homePath == path, "COPY keeps the absolute host path");
+    }
+    Test test;
+    auto write = test.event(Kind::modify, 1, "fixture", "usb-fid");
+    write.size = 32;
+    write.source = Source{"/var/tmp/fixture", 64};
+    test.core.handle(write);
+    check(test.output.size() == 1 && test.output.front().direction == "HOST_TO_USB" &&
+          test.output.front().homePath == "/var/tmp/fixture" && test.output.front().sourceSize == 64,
+          "HOST_TO_USB infers a source under var tmp");
+}
 
 void liveCopiesKeepTheirIdentityUntilCompletion() {
     Test test;
@@ -670,7 +738,7 @@ int main() {
           "process starttime after last parenthesis");
     check(!enabledFlag({}, {}) && enabledFlag({}, true) && !enabledFlag(false, true), "saved enable flag and safe default");
     unsigned failures = 0;
-    for (auto test : {execAndRead, incoming, transfers, directoryOperations, ambiguityAndHomeOrder,
+    for (auto test : {execAndRead, incoming, recoversOnlyTheRecentExitedReaderForACopy, transfers, directoryOperations, ambiguityAndHomeOrder,
                       aReapedWriterAndRenamerDoNotSplitRecords, observedCloseSurvivesLossDuringTheRenameWindow,
                       anExecHandleStaysSuppressibleWhileItsProcessIsCached,
                       anUnknownCloseDoesNotCompleteAnotherProcessGeneration, handleBudgetRetiresWholeProcessEntries,
@@ -682,7 +750,7 @@ int main() {
                       aFolderSummaryKeepsTheStaleCauseAfterALaterDone,
                       aUniqueClosedWriterGetsTheFinalName, aMergedClosedWriterGetsTheFinalName, equallyRankedRenameCandidatesRemainUnmatched,
                       repeatedReadsStillAllowSeparateHomeCopies, liveCopiesKeepTheirIdentityUntilCompletion,
-                      nonCopyOpNeverCarriesALiveIdentity}) {
+                      nonCopyOpNeverCarriesALiveIdentity, infersCopiesInTheAllowedUserAreas}) {
         try {
             test();
         } catch (const std::runtime_error& error) {

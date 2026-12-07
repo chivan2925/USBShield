@@ -584,6 +584,7 @@ final class DesktopController implements AutoCloseable {
         task.setOnFailed(event -> {
             if (liveTask != task) return;
             liveTask = null;
+            if (returnToLoginIfSessionExpired(task.getException())) return;
             liveRetryAt = clock.instant().plusSeconds(10);
             liveNotice = "Cập nhật lúc " + DateTimeFormatter.ofPattern("HH:mm:ss").withZone(clock.getZone())
                     .format(liveLastUpdated);
@@ -1095,13 +1096,19 @@ final class DesktopController implements AutoCloseable {
         message("", false);
     }
 
+    private boolean returnToLoginIfSessionExpired(Throwable error) {
+        if (workspace.isVisible() && error instanceof DesktopBackend.RequestFailure rejection
+                && rejection.status() == 401) {
+            showLogin();
+            message("Phiên đã hết hiệu lực. Hãy đăng nhập lại.", true);
+            return true;
+        }
+        return false;
+    }
+
     private void showFailure(Throwable error) {
+        if (returnToLoginIfSessionExpired(error)) return;
         if (error instanceof DesktopBackend.RequestFailure rejection) {
-            if (rejection.status() == 401 && workspace.isVisible()) {
-                showLogin();
-                message("Phiên đã hết hiệu lực. Hãy đăng nhập lại.", true);
-                return;
-            }
             message(switch (rejection.status()) {
                 case 400 -> "Central từ chối dữ liệu nhập. Kiểm tra các trường và bộ lọc.";
                 case 401 -> "Tên tài khoản hoặc mật khẩu không hợp lệ.";

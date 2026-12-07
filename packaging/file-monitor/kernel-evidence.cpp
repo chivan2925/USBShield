@@ -202,12 +202,16 @@ std::optional<Source> findHomeFile(const Process& process, bool writable) {
     for (auto fd = fs::directory_iterator(proc / "fd", error); !error && fd != fs::directory_iterator(); fd.increment(error)) {
         if (++scanned > 4096) return {};
         const auto path = readLink(fd->path());
-        if (!inUserHome(process, path)) continue;
+        if (!inUserArea(process, path)) continue;
         const auto mode = accessMode(proc / "fdinfo" / fd->path().filename());
         if (writable ? mode != O_WRONLY && mode != O_RDWR : mode != O_RDONLY) continue;
         struct stat attr{};
         if (stat(fd->path().c_str(), &attr) != 0 || !S_ISREG(attr.st_mode) || attr.st_size < 0 || readLink(fd->path()) != path)
             continue;
+        if (path.compare(0, 6, "/home/") != 0) {
+            struct stat home{};
+            if (stat("/home", &home) != 0 || attr.st_dev != home.st_dev) continue;
+        }
         if (result && result->path != path) return {};
         result = Source{path, static_cast<Bytes>(attr.st_size)};
     }

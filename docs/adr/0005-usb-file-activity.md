@@ -11,21 +11,21 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
 1. **Phạm vi thiết bị.** Chỉ USB lưu trữ đã được Allow, mount bằng driver kernel `ntfs3` trên Ubuntu 24.04 amd64. Filesystem khác hoặc NTFS qua FUSE (`ntfs-3g`) được báo `UNSUPPORTED_FILESYSTEM` và không thu dữ liệu.
 2. **Cơ chế.** Một helper C++ chạy root dưới unit `usbshield-file-monitor.service`, tách khỏi Agent, dùng fanotify chế độ FID (`FAN_REPORT_DFID_NAME`):
    - Đánh dấu filesystem của mỗi mount USB hợp lệ cho tạo, xóa, đổi tên/di chuyển, mở, chạy (`FAN_OPEN_EXEC`), sửa (`FAN_MODIFY`, chỉ để biết tệp đang ghi), đọc xong (`CLOSE_NOWRITE`) và ghi xong (`CLOSE_WRITE`). Sự kiện mang handle của chính tệp (`FAN_REPORT_FID`), không chỉ thư mục cha.
-   - Một nhóm fanotify riêng đánh dấu filesystem chứa `/home` cho `CLOSE_WRITE`, chỉ trong lúc có lần chép USB đang chạy, và gỡ sau khoảng 5 giây khi hết. Hàng đợi kernel của nhóm này tràn thì chỉ mất suy luận USB → Máy, không mất sự kiện USB. Helper lọc theo PID trước khi resolve tên, chỉ giữ sự kiện trong thư mục home của tài khoản người dùng thật (UID ≥ 1000) và ghép được với hoạt động USB của cùng tiến trình. Hoạt động home không ghép được bị bỏ, không lưu.
-   - Khi một tiến trình bắt đầu ghi hoặc đọc tệp USB, helper đọc `/proc/<pid>/fd` và `fdinfo` của tiến trình đó để tìm tệp nguồn hoặc tệp đích đang mở trong home, lấy dung lượng và vị trí ghi, cùng `comm` và đường dẫn `exe`. Việc này cần `CAP_SYS_PTRACE` (Owner duyệt 03/12/2026). Helper chỉ đọc danh sách tệp đang mở và metadata, không đọc nội dung.
+   - Một nhóm fanotify riêng đánh dấu filesystem chứa `/home` cho `CLOSE_WRITE`, chỉ trong lúc theo dõi hoạt động USB gần đây. Hàng đợi kernel của nhóm này tràn thì chỉ mất suy luận USB → Máy, không mất sự kiện USB. Helper lọc theo PID trước khi resolve tên và chỉ giữ sự kiện của tài khoản có UID ≥ 1000 khi đường dẫn nằm trong phạm vi theo dõi và ghép được với hoạt động USB của cùng tiến trình.
+   - Khi một tiến trình bắt đầu ghi hoặc đọc tệp USB, helper đọc `/proc/<pid>/fd` và `fdinfo` để tìm tệp nguồn hoặc đích đang mở trong phạm vi theo dõi, lấy dung lượng, vị trí ghi, `comm` và đường dẫn `exe`. Việc này cần `CAP_SYS_PTRACE` (Owner duyệt 03/12/2026). Helper chỉ đọc danh sách tệp đang mở và metadata, không đọc nội dung.
    - Helper không giữ fd nào trên USB giữa hai lần đo, để **Tháo USB an toàn** không bị chặn.
    - Quyền tối thiểu: `CAP_SYS_ADMIN` cho fanotify, `CAP_DAC_READ_SEARCH` cho `open_by_handle_at`, `CAP_SYS_PTRACE` cho `/proc/<pid>/fd`. Helper không nhận lệnh từ người dùng hay từ mạng. Enforcement USB không phụ thuộc helper.
 3. **Phân loại.**
 
    | Thao tác | Hướng | Mức bằng chứng |
    | --- | --- | --- |
-   | Ghi tệp trên USB, kèm tệp nguồn trong home nếu ghép được | `HOST_TO_USB` (Máy → USB) | `OBSERVED` cho tệp đích; nguồn `INFERRED` hoặc `UNKNOWN` |
-   | Đọc tệp USB và cùng tiến trình ghi xong một tệp trong home trong 5 giây, trùng tên hoặc trùng dung lượng, không nằm trong thư mục ẩn của home | `USB_TO_HOST` (USB → Máy) | `INFERRED` |
-   | Đọc tệp USB không thấy đích trong home | `READ` (Đọc trên USB) | `OBSERVED` |
+   | Ghi tệp trên USB, kèm tệp nguồn trên máy nếu ghép được | `HOST_TO_USB` (Máy → USB) | `OBSERVED` cho tệp đích, nguồn `INFERRED` hoặc `UNKNOWN` |
+   | Đọc tệp USB và cùng tiến trình ghi xong một tệp trong phạm vi theo dõi trong 5 giây. Tên hoặc dung lượng trùng, đích nằm ngoài thư mục ẩn | `USB_TO_HOST` (USB → Máy) | `INFERRED` |
+   | Đọc tệp USB mà không ghép được đích trên máy | `READ` (Đọc trên USB) | `OBSERVED` |
    | Chạy tệp thực thi trên USB (Owner chọn 03/12/2026) | `EXEC` (Chạy trên USB) | `OBSERVED` |
    | Tạo thư mục, xóa, đổi tên, di chuyển trong USB | `ON_USB` | `OBSERVED` |
 
-   Mỗi bản ghi có tên tệp, đường dẫn tương đối trong USB, đường dẫn trong home khi có, dung lượng, thời điểm, tài khoản Linux, tên chương trình và HASH USB. Sao chép thư mục được gộp thành một dòng có số tệp và tổng dung lượng, giữ chi tiết từng tệp. Đọc lặp lại cùng tệp bởi cùng tiến trình trong 60 giây được gộp làm một. Ghi ra tệp tạm rồi đổi tên được gộp thành một dòng theo tên cuối.
+   Mỗi bản ghi có tên tệp, đường dẫn tương đối trong USB, đường dẫn trên máy khi có, dung lượng, thời điểm, tài khoản Linux, tên chương trình và HASH USB. Sao chép thư mục được gộp thành một dòng có số tệp và tổng dung lượng, giữ chi tiết từng tệp. Đọc lặp lại cùng tệp bởi cùng tiến trình trong 60 giây được gộp làm một. Ghi ra tệp tạm rồi đổi tên được gộp thành một dòng theo tên cuối.
 4. **Trạng thái một lần chép.**
 
    | Trạng thái | Khi nào |
@@ -49,11 +49,12 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
 
 ## Hệ quả
 
-- Phạm vi suy luận là `/home/<user>` (Owner chọn 03/12/2026): máy Ubuntu ở trường học hay bệnh viện thường chỉ cho người dùng ghi trong home. Người dùng vẫn ghi được ở `/tmp`, `/var/tmp`, `/dev/shm`, ổ mạng GVfs hoặc USB khác. Chép từ USB ra những nơi đó vẫn có bản ghi Đọc trên USB, chỉ thiếu nơi đích.
+- Phạm vi suy luận gồm `/home/<user>`, cùng `/tmp` và `/var/tmp` nếu chúng cùng filesystem với `/home` (Owner duyệt 07/12/2026). Đích trên `/dev/shm`, tmpfs, ổ mạng hoặc USB khác nằm ngoài phạm vi và có thể chỉ hiện **Đọc trên USB**.
 - Home đặt trên máy chủ mạng (NFS, thường gặp khi dùng tài khoản tập trung) có thể không theo dõi được bằng fanotify. Khi đó mất suy luận USB → Máy; bản ghi trên USB không đổi. Nghiệm thu dùng home trên ổ cục bộ.
 - Script chạy qua trình thông dịch được ghi là Đọc. USB mount `noexec` không có bản ghi Chạy vì kernel từ chối chạy.
 
 - Hướng `USB_TO_HOST` và đường dẫn nguồn của `HOST_TO_USB` là suy luận. Chúng có thể thiếu khi ứng dụng chép qua tiến trình khác (ví dụ dịch vụ GVfs), khi tệp nhỏ đóng quá nhanh, khi ghi qua `mmap` hoặc khi hàng đợi kernel tràn. Giao diện phải phân biệt `OBSERVED`, `INFERRED` và `UNKNOWN`.
+- Tệp rất nhỏ có thể chỉ hiện **Đọc trên USB** vì tệp đã đóng trước khi helper đánh dấu filesystem chứa `/home`. Với sự kiện đóng bên máy và `CLOSE_NOWRITE` trên USB, `exitedProcess` có thể lấy lại thế hệ PID gần nhất đã biết trong cache khi xác minh nó đã thoát. Một lần chép dài vẫn có thể chỉ hiện **Đọc trên USB** nếu tiến trình thoát giữa hai lô sự kiện và lượt lấy mẫu tiến độ đã dọn ứng viên trước khi ghép.
 - Khi chương trình thoát trước lúc helper đọc được tiến trình, `CLOSE_WRITE` thiếu starttime chỉ được ghép nếu có đúng một transfer cùng volume và FID và transfer đó còn mở. PID phải trùng, writer phải là thế hệ có starttime đã biết gần nhất của PID trong cache và helper phải xác minh thế hệ đó đã kết thúc. Sự kiện đóng thiếu starttime không đủ điều kiện ghép được ghi riêng với danh tính không rõ. Nếu một tiến trình helper chưa thấy tái dùng PID, ghi cùng tệp và thoát trong độ trễ xử lý khi transfer còn mở, thao tác có thể được gán danh tính và nguồn của writer trước.
 - `FAN_MODIFY` sinh một sự kiện cho mỗi lần ghi. Helper chỉ dùng nó để biết tệp nào đang ghi, rồi đo dung lượng bằng `fstat` tối đa mỗi giây cho tập tệp đang chạy có giới hạn.
 - Đánh dấu filesystem chứa `/home` sinh nhiều sự kiện trong lúc có lần chép USB. Helper chỉ bật mark này khi cần, lọc theo PID trong bộ nhớ có giới hạn và báo gián đoạn khi quá tải. Hiệu năng được đo trong CI và nghiệm thu native.

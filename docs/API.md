@@ -59,6 +59,8 @@ Mỗi dòng danh sách có `id`, `recordType`, `endpointId`, `endpointName`, `de
 
 Danh sách và chi tiết trả `recordKey` (UUID). Giá trị này là `transferId` nếu bản ghi có định danh lần chép, hoặc `eventId` của bản ghi độc lập.
 
+`homePath` là đường dẫn tuyệt đối trên máy khi suy luận được. Trường này có thể nằm trong `/home/<user>` hoặc trong `/tmp` và `/var/tmp` cùng filesystem với `/home`.
+
 `POST /api/agent/file-activity/live` dùng credential Agent và nhận `{generation, items}` tối đa 256 KiB và 64 mục. Mỗi mục có `transferId`, `direction`, `deviceHash`, `startedAt`, `updatedAt`, `bytesDone` và `bytesTotal` khi biết. Metadata tùy chọn gồm `fileName`, `usbPath`, `homePath`, `program` và `linuxUsername`. Máy chủ trả `204` cho lần thay thế hợp lệ hoặc ảnh chụp cũ bị bỏ. `400` báo cấu trúc sai và `413` báo vượt giới hạn. Agent đọc mỗi 2 giây khi cờ bật, gửi khi generation đổi và gửi mới mỗi 10 giây trong lúc còn mục hoạt động. Agent tuân theo `Retry-After`.
 
 `GET /api/admin/file-activity/live` trả mảng các mục chưa hết hạn theo workspace trong phiên Admin. Tham số `endpointId` lọc máy trạm. Mỗi mục có thêm `endpointId`, `endpointName` và `deviceName`. HASH chưa xác định được trả là null. Central giữ ảnh chụp trong bộ nhớ tối đa 30 giây kể từ lúc nhận, với giới hạn 100 máy. Bản ghi kết thúc hợp lệ xóa mục live cùng endpoint và `transferId` sau khi commit.

@@ -17,6 +17,8 @@ Trên **Máy trạm**, **USB**, **Danh sách cho phép**, và **Sự kiện USB*
 
 Mở **Hoạt động tệp** để xem các thao tác đã ghi nhận trên USB NTFS dùng `ntfs3`. **Tìm** áp dụng ID máy trạm, HASH USB, hướng, trạng thái, từ khóa và khoảng ngày theo giờ Windows. Nhập `UNKNOWN` vào ô HASH USB để tìm bản ghi chưa xác định USB. Chọn **Xem chi tiết** để đọc đường dẫn, mức bằng chứng, nguyên nhân, chương trình và các tệp con của dòng thư mục. Trang **Sự kiện USB** vẫn là nơi xem lần cắm, rút và ACK Allow/Revoke.
 
+Khi chép từ USB, đích có thể nằm trong home hoặc trong `/tmp` và `/var/tmp` cùng filesystem với `/home`. Helper có thể ghép bản ghi sau khi tiến trình đã thoát nếu còn nhận diện đã xác minh. Tệp rất nhỏ hoặc lần chép dài có ứng viên bị dọn trước khi ghép vẫn có thể chỉ hiện **Đọc trên USB**.
+
 - **Đang chép** là lần chép còn mở. Thanh tiến độ hiện số byte và phần trăm khi biết tổng dung lượng. Ở trang đầu không lọc, dòng tạm xuất hiện trước khi Central lưu lịch sử. Khi có bản ghi cuối, dòng cùng khóa đổi sang kết quả tương ứng. **Không đầy đủ** cho biết lượt chép kết thúc với dữ liệu không đầy đủ. **Không rõ** cho biết hệ thống chưa xác định được kết quả.
 - **Bị gián đoạn** có thể kèm **Thu hồi quyền** hoặc **Đã rút USB** nếu Agent liên kết được nguyên nhân. **Mất bản ghi** và cảnh báo không hỗ trợ cho biết giới hạn quan sát.
 - **Đã xong** nghĩa là chương trình đã ghi xong. Dùng **Tháo USB an toàn** để chắc dữ liệu đã lưu.

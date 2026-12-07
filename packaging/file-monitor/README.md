@@ -16,7 +16,7 @@ The Agent atomically writes `agent/enabled` with `0` or `1` and optional LF. Onl
 
 The helper atomically replaces `/run/usbshield-file-monitor/live.json` at most once per second when its contents change. Systemd creates the directory as root:usbshield with mode 0750. The file has mode 0640. Its schema is `{"schema":1,"generation":n,"items":[...]}`. An empty list clears the view. The file is limited to 64 items and 256 KiB. Each item carries the transfer UUID, copy direction, byte counts, times and available path, actor and device metadata. Strings use the same escaping, truncation and lossy encoding as queue records.
 
-For host-to-USB copies, progress uses the existing write transfer. For USB-to-host copies, the helper samples the unique writable regular file in the same process's home and pairs it with the open USB source. The sampler keeps metadata and releases all USB descriptors within the event batch. The Agent reads snapshots separately from the durable queue.
+For host-to-USB copies, progress uses the existing write transfer. For USB-to-host copies, the helper pairs the open USB source with the same process's unique writable regular file under `/home/<user>`, `/tmp`, or `/var/tmp`. Temporary paths must be on the filesystem containing `/home`. The sampler keeps metadata and releases all USB descriptors within the event batch. The Agent reads snapshots separately from the durable queue.
 
 ## Record contract
 
@@ -25,7 +25,7 @@ For host-to-USB copies, progress uses the existing write transfer. For USB-to-ho
 | `schema`, `eventId`, `transferId`, `type` | Schema 1, a UUID per record, a shared UUID for START/FINISH, and `START`, `FINISH`, `OP`, `GAP` or `UNSUPPORTED`. A `COPY` OP in direction `USB_TO_HOST` may carry its live transfer UUID. Other records have an empty transfer ID. |
 | `operation`, `direction`, `evidence` | Copy, folder summary, read, exec, directory creation, delete or move operation. Direction is `HOST_TO_USB`, `USB_TO_HOST`, `READ`, `EXEC` or `ON_USB`. Evidence is `OBSERVED`, `INFERRED` or `UNKNOWN`. |
 | `state`, `cause` | Transfer status and reason, including `ACTIVE`, `DONE`, `INCOMPLETE`, `INTERRUPTED/UNKNOWN` and `UNKNOWN` with `RESTART`, `DISABLED`, `OVERFLOW` or `STALE`. |
-| `usbPath`, `homePath`, `fileName` | Path relative to the USB mount, absolute home path when inferred, and basename. |
+| `usbPath`, `homePath`, `fileName` | Path relative to the USB mount, absolute path on the host when inferred, and basename. |
 | `sizeBytes`, `sourceSizeBytes` | Byte counts when available. |
 | `linuxUsername`, `program`, `exe`, `occurredAt` | Optional Linux attribution and UTC event time. |
 | `groupId`, `fileCount` | Group identifier shared by file details and their folder summary. The summary records file count and total bytes. Its state is `DONE` unless a file finishes in another state, in which case the summary keeps the state and cause of the most recently finalized file with a non-`DONE` state. |
@@ -42,5 +42,5 @@ The serializer escapes C0 controls, U+007F, U+2028, U+2029, quotes and backslash
 - The 60-second standalone `READ` deduplication window does not suppress copy inference. A repeated USB read still supplies a five-second candidate for a separate `USB_TO_HOST` record.
 - Malformed fanotify notices are discarded and counted in `malformed_notices`. If the event length cannot frame the notice, the helper discards the unframeable tail of that batch.
 - The kernel on the CI runner omitted the fanotify name for NTFS3 filenames longer than 255 bytes and logged a warning. For USB file events, `CREATE` and `MOVED_TO`, the helper can recover a current path from the object's handle when the kernel omits the name. That path can refer to a different hard link to the same object. The encoder bounds the filename to 255 bytes and sets `truncated` when cutting it. `DELETE` and `MOVED_FROM` events without a name are discarded and counted in `dropped_no_name`.
-- The service marks the filesystem containing `/home` temporarily and evaluates only recent USB processes. A home copy destination is inferred from the same process within five seconds and matching basename or size. Files under hidden home directories are excluded. A copy elsewhere can appear as `READ`.
+- The service marks the filesystem containing `/home` temporarily. A copy destination in a supported host path is inferred from the same process within five seconds and matching basename or size. Directories with hidden names are excluded from destination matching. When procfs no longer has a process, the helper can recover its cached identity for a host close or a USB read close if it verifies that generation has exited. A very small copy can finish before the mark is set and appear as `READ`.
 - The marks are independent of USBGuard. File and mount descriptors used to resolve events are scoped to one batch. Safe removal is a separate native acceptance check.

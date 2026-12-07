@@ -78,7 +78,7 @@ struct Event {
 
 std::optional<std::uint64_t> parseStartTime(const std::string& stat);
 bool enabledFlag(std::optional<bool> current, std::optional<bool> saved);
-bool inUserHome(const Process& process, const std::string& path);
+bool inUserArea(const Process& process, const std::string& path);
 
 class Core {
 public:
@@ -96,6 +96,7 @@ public:
     bool matchesHomePid(int pid, Seconds now) const;
     std::optional<Process> homeProcess(int pid, std::uint64_t start, Seconds now) const;
     std::optional<Process> cachedProcess(int pid, std::uint64_t start) const;
+    std::optional<Process> exitedProcess(int pid, Seconds now) const;
     void markVolumeAmbiguous(const std::string& volume);
     void removeVolume(const std::string& volume, Seconds now, const std::string& timestamp);
     void overflow(bool home, Seconds now, const std::string& timestamp);

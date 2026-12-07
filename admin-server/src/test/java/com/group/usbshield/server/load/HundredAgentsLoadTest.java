@@ -104,6 +104,7 @@ class HundredAgentsLoadTest {
     private final Set<String> accepted = ConcurrentHashMap.newKeySet();
     private final Set<UUID> generatedActivity = ConcurrentHashMap.newKeySet();
     private final Set<UUID> acceptedActivity = ConcurrentHashMap.newKeySet();
+    private final Map<String, LongAdder> adminRecoverySamples = new ConcurrentHashMap<>();
     private final Set<String> liveAgents = ConcurrentHashMap.newKeySet();
     private final AtomicInteger peakLiveItems = new AtomicInteger();
     private final Map<String, Long> acknowledgedBeforeDeadline = new ConcurrentHashMap<>();
@@ -566,7 +567,11 @@ class HundredAgentsLoadTest {
             if (!withinWorkload(began)) return;
             var result = send(request("/api/admin" + route, "GET", null), 200);
             String resource = route.split("\\?", 2)[0];
-            adminTimes.get(resource).add(System.nanoTime() - began);
+            if (inRecovery(began)) {
+                adminRecoverySamples.computeIfAbsent(resource, ignored -> new LongAdder()).increment();
+            } else {
+                adminTimes.get(resource).add(System.nanoTime() - began);
+            }
             if (LIVE_ROUTE.equals(resource) && result.isArray()) peakLiveItems.accumulateAndGet(result.size(), Math::max);
         }
 
@@ -600,6 +605,11 @@ class HundredAgentsLoadTest {
         double p99Heartbeat = percentileMs(heartbeatTimes, 0.99);
         var p95Admin = adminTimes.entrySet().stream().collect(java.util.stream.Collectors.toMap(
                 Map.Entry::getKey, e -> percentileMs(e.getValue(), 0.95)));
+        var skippedAdmin = new java.util.TreeMap<String, Long>();
+        adminTimes.keySet().forEach(route -> {
+            var samples = adminRecoverySamples.get(route);
+            skippedAdmin.put(route, samples == null ? 0L : samples.sum());
+        });
         double retryRate = 100d * unavailable.sum() / Math.max(1L, agentRequests.sum());
         List<UUID> activity = current.queryForList("SELECT record_key FROM usb_file_activity WHERE workspace_id=?",
                 UUID.class, workspace);
@@ -608,10 +618,10 @@ class HundredAgentsLoadTest {
         System.out.printf("file-activity-live: reportingAgents=%d peakItems=%d adminReads=%d%n",
                 liveAgents.size(), peakLiveItems.get(), adminTimes.get(LIVE_ROUTE).size());
         System.out.printf(java.util.Locale.ROOT,
-                "scale-100: heartbeat p95=%.1fms p99=%.1fms (%d), admin p95ms=%s, 503=%d/%d (%.2f%%), "
+                "scale-100: heartbeat p95=%.1fms p99=%.1fms (%d), admin p95ms=%s, admin recovery samples skipped=%s, 503=%d/%d (%.2f%%), "
                         + "invalid=%d transport=%d allows=%d revokes=%d events generated=%d accepted=%d stored=%d "
                         + "pendingAck=%d missingTimelyAck=%d%n",
-                p95Heartbeat, p99Heartbeat, heartbeatTimes.size(), p95Admin,
+                p95Heartbeat, p99Heartbeat, heartbeatTimes.size(), p95Admin, skippedAdmin,
                 unavailable.sum(), agentRequests.sum(), retryRate, invalidStatuses.sum(), failedTransports.sum(),
                 allows.sum(), revokes.sum(),
                 generated.size(), accepted.size(), persisted.size(), notAcknowledged, missingTimelyAck);

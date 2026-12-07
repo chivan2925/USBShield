@@ -66,6 +66,8 @@ Gói Agent R1 bật Allow/Revoke native (`native-revoke-enabled: true` trong c�
 
 Gói Agent chạy `usbshield-file-monitor` như một dịch vụ riêng trên Ubuntu. Helper gắn mark fanotify lên USB Mass Storage dùng `ntfs3`, quan sát metadata và ghi JSON Lines vào hàng đợi riêng. Quyền duyệt thiết bị và áp dụng quy tắc vẫn thuộc Agent và USBGuard.
 
+Để suy luận đường dẫn trên máy, helper đánh dấu tạm thời filesystem chứa `/home` và ghép sự kiện theo tiến trình. Phạm vi gồm `/home/<user>`, cùng `/tmp` và `/var/tmp` nếu cùng filesystem với `/home`.
+
 Helper ghi JSON Lines vào queue bền vững. Sau heartbeat thành công, một worker riêng của Agent đọc các dòng đã kết thúc bằng LF, bổ sung HASH và nguyên nhân nếu có bằng chứng, rồi gửi lô về Central. Worker ghi cursor bằng rename nguyên tử sau khi Central trả kết quả của lô. Central dùng khóa receipt theo workspace, endpoint và event ID để chống trùng, gộp START/FINISH theo transfer ID và gộp tệp con theo tóm tắt thư mục. Tên USB được tra theo HASH lúc Admin đọc, kể cả khi catalog xuất hiện sau hoạt động tệp. [Hợp đồng helper](../packaging/file-monitor/README.md)
 
 Admin đặt cờ theo máy trạm, mặc định bật. Chỉ thay đổi cờ mới tăng desired revision. Agent lưu cờ cùng checkpoint và ghi tệp `agent/enabled` trước heartbeat đầu tiên khi khởi động, khi phục hồi offline và trước ACK. Khi heartbeat đã công bố revision mới hơn, các đường đồng bộ và phục hồi bỏ qua rename cờ của revision cũ. Checkpoint cũ được nhận cờ lần đầu ở cùng revision. Khi cờ đã biết, cùng revision phải giữ nguyên cờ và các snapshot sau phải có cờ. Heartbeat báo kết quả ghi riêng với ACK. Với máy chưa có checkpoint, helper chỉ dùng quy tắc khởi động của chính nó.

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -74,7 +75,7 @@ void detectsOnlyAGoneProcessGeneration() {
 void findsTheUniqueWritableRegularFileInHome() {
     const auto process = inspectProcess(getpid());
     const auto home = fs::path("/home") / process.username;
-    if (!inUserHome(process, (home / "fixture").string()) || access(home.c_str(), W_OK) != 0) {
+    if (!inUserArea(process, (home / "fixture").string()) || access(home.c_str(), W_OK) != 0) {
         std::cout << "SKIP findDestination home fixture: no writable unprivileged home\n";
         return;
     }
@@ -91,10 +92,36 @@ void findsTheUniqueWritableRegularFileInHome() {
     Fd another(open((root.path / "other").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600));
     check(another && !findDestination(process), "two writable home files are ambiguous");
 }
+void checksTemporaryFilesAgainstTheHomeFilesystem() {
+    const auto process = inspectProcess(getpid());
+    if (process.uid.value_or(0) < 1000 || process.username.empty()) {
+        std::cout << "SKIP temporary destination fixture: no unprivileged user\n";
+        return;
+    }
+    struct stat home{};
+    check(stat("/home", &home) == 0, "stat home filesystem");
+    for (const auto* parent : {"/tmp", "/var/tmp"}) {
+        Root root(parent);
+        const auto output = root.path / "output";
+        Fd writer(open(output.c_str(), O_CREAT | O_WRONLY | O_CLOEXEC, 0600));
+        check(static_cast<bool>(writer), "open temporary destination fixture");
+        struct stat temporary{};
+        check(fstat(writer.get(), &temporary) == 0, "stat temporary destination");
+        const auto found = findDestination(process);
+        if (temporary.st_dev == home.st_dev) {
+            check(found && found->path == output, "within the home filesystem, infer the temporary destination");
+        } else {
+            check(!found, "ignore a temporary destination on another filesystem");
+        }
+        std::cout << "PASS temporary destination " << parent
+                  << (temporary.st_dev == home.st_dev ? " same filesystem\n" : " different filesystem\n");
+    }
+}
 }
 
 int main() {
     findsTheUniqueWritableRegularFileInHome();
+    checksTemporaryFilesAgainstTheHomeFilesystem();
     auto mounts = parseMounts(
         "43 29 8:33 / /media/user/my\\040usb rw,nosuid shared:2 - ntfs3 /dev/sdc1 rw\n"
         "44 29 0:68 / /media/user/old\\011usb rw - fuseblk /dev/sdc1 rw,new\n"

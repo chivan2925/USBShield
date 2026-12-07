@@ -26,6 +26,8 @@ public class EndpointPolicyService {
     private final PolicyApplicationEvents applications;
     public record AllowRequest(Long usbDeviceId, String reason, Long expectedRevision, UUID operationId) {}
     public record RevokeRequest(String reason, Long expectedRevision, UUID operationId) {}
+    public record FileMonitorRequest(Boolean enabled, String reason, Long expectedRevision, UUID operationId) {}
+    public record FileMonitorResponse(boolean fileMonitorEnabled, long policyVersion) {}
     public record EntryResponse(Long id,String endpointId,Long usbDeviceId,String fingerprintType,String fingerprintValue,Boolean enabled,String name,String vendorId,String productId,String serial,Instant createdAt){}
     private EntryResponse view(EndpointWhitelistEntry e, UsbDevice device){
         return new EntryResponse(e.getId(),e.getEndpointId(),e.getUsbDeviceId(),e.getFingerprintType(),e.getFingerprintValue(),e.getEnabled(),
@@ -105,6 +107,29 @@ public class EndpointPolicyService {
         receipts.save(workspaceId, id, command, null);
     }
 
+    @Transactional
+    public FileMonitorResponse setFileMonitor(AdminIdentity admin, String id, FileMonitorRequest request) {
+        long workspace = admin.workspaceId();
+        String reason = normalizeReason(request.reason());
+        Boolean enabled = request.enabled();
+        if (enabled == null) throw new ResponseStatusException(BAD_REQUEST, "File monitor requires enabled");
+        var cmd = command("FILE_MONITOR", enabled ? 1L : 2L, request.expectedRevision(), request.operationId(), reason);
+        var endpoint = lock(workspace, id);
+        var replay = receipts.replay(workspace, id, cmd);
+        if (replay.isPresent()) return receipts.response(replay.get(), FileMonitorResponse.class);
+        checkRevision(endpoint, cmd);
+        if (endpoint.isFileMonitorEnabled() != enabled) {
+            long revision = endpoint.getPolicyVersion() + 1;
+            endpoint.setFileMonitorEnabled(enabled);
+            endpoint.setPolicyVersion(revision);
+            var action = enabled ? WorkspaceAudit.PolicyAction.FILE_MONITOR_ENABLED : WorkspaceAudit.PolicyAction.FILE_MONITOR_DISABLED;
+            audit.recordPolicy(admin, action, id, id, null, revision, reason);
+        }
+        var result = new FileMonitorResponse(enabled, endpoint.getPolicyVersion());
+        receipts.save(workspace, id, cmd, result);
+        return result;
+    }
+
     private static String normalizeReason(String raw) {
         String reason = raw == null ? "" : REASON_EDGE_SPACES.matcher(raw).replaceAll("");
         if (reason.isEmpty() || reason.length() > 240 || raw.codePoints().anyMatch(Character::isISOControl)) {
@@ -145,7 +170,8 @@ public class EndpointPolicyService {
                     .serialNumber(device.getSerialNumber()).deviceName(device.getDeviceName());
             return b.build();
         }).toList();
-        var response = AgentPolicyResponse.builder().policyVersion(endpoint.getPolicyVersion()).whitelistedDevices(rules);
+        var response = AgentPolicyResponse.builder().policyVersion(endpoint.getPolicyVersion()).whitelistedDevices(rules)
+                .fileMonitorContract(1).fileMonitorEnabled(endpoint.isFileMonitorEnabled());
         if (includeRevokes) response.revokeContract(1).revokeObligations(revocations.active(workspaceId, id));
         return response.build();
     }

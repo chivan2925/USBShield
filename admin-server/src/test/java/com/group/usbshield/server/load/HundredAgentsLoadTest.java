@@ -2,6 +2,7 @@ package com.group.usbshield.server.load;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.group.usbshield.server.IsolatedPostgresDb;
 import com.group.usbshield.server.TestPostgresSchemas;
 import com.group.usbshield.server.UsbShieldServerApplication;
@@ -10,8 +11,6 @@ import com.group.usbshield.server.agentapi.EnrollmentService;
 import com.group.usbshield.server.agentapi.dto.AgentEnrollmentRequest;
 import com.group.usbshield.server.auth.AdminIdentity;
 import com.group.usbshield.server.auth.AdminProvisioningService;
-import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -51,6 +50,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
 
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -73,6 +73,7 @@ class HundredAgentsLoadTest {
     private static final long HEARTBEAT = SECONDS.toNanos(5);
     private static final long VERIFY_POLICY = SECONDS.toNanos(60);
     private static final long CAPTURE_EVENT = SECONDS.toNanos(10);
+    private static final int ACTIVITY_BATCH = 20;
     private static final Duration HTTP_TIMEOUT = Duration.ofSeconds(5);
     private static final String EVENT_PREFIX = "f5000000-";
     private static final String USER = "scale-test-admin";
@@ -80,8 +81,6 @@ class HundredAgentsLoadTest {
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         TestPostgresSchemas.register(registry, HundredAgentsLoadTest.class);
-        // Seed the historical events before projection migrations run, so their workload is preserved.
-        registry.add("spring.flyway.target", () -> "11");
         registry.add("server.address", () -> "127.0.0.1");
         registry.add("logging.level.com.group.usbshield.server", () -> "WARN");
     }
@@ -96,9 +95,12 @@ class HundredAgentsLoadTest {
     private final Map<String, ConcurrentLinkedQueue<Long>> adminTimes = Map.of(
             "/device-states", new ConcurrentLinkedQueue<>(),
             "/dashboard/summary", new ConcurrentLinkedQueue<>(),
-            "/events", new ConcurrentLinkedQueue<>());
+            "/events", new ConcurrentLinkedQueue<>(),
+            "/file-activity", new ConcurrentLinkedQueue<>());
     private final Set<String> generated = ConcurrentHashMap.newKeySet();
     private final Set<String> accepted = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> generatedActivity = ConcurrentHashMap.newKeySet();
+    private final Set<UUID> acceptedActivity = ConcurrentHashMap.newKeySet();
     private final Map<String, Long> acknowledgedBeforeDeadline = new ConcurrentHashMap<>();
     private final LongAdder agentRequests = new LongAdder();
     private final LongAdder unavailable = new LongAdder();
@@ -120,8 +122,22 @@ class HundredAgentsLoadTest {
         AdminIdentity admin = adminIdentity();
         List<Agent> agents = enroll(admin);
         seedHistory(admin.workspaceId(), agents);
-        Flyway.configure().configuration(central.getBean(Flyway.class).getConfiguration())
-                .target(MigrationVersion.LATEST).load().migrate();
+        // Start at the current schema for JPA. Use the same observation view and order as the V12 backfill.
+        jdbc.update("""
+                INSERT INTO usb_device_states (workspace_id, endpoint_id, identity_key, usb_device_id,
+                    event_type, decision, occurred_at, ingest_order, event_hostname)
+                SELECT DISTINCT ON (workspace_id, endpoint_id, identity_key)
+                    workspace_id, endpoint_id, identity_key, usb_device_id,
+                    event_type, decision, occurred_at, ingest_order, event_hostname
+                FROM usb_device_observations WHERE workspace_id=?
+                ORDER BY workspace_id, endpoint_id, identity_key, occurred_at DESC, ingest_order DESC
+                """, admin.workspaceId());
+        jdbc.execute("ANALYZE usb_device_states");
+        ObjectNode fileActivityTemplate;
+        try (var records = new java.io.BufferedReader(new java.io.InputStreamReader(
+                getClass().getResourceAsStream("/file-activity/helper-records.jsonl"), java.nio.charset.StandardCharsets.UTF_8))) {
+            fileActivityTemplate = (ObjectNode) json.readTree(records.lines().skip(5).findFirst().orElseThrow());
+        }
 
         Map<String, Object> restartedProperties = restartedProperties();
         ServletWebServerApplicationContext live = startServer(restartedProperties);
@@ -134,7 +150,10 @@ class HundredAgentsLoadTest {
             var operator = new Operator(adminHttp, password);
             operator.signIn();
             startedAt = System.nanoTime();
-            for (Agent agent : agents) tasks.add(workers.submit(() -> runAgent(agentHttp, agent)));
+            for (Agent agent : agents) {
+                tasks.add(workers.submit(() -> runAgent(agentHttp, agent)));
+                tasks.add(workers.submit(() -> runFileActivity(agentHttp, agent, fileActivityTemplate)));
+            }
             tasks.add(workers.submit(() -> operate(operator, agents)));
 
             sleepUntil(startedAt + RESTART_AT);
@@ -253,7 +272,7 @@ class HundredAgentsLoadTest {
                     enqueue(agent, ++sequence, spool);
                     captureAt += CAPTURE_EVENT;
                 }
-                if (now >= Math.max(heartbeatAt, agent.retryNotBefore)) {
+                if (now >= Math.max(heartbeatAt, agent.retryNotBefore.get())) {
                     var reply = agentRequest(client, agent, "POST", "/heartbeat",
                             Map.of("endpointId", agent.id, "currentPolicyVersion", revision), true);
                     if (reply.ok()) {
@@ -286,8 +305,8 @@ class HundredAgentsLoadTest {
                     }
                 }
                 boolean canDrain = !spool.isEmpty() && drainCount < 200;
-                long sendAt = Math.max(nextSend, agent.retryNotBefore);
-                long nextHeartbeat = Math.max(heartbeatAt, agent.retryNotBefore);
+                long sendAt = Math.max(nextSend, agent.retryNotBefore.get());
+                long nextHeartbeat = Math.max(heartbeatAt, agent.retryNotBefore.get());
                 if (canDrain && System.nanoTime() >= sendAt && System.nanoTime() < nextHeartbeat) {
                     var head = spool.getFirst();
                     drainCount++;
@@ -308,6 +327,61 @@ class HundredAgentsLoadTest {
         }
     }
 
+    private void runFileActivity(HttpClient client, Agent agent, ObjectNode template) {
+        long spread = TimeUnit.MILLISECONDS.toNanos(new SplittableRandom(agent.index).nextLong(5_001));
+        long captureAt = startedAt + spread + CAPTURE_EVENT;
+        long sendAt = captureAt;
+        long sequence = 0;
+        var pending = new ArrayDeque<com.fasterxml.jackson.databind.node.ArrayNode>();
+        try {
+            while (withinWorkload(System.nanoTime())) {
+                long now = System.nanoTime();
+                while (captureAt <= now && captureAt - startedAt < DURATION) {
+                    var batch = json.createArrayNode();
+                    for (int i = 0; i < ACTIVITY_BATCH; i++) {
+                        UUID id = new UUID(0xf510000000000000L + agent.index, ++sequence);
+                        var entry = batch.addObject().put("deviceHash", hash(agent.index * USB_PER_AGENT));
+                        entry.set("record", template.deepCopy().put("eventId", id.toString())
+                                .put("occurredAt", Instant.now().toString()));
+                        generatedActivity.add(id);
+                    }
+                    pending.addLast(batch);
+                    captureAt += CAPTURE_EVENT;
+                }
+                if (pending.isEmpty()) {
+                    if (captureAt - startedAt >= DURATION) return;
+                    sleepUntil(captureAt);
+                    continue;
+                }
+                long next = Math.max(sendAt, agent.retryNotBefore.get());
+                if (now < next) {
+                    sleepUntil(Math.min(Math.min(next, captureAt > now ? captureAt : Long.MAX_VALUE), startedAt + DURATION));
+                    continue;
+                }
+                var batch = pending.getFirst();
+                var reply = agentRequest(client, agent, "POST", "/file-activity", batch, false);
+                if (reply.ok()) {
+                    if (reply.body().size() != ACTIVITY_BATCH) throw new IOException("Invalid file activity response size");
+                    for (int i = 0; i < ACTIVITY_BATCH; i++) {
+                        var receipt = reply.body().get(i);
+                        var id = batch.get(i).path("record").path("eventId").asText();
+                        if (!id.equals(receipt.path("eventId").asText()) ||
+                                !Set.of("ACCEPTED", "DUPLICATE").contains(receipt.path("result").asText())) {
+                            throw new IOException("File activity record was not accepted");
+                        }
+                        acceptedActivity.add(UUID.fromString(id));
+                    }
+                    pending.removeFirst();
+                } else {
+                    sendAt = System.nanoTime() + Math.max(reply.retryAfter(), SECONDS.toNanos(1));
+                }
+            }
+        } catch (Exception failure) {
+            errors.add("File activity workload exception: " + failure.getClass().getSimpleName());
+            if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+        }
+    }
+
     private void enqueue(Agent agent, int seq, ArrayDeque<Telemetry> spool) {
         String id = new UUID(0xf500000000000000L + agent.index, seq).toString();
         var device = Map.of("hash", hash(agent.index * USB_PER_AGENT), "vendorId", "0951",
@@ -318,9 +392,9 @@ class HundredAgentsLoadTest {
     }
 
     private Reply agentRequest(HttpClient client, Agent agent, String method, String route,
-                               Map<String, ?> body, boolean heartbeat) throws InterruptedException {
+                               Object body, boolean heartbeat) throws InterruptedException {
         long began = System.nanoTime();
-        if (!withinWorkload(began) || began < agent.retryNotBefore) return new Reply(false, null, 0);
+        if (!withinWorkload(began) || began < agent.retryNotBefore.get()) return new Reply(false, null, 0);
         boolean plannedInterruption = outage.get();
         agentRequests.increment();
         try {
@@ -336,7 +410,7 @@ class HundredAgentsLoadTest {
                 return new Reply(true, json.readTree(response.body()), 0);
             }
             long retry = retryAfter(response);
-            if (retry > 0) agent.retryNotBefore = Math.max(agent.retryNotBefore, System.nanoTime() + retry);
+            if (retry > 0) agent.retryNotBefore.accumulateAndGet(System.nanoTime() + retry, Math::max);
             if (response.statusCode() == 503 && retry >= 0) {
                 unavailable.increment();
                 if (!inRecovery(began)) invalidStatuses.increment();
@@ -397,6 +471,7 @@ class HundredAgentsLoadTest {
                     var day = Instant.now().minus(Duration.ofDays(1));
                     operator.read("/dashboard/summary?from=" + day + "&to=" + day.plus(Duration.ofDays(2)));
                     operator.read("/events");
+                    operator.read("/file-activity");
                 } catch (IOException failure) {
                     if (!outage.get() && generation == restartGeneration.get()) failedTransports.increment();
                 }
@@ -490,6 +565,10 @@ class HundredAgentsLoadTest {
         var p95Admin = adminTimes.entrySet().stream().collect(java.util.stream.Collectors.toMap(
                 Map.Entry::getKey, e -> percentileMs(e.getValue(), 0.95)));
         double retryRate = 100d * unavailable.sum() / Math.max(1L, agentRequests.sum());
+        List<UUID> activity = current.queryForList("SELECT record_key FROM usb_file_activity WHERE workspace_id=?",
+                UUID.class, workspace);
+        System.out.printf("file-activity: generated=%d accepted=%d stored=%d%n",
+                generatedActivity.size(), acceptedActivity.size(), activity.size());
         System.out.printf(java.util.Locale.ROOT,
                 "scale-100: heartbeat p95=%.1fms p99=%.1fms (%d), admin p95ms=%s, 503=%d/%d (%.2f%%), "
                         + "invalid=%d transport=%d allows=%d revokes=%d events generated=%d accepted=%d stored=%d "
@@ -512,12 +591,16 @@ class HundredAgentsLoadTest {
                 () -> assertThat(accepted.size()).isEqualTo(generated.size()),
                 () -> assertThat(new HashSet<>(persisted).equals(generated)).as("stored event IDs").isTrue(),
                 () -> assertThat(persisted).hasSize(generated.size()),
+                () -> assertThat(generatedActivity).hasSize(AGENTS * ACTIVITY_BATCH * ((int) (DURATION / CAPTURE_EVENT) - 1)),
+                () -> assertThat(acceptedActivity.equals(generatedActivity)).as("accepted file activity IDs").isTrue(),
+                () -> assertThat(new HashSet<>(activity).equals(generatedActivity)).as("stored file activity IDs").isTrue(),
+                () -> assertThat(activity).hasSize(generatedActivity.size()),
                 () -> assertThat(finalRevisions).hasSize(AGENTS),
                 () -> assertThat(notAcknowledged).isZero(),
                 () -> assertThat(missingTimelyAck).as("final revision ACKs received by second 120").isZero());
     }
 
-    private HttpRequest.Builder request(String path, String method, Map<String, ?> body) throws IOException {
+    private HttpRequest.Builder request(String path, String method, Object body) throws IOException {
         return HttpRequest.newBuilder(origin.resolve(path)).timeout(HTTP_TIMEOUT)
                 .header("Content-Type", "application/json")
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody()
@@ -550,7 +633,7 @@ class HundredAgentsLoadTest {
         private final String token;
         private final String hostname;
         private long deviceId;
-        private long retryNotBefore = Long.MIN_VALUE;
+        private final AtomicLong retryNotBefore = new AtomicLong(Long.MIN_VALUE);
 
         Agent(int index, String id, String token, String hostname) {
             this.index = index;

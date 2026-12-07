@@ -88,6 +88,34 @@ class AdminServerClientContractTest {
         return org.mockito.Mockito.mock(java.time.Clock.class);
     }
 
+    @ParameterizedTest
+    @CsvSource({"413", "422"})
+    void fileActivitySplitsOnlyWhenTheReceiverRejectsTheBatch(int code) {
+        mockServer.expect(requestTo("http://localhost:8080/api/agent/file-activity"))
+                .andExpect(method(HttpMethod.POST)).andExpect(header("X-USBShield-Protocol", "2"))
+                .andExpect(header("X-Endpoint-Id", "EP-TEST-001")).andExpect(header("X-Agent-Token", "fixture-token"))
+                .andExpect(content().string("[]"))
+                .andRespond(withStatus(HttpStatus.valueOf(code)));
+        assertSame(AdminServerClient.FileActivityReply.SPLIT,
+                client.sendFileActivity("EP-TEST-001", "fixture-token", "[]".getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        mockServer.verify();
+    }
+
+    @Test
+    void fileActivityDecodesValidReceiptsAndRetainsRowsOnServiceFailure() {
+        var receipt = UUID.randomUUID().toString();
+        var body = "[]".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        mockServer.expect(requestTo("http://localhost:8080/api/agent/file-activity"))
+                .andRespond(withSuccess("[{\"eventId\":\"" + receipt + "\",\"result\":\"DUPLICATE\"}]", MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("http://localhost:8080/api/agent/file-activity"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).header("Retry-After", "3"));
+        assertEquals(List.of(new AdminServerClient.FileReceipt(receipt, AdminServerClient.FileResult.DUPLICATE)),
+                client.sendFileActivity("EP-TEST-001", "fixture-token", body).receipts());
+        assertSame(AdminServerClient.FileActivityReply.RETRY, client.sendFileActivity("EP-TEST-001", "fixture-token", body));
+        assertTrue(client.retryAfterMillis() > 0);
+        mockServer.verify();
+    }
+
     @Test void reportEnforcementPostsExactReceiptAndKeepsRetryableFailures() throws Exception {
         var report = new EnforcementReport(UUID.randomUUID(), 13, UUID.randomUUID(), 4, CONFIRMED, 2, 2, null, "usbdev");
         var results = List.of(HttpStatus.NO_CONTENT, HttpStatus.CONFLICT, HttpStatus.GONE, HttpStatus.SERVICE_UNAVAILABLE);

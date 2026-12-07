@@ -338,6 +338,43 @@ public class AdminServerClient {
 
     public enum EnforcementDelivery { ACCEPTED, REJECTED, WINDOW_EXPIRED, RETRY }
 
+    enum FileResult { ACCEPTED, DUPLICATE, CONFLICT, INVALID }
+    record FileReceipt(String eventId, FileResult result) {}
+    record FileActivityReply(java.util.List<FileReceipt> receipts) {
+        static final FileActivityReply RETRY = new FileActivityReply(java.util.List.of());
+        static final FileActivityReply SPLIT = new FileActivityReply(java.util.List.of());
+    }
+
+    FileActivityReply sendFileActivity(String endpointId, String agentToken, byte[] encoded) {
+        if (retryAfterMillis() > 0) return FileActivityReply.RETRY;
+        try {
+            return restClient.post().uri("/api/agent/file-activity")
+                    .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
+                    .header("X-Endpoint-Id", endpointId)
+                    .header("X-Agent-Token", agentToken)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(encoded).exchange((sent, response) -> {
+                        observeRetryAfter(response.getHeaders().getFirst("Retry-After"));
+                        return switch (response.getStatusCode().value()) {
+                            case 200 -> fileReceipts(response.getBody().readNBytes(64 * 1024));
+                            case 413, 422 -> FileActivityReply.SPLIT;
+                            default -> FileActivityReply.RETRY;
+                        };
+                    });
+        } catch (RuntimeException unavailable) {
+            return FileActivityReply.RETRY;
+        }
+    }
+
+    private static FileActivityReply fileReceipts(byte[] bytes) throws IOException {
+        if (bytes.length == 64 * 1024) return FileActivityReply.RETRY;
+        var receipts = SYNC_JSON.readerForListOf(FileReceipt.class).<java.util.List<FileReceipt>>readValue(bytes);
+        if (receipts == null || receipts.stream().anyMatch(r -> r == null || r.eventId() == null || r.result() == null)) {
+            return FileActivityReply.RETRY;
+        }
+        return new FileActivityReply(receipts);
+    }
+
     public EnforcementDelivery reportEnforcement(String endpointId, String agentToken, EnforcementReport report) {
         if (retryAfterMillis() > 0) return EnforcementDelivery.RETRY;
         try {

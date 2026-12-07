@@ -71,6 +71,7 @@ public class EnrollmentService {
         endpoint.setStatus("OFFLINE");
         endpoint.setLastSeen(null);
         endpoint.setUsbGuardReportedStatus(null);
+        endpoint.setFileMonitorReported(null);
         endpoint.setUsbGuardCheckedAt(null);
         tickets.revokeAll(admin.workspaceId(), endpointId);
         audit.record(admin, "ENDPOINT_CREDENTIAL_REVOKED", endpointId);

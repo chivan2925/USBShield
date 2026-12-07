@@ -64,7 +64,15 @@ Gói Agent R1 bật Allow/Revoke native (`native-revoke-enabled: true` trong c�
 
 Gói Agent chạy `usbshield-file-monitor` như một dịch vụ riêng trên Ubuntu. Helper gắn mark fanotify lên USB Mass Storage dùng `ntfs3`, quan sát metadata và ghi JSON Lines vào hàng đợi riêng. Quyền duyệt thiết bị và áp dụng quy tắc vẫn thuộc Agent và USBGuard.
 
-Helper nhận cờ và cursor từ tệp do Agent ghi, rồi duy trì queue bền vững để Agent đọc. Nhận diện HASH và gửi lên Central thuộc slice đồng bộ tiếp theo. Luồng trên máy được kiểm riêng với USB thật trong E21. [Hợp đồng helper](../packaging/file-monitor/README.md)
+Helper ghi JSON Lines vào queue bền vững. Sau heartbeat thành công, một worker riêng của Agent đọc các dòng đã kết thúc bằng LF, bổ sung HASH và nguyên nhân nếu có bằng chứng, rồi gửi lô về Central. Worker ghi cursor bằng rename nguyên tử sau khi Central trả kết quả của lô. Central dùng khóa receipt theo workspace, endpoint và event ID để chống trùng, gộp START/FINISH theo transfer ID và gộp tệp con theo tóm tắt thư mục. Tên USB được tra theo HASH lúc Admin đọc, kể cả khi catalog xuất hiện sau hoạt động tệp. [Hợp đồng helper](../packaging/file-monitor/README.md)
+
+Admin đặt cờ theo máy trạm, mặc định bật. Chỉ thay đổi cờ mới tăng desired revision. Agent lưu cờ cùng checkpoint và ghi tệp `agent/enabled` trước heartbeat đầu tiên khi khởi động, khi phục hồi offline và trước ACK. Khi heartbeat đã công bố revision mới hơn, các đường đồng bộ và phục hồi bỏ qua rename cờ của revision cũ. Checkpoint cũ được nhận cờ lần đầu ở cùng revision. Khi cờ đã biết, cùng revision phải giữ nguyên cờ và các snapshot sau phải có cờ. Heartbeat báo kết quả ghi riêng với ACK. Với máy chưa có checkpoint, helper chỉ dùng quy tắc khởi động của chính nó.
+
+Agent khớp theo cổng, VID:PID và serial. Khi USB đã rút, HASH của START có thể nối với FINISH qua transfer ID. Nhật ký nguyên nhân giữ tối đa 256 mục trong 10 phút. Mục rút USB chỉ đến từ Remove tường minh. Với Revoke, Agent lấy tối đa một snapshot sau lượt block, chỉ từ kết quả `CONFIRMED`, trên worker riêng để report và ACK không chờ CLI. Agent bỏ kết quả cho lần kết nối đã đổi khi phát hiện Insert, Remove, mất watch hoặc HASH không còn được theo dõi. `agentCause` chỉ bổ sung cho `INTERRUPTED/UNKNOWN` khi cửa sổ thời gian và định danh khớp.
+
+Khởi động lại Agent làm mất bảng transfer ID và nhật ký nguyên nhân. Mất LAN hơn 10 phút, mất quan sát hoặc USB đã rút khi gửi bù có thể làm thiếu HASH và nguyên nhân. Nếu FINISH được gửi trước khi có mục Revoke thì nguyên nhân giữ trạng thái chưa rõ. Cơ chế phát hiện thay đổi lần kết nối phụ thuộc vào thông tin Agent đã nhận từ USBGuard. Serial có escape từ USBGuard có thể không khớp serial thô của helper. Đồng hồ máy trạm lệch có thể đổi thứ tự theo thời điểm quan sát.
+
+Central dọn hoạt động tệp theo thời điểm nhận, giữ tối đa 30 ngày và 200.000 dòng mỗi workspace. Receipt hết hạn sau 30 ngày. Luồng trên máy được kiểm riêng với USB thật trong E21.
 
 ## Quyết định v2.5
 

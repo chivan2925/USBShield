@@ -28,7 +28,8 @@ public class AdminAuditQuery {
                 SELECT audit.id, COALESCE(audit.actor_username, actor.username) AS username,
                        audit.action, audit.target_id, audit.occurred_at,
                        audit.endpoint_id, audit.device_hash, audit.policy_version, audit.reason,
-                       ep.applied_policy_version, receipt.outcome, receipt.received_at,
+                       CASE WHEN audit.action IN ('POLICY_ALLOW', 'POLICY_REVOKE') THEN ep.applied_policy_version END AS applied_policy_version,
+                       receipt.outcome, receipt.received_at,
                        receipt.matched, receipt.verified, receipt.failure, audit.outcome AS admin_outcome,
                        COALESCE(ep.hostname, tgt.hostname) AS endpoint_name, d.device_name
                 FROM admin_audit audit JOIN admin_users actor ON actor.id = audit.actor_admin_id

@@ -45,8 +45,8 @@ class FileActivityRemovalMigrationTest {
                 """, workspace);
 
         var upgrade = TestPostgresSchemas.flywayFor(getClass()).load();
-        // V12 adds the USB state projection while retaining the V9 event.
-        assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(3);
+        // V13 adds the new helper-backed activity model without resurrecting the V9 tables.
+        assertThat(upgrade.migrate().migrationsExecuted).isEqualTo(4);
         assertThat(upgrade.validateWithResult().validationSuccessful).isTrue();
         assertThat(db.queryForList("""
                 select table_name from information_schema.tables where table_schema = current_schema()

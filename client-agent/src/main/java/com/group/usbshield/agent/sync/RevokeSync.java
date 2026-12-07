@@ -32,6 +32,7 @@ class RevokeSync {
     private final EndpointManager endpoints;
     private final AdminServerClient server;
     private final UsbInsertionTracker insertions;
+    private final FileActivityEvidence activity;
     private final Map<UUID, Long> acceptedInsertions = new LinkedHashMap<>();
     private EndpointRegistration reportedRegistration;
     private PolicySnapshot.Observation reportedWindow;
@@ -39,11 +40,17 @@ class RevokeSync {
 
     @Autowired
     RevokeSync(AttachedStorageRevoke helper, EndpointManager endpoints, AdminServerClient server,
-               UsbInsertionTracker insertions) {
+               UsbInsertionTracker insertions, FileActivityEvidence activity) {
         this.helper = helper;
         this.endpoints = endpoints;
         this.server = server;
         this.insertions = insertions;
+        this.activity = activity;
+    }
+
+    RevokeSync(AttachedStorageRevoke helper, EndpointManager endpoints, AdminServerClient server,
+               UsbInsertionTracker insertions) {
+        this(helper, endpoints, server, insertions, null);
     }
 
     RevokeSync(AttachedStorageRevoke helper, EndpointManager endpoints, AdminServerClient server) {
@@ -55,12 +62,19 @@ class RevokeSync {
     }
 
     boolean recoverLocally(EndpointRegistration registration, PolicySnapshot policy) {
+        if (endpoints.getCurrentRegistration() != registration) return false;
         boolean complete = true;
-        for (var item : policy.obligations()) {
-            if (endpoints.getCurrentRegistration() != registration) return false;
-            if (helper.block(item.hash()).outcome() == AttachedStorageRevoke.Outcome.FAILED) complete = false;
+        if (activity != null) insertions.trackOnly(policy.obligations().stream().map(RevokeObligation::hash).toList());
+        var pass = activity == null ? null : activity.revokePass(insertions, () -> endpoints.getCurrentRegistration() == registration);
+        try {
+            for (var item : policy.obligations()) {
+                if (endpoints.getCurrentRegistration() != registration) return false;
+                if (block(item.hash(), pass).outcome() == AttachedStorageRevoke.Outcome.FAILED) complete = false;
+            }
+            return complete;
+        } finally {
+            if (pass != null && endpoints.getCurrentRegistration() == registration) pass.passFinished();
         }
-        return complete;
     }
 
     void reconcile(EndpointRegistration registration, PolicySnapshot policy, String linuxUsername) {
@@ -99,6 +113,7 @@ class RevokeSync {
         var observedInsertions = new LinkedHashMap<UUID, Long>();
         FutureTask<EnforcementDelivery> early = null;
         int observed = 0;
+        var pass = activity == null ? null : activity.revokePass(insertions, () -> endpoints.getCurrentRegistration() == registration);
         try {
             for (var id : order) {
                 if (endpoints.getCurrentRegistration() != registration) return;
@@ -106,7 +121,7 @@ class RevokeSync {
                 // Recheck live evidence before replaying any durable observation.
                 String hash = active.get(id).hash();
                 observedInsertions.put(id, insertions.version(hash));
-                var result = helper.block(hash);
+                var result = block(hash, pass);
                 var report = pending.get(id);
                 if (!sameEvidence(report, result, window, version)) {
                     report = new EnforcementReport(id, version, window.id(), ++sequence,
@@ -126,7 +141,15 @@ class RevokeSync {
             deliver(registration, window, sequence, pending, observedInsertions, order, early);
         } finally {
             if (early != null) early.cancel(true);
+            if (pass != null && endpoints.getCurrentRegistration() == registration) pass.passFinished();
         }
+    }
+
+    private AttachedStorageRevoke.Result block(String hash, FileActivityEvidence.RevokePass pass) {
+        var at = pass == null ? null : pass.starting(hash);
+        var result = helper.block(hash);
+        if (pass != null) pass.blocked(hash, at, result);
+        return result;
     }
 
     private void deliver(EndpointRegistration registration, PolicySnapshot.Observation window, long sequence,

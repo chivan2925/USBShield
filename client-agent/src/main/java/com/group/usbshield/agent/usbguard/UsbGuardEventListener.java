@@ -99,6 +99,7 @@ public class UsbGuardEventListener {
     // Coalesce reconnect recovery attempts so repeated watch failures do not
     // create an unbounded backlog while the daemon is unavailable.
     private final AtomicBoolean reconnectRecoveryQueued = new AtomicBoolean();
+    private final com.group.usbshield.agent.sync.FileActivityEvidence fileActivity;
     private final ExecutorService recoveryExecutor = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "usbshield-usbguard-recovery");
         thread.setDaemon(true);
@@ -121,10 +122,10 @@ public class UsbGuardEventListener {
     public UsbGuardEventListener(UsbGuardEventParser parser, ActiveUserResolver users, EndpointManager endpoints,
                                  SystemInfoProvider system, EventSenderService sender,
                                  DesktopNotificationService notifier, UsbGuardGateway gateway,
-                                 UsbInsertionTracker insertions) {
+                                 UsbInsertionTracker insertions, com.group.usbshield.agent.sync.FileActivityEvidence fileActivity) {
         this(parser, users, endpoints, system, sender, notifier, gateway,
                 () -> new ProcessBuilder("usbguard", "watch").redirectErrorStream(true).start(),
-                TimeUnit.SECONDS.toMillis(5), insertions);
+                TimeUnit.SECONDS.toMillis(5), insertions, fileActivity);
     }
 
     // Existing module tests do not require an actual USBGuard process or daemon.
@@ -153,6 +154,13 @@ public class UsbGuardEventListener {
                           SystemInfoProvider system, EventSenderService sender, DesktopNotificationService notifier,
                           UsbGuardGateway gateway, WatchProcessLauncher launcher, long delay,
                           UsbInsertionTracker insertions) {
+        this(parser, users, endpoints, system, sender, notifier, gateway, launcher, delay, insertions, null);
+    }
+
+    UsbGuardEventListener(UsbGuardEventParser parser, ActiveUserResolver users, EndpointManager endpoints,
+                          SystemInfoProvider system, EventSenderService sender, DesktopNotificationService notifier,
+                          UsbGuardGateway gateway, WatchProcessLauncher launcher, long delay,
+                          UsbInsertionTracker insertions, com.group.usbshield.agent.sync.FileActivityEvidence fileActivity) {
         if (launcher == null || delay < 0) throw new IllegalArgumentException("watch process launcher/delay");
         this.eventParser = parser;
         this.presenceParser = new UsbGuardPresenceParser(parser);
@@ -163,6 +171,7 @@ public class UsbGuardEventListener {
         this.desktopNotificationService = notifier;
         this.gateway = gateway;
         this.insertions = insertions;
+        this.fileActivity = fileActivity;
         this.watchProcessLauncher = launcher;
         this.reconnectDelayMillis = delay;
     }
@@ -410,6 +419,7 @@ public class UsbGuardEventListener {
 
     private void forgetDetachedObservation(int id, DeviceObservation prior) {
         if (!observed.remove(id, prior)) return;
+        if (prior.device().massStorage()) insertions.removed(prior.device().hash());
         PendingAudit insertion = takePendingInsertion(id, prior);
         notifiedRuntime.remove(id);
         // Match the explicit Remove path: reset short event dedup and the
@@ -527,6 +537,7 @@ public class UsbGuardEventListener {
             recent.keySet().removeIf(key -> key.startsWith(prefix));
             return;
         } else if ("DISCONNECTED".equals(type)) {
+            if (device.massStorage()) insertions.removed(device.hash());
             // Unsent transitions no longer describe an attached device. Drop them
             // before recovery can enqueue stale POLICY_APPLIED audit events.
             discardQueuedPolicies(device.runtimeId());
@@ -548,6 +559,7 @@ public class UsbGuardEventListener {
         }
         if ("DISCONNECTED".equals(type)) {
             sendDetachedAudit(PendingAudit.capture(device, type, event.target(), user), false);
+            if (fileActivity != null) fileActivity.unplugged(device, java.time.Instant.ofEpochMilli(at));
         } else {
             sendAudit(PendingAudit.capture(device, type, event.target(), user));
         }

@@ -256,7 +256,7 @@ class PolicyEnforcementRecoveryTest {
             context.registerBean(UsbGuardGateway.class, () -> rules);
             context.registerBean(UsbGuardHealthProbe.class, () -> mock(UsbGuardHealthProbe.class));
             context.register(AttachedStorageRevoke.class, com.group.usbshield.agent.usbguard.UsbInsertionTracker.class,
-                    RevokeSync.class, PolicySyncService.class);
+                    FileActivityEvidence.class, FileMonitorState.class, RevokeSync.class, PolicySyncService.class);
             context.refresh();
             assertTrue(context.getBean(PolicySyncService.class).syncPolicy(manager.getCurrentRegistration()));
         }

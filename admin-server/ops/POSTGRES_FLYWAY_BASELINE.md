@@ -1,10 +1,10 @@
 # PostgreSQL và Flyway của Central
 
-Central chạy Flyway V1–V12 khi khởi động rồi để Hibernate kiểm schema. Luôn giữ `spring.flyway.baseline-on-migrate=false` và `spring.jpa.hibernate.ddl-auto=validate`. Cách chuẩn bị DB test nằm trong [hướng dẫn phát triển](../../docs/DEVELOPER_GUIDE.md#build-và-test-từ-repo-root).
+Central chạy Flyway V1–V13 khi khởi động rồi để Hibernate kiểm schema. Luôn giữ `spring.flyway.baseline-on-migrate=false` và `spring.jpa.hibernate.ddl-auto=validate`. Cách chuẩn bị DB test nằm trong [hướng dẫn phát triển](../../docs/DEVELOPER_GUIDE.md#build-và-test-từ-repo-root).
 
 ## DB mới
 
-Bộ cài Windows tạo PostgreSQL riêng và chạy V1–V12 trên DB rỗng. Các migration:
+Bộ cài Windows tạo PostgreSQL riêng và chạy V1–V13 trên DB rỗng. Các migration:
 
 | Migration | Nội dung |
 | --- | --- |
@@ -16,14 +16,15 @@ Bộ cài Windows tạo PostgreSQL riêng và chạy V1–V12 trên DB rỗng. C
 | V9 | `outcome` của thao tác Admin. Audit cũ nhận `SUCCEEDED` |
 | V11 | Liên kết sự kiện `POLICY_REVOKE_APPLIED` do ACK tạo với obligation Revoke, kèm ràng buộc duy nhất |
 | V12 | Backfill trạng thái USB gần nhất vào `usb_device_states` và thêm index cho trạng thái, tra cứu khi Allow và retention sau này. Lịch sử `usb_events` được giữ nguyên |
+| V13 | Tạo hoạt động tệp và receipt chống trùng, thêm cờ theo dõi mặc định bật cùng trạng thái đã báo trên endpoint, mở rộng ràng buộc audit để lưu lần đổi cờ |
 
-## Nâng cấp DB đã có lên V12
+## Nâng cấp DB đã có lên V13
 
 Bộ cài Windows chỉ hỗ trợ cài mới. Nâng cấp DB cần kế hoạch bảo trì và rollback riêng:
 
 1. Dừng mọi tiến trình Central đang ghi. Xác minh đúng DB và tạo bản sao lưu đã thử khôi phục.
 2. Diễn tập trên bản sao cô lập. Kiểm lịch sử Flyway và số bản ghi workspace, endpoint, sự kiện và audit trước và sau.
-3. V10 xóa dữ liệu pilot theo dõi tệp. V11 giữ sự kiện cũ và thêm liên kết có thể rỗng. V12 điền projection từ quan sát mới nhất của mỗi định danh USB trên từng endpoint. Đối chiếu trang thiết bị và tổng quan của từng workspace sau nâng cấp.
+3. V10 xóa dữ liệu pilot theo dõi tệp. V11 giữ sự kiện cũ và thêm liên kết có thể rỗng. V12 điền projection từ quan sát mới nhất của mỗi định danh USB trên từng endpoint. V13 tạo bảng hoạt động tệp rỗng và đặt cờ mặc định bật cho endpoint hiện có tại revision đang lưu. Đối chiếu trang thiết bị, tổng quan và cờ theo dõi của từng workspace sau nâng cấp.
 4. Nếu Flyway báo dòng không hợp lệ, xử lý ràng buộc được báo rồi chạy lại. Không ép baseline.
 
 [Quy trình bảo trì](../../docs/DEVELOPER_GUIDE.md#bảo-trì-và-chẩn-đoán)

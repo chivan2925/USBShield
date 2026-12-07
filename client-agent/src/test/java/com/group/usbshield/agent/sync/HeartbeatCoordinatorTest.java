@@ -311,7 +311,7 @@ class HeartbeatCoordinatorTest {
         coordinator.performHeartbeatCycle();
 
         verify(policySyncService, never()).syncPolicy(same(reg), eq(5L), isNull(), any());
-        verify(policySyncService).recoverOffline(reg);
+        verify(policySyncService).recoverOffline(same(reg), any(PolicySyncService.RevisionFence.class));
         verify(policySyncService, times(2)).syncPolicy(same(reg), eq(6L), isNull(), any());
         verify(eventSenderService, times(3)).requestOutboxDrain();
     }

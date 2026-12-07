@@ -17,4 +17,5 @@ public class HeartbeatRequest {
     private String currentUser;
     /** HEALTHY, DEGRADED, UNAVAILABLE, UNKNOWN. No raw daemon error or credentials. */
     private String usbGuardStatus;
+    private String fileMonitorStatus;
 }

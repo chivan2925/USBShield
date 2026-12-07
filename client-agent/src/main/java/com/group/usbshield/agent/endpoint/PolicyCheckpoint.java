@@ -6,9 +6,9 @@ import java.util.List;
 
 /** Highest authenticated policy revision, saved before applying it. */
 public record PolicyCheckpoint(long version, String digest, String revokeDigest,
-                               List<String> hashes, List<RevokeObligation> obligations) {
+                               List<String> hashes, List<RevokeObligation> obligations, Boolean fileMonitorEnabled) {
     public PolicyCheckpoint(long version, String digest) {
-        this(version, digest, null, null, null);
+        this(version, digest, null, null, null, null);
     }
 
     public PolicyCheckpoint {
@@ -21,8 +21,10 @@ public record PolicyCheckpoint(long version, String digest, String revokeDigest,
     }
 
     boolean accepts(PolicyCheckpoint incoming) {
-        if (incoming.version < version || (revokeDigest != null && incoming.revokeDigest == null)) return false;
+        if (incoming.version < version || (revokeDigest != null && incoming.revokeDigest == null)
+                || (fileMonitorEnabled != null && incoming.fileMonitorEnabled == null)) return false;
         return incoming.version > version || (digest.equals(incoming.digest)
-                && (revokeDigest == null || revokeDigest.equals(incoming.revokeDigest)));
+                && (revokeDigest == null || revokeDigest.equals(incoming.revokeDigest))
+                && (fileMonitorEnabled == null || fileMonitorEnabled.equals(incoming.fileMonitorEnabled)));
     }
 }

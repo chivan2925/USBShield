@@ -1,7 +1,10 @@
 package com.group.usbshield.server.endpoint;
 
 import com.group.usbshield.server.auth.AdminIdentity;
+import com.group.usbshield.server.auth.AuditedAdminAction;
+import com.group.usbshield.server.auth.WorkspaceAudit;
 import com.group.usbshield.server.config.AdminDateRange;
+import com.group.usbshield.server.policy.EndpointPolicyService;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 
 import lombok.RequiredArgsConstructor;
@@ -23,12 +26,14 @@ import java.util.Locale;
 @RequiredArgsConstructor
 public class AdminEndpointController {
     private final EndpointRepository endpoints;
+    private final EndpointPolicyService policy;
+    private final WorkspaceAudit audit;
     @Value("${usbshield.offline-after-seconds:90}") private long offlineAfter;
 
     public record EndpointResponse(String endpointId, String hostname, String ipAddress,
             String operatingSystem, String currentUser, String status, Instant lastSeen,
             Long policyVersion, Long appliedPolicyVersion, String usbGuardStatus,
-            Instant usbGuardCheckedAt, boolean usbGuardStale) {}
+            Instant usbGuardCheckedAt, boolean usbGuardStale, boolean fileMonitorEnabled, String fileMonitorReported) {}
     public record EndpointPage(List<EndpointResponse> content, int page, int size,
             long totalElements, int totalPages, long onlineEndpoints, long offlineEndpoints) {}
 
@@ -44,7 +49,7 @@ public class AdminEndpointController {
         return new EndpointResponse(e.getEndpointId(), e.getHostname(), e.getIpAddress(),
                 e.getOperatingSystem(), e.getCurrentUser(), online ? "ONLINE" : "OFFLINE",
                 e.getLastSeen(), e.getPolicyVersion(), e.getAppliedPolicyVersion(),
-                effective, e.getUsbGuardCheckedAt(), stale);
+                effective, e.getUsbGuardCheckedAt(), stale, e.isFileMonitorEnabled(), e.getFileMonitorReported());
     }
 
     /** New bounded query contract. Filtering precedes pagination in PostgreSQL. */
@@ -110,5 +115,14 @@ public class AdminEndpointController {
     public EndpointResponse detail(@AuthenticationPrincipal AdminIdentity admin, @PathVariable String endpointId) {
         return view(endpoints.findByWorkspaceIdAndEndpointId(admin.workspaceId(), endpointId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Endpoint not found")), Instant.now());
+    }
+
+    @AuditedAdminAction("FILE_MONITOR_CHANGE")
+    @PutMapping("/{endpointId}/file-monitor")
+    public EndpointPolicyService.FileMonitorResponse fileMonitor(@AuthenticationPrincipal AdminIdentity admin,
+            @PathVariable String endpointId, @RequestBody EndpointPolicyService.FileMonitorRequest request) {
+        String action = request.enabled() == null ? "FILE_MONITOR_CHANGE"
+                : request.enabled() ? "FILE_MONITOR_ENABLED" : "FILE_MONITOR_DISABLED";
+        return audit.trackRejection(admin, action, () -> policy.setFileMonitor(admin, endpointId, request));
     }
 }

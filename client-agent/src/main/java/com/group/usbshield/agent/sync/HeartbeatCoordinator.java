@@ -42,6 +42,8 @@ public class HeartbeatCoordinator {
     private final Executor policyWorker;
     private final TaskScheduler scheduler;
     private final HeartbeatBackoff backoff;
+    private final FileMonitorState fileMonitor;
+    private final FileActivityForwarder fileActivity;
     private final AtomicBoolean policyInProgress = new AtomicBoolean();
     private final Object revisionPublication = new Object();
     private ScheduledFuture<?> heartbeat;
@@ -65,12 +67,13 @@ public class HeartbeatCoordinator {
                                 EventSenderService eventSenderService,
                                 ActiveUserResolver activeUserResolver,
                                 SystemInfoProvider systemInfoProvider,
-                                UsbGuardHealthProbe healthProbe, AgentProperties properties, TaskScheduler scheduler) {
+                                UsbGuardHealthProbe healthProbe, AgentProperties properties, TaskScheduler scheduler,
+                                FileMonitorState fileMonitor, FileActivityForwarder fileActivity) {
         this(endpointManager, adminServerClient, policySyncService, eventSenderService, activeUserResolver,
                 systemInfoProvider, healthProbe, System::nanoTime,
                 Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("usbshield-policy-sync").factory()),
                 scheduler, new HeartbeatBackoff(properties.getHeartbeatIntervalMs(),
-                        bound -> ThreadLocalRandom.current().nextLong(bound)));
+                        bound -> ThreadLocalRandom.current().nextLong(bound)), fileMonitor, fileActivity);
     }
 
     public HeartbeatCoordinator(EndpointManager endpointManager, AdminServerClient adminServerClient,
@@ -94,6 +97,16 @@ public class HeartbeatCoordinator {
                          ActiveUserResolver activeUserResolver, SystemInfoProvider systemInfoProvider,
                          UsbGuardHealthProbe healthProbe, LongSupplier monotonicTime,
                          Executor policyWorker, TaskScheduler scheduler, HeartbeatBackoff backoff) {
+        this(endpointManager, adminServerClient, policySyncService, eventSenderService, activeUserResolver,
+                systemInfoProvider, healthProbe, monotonicTime, policyWorker, scheduler, backoff, null, null);
+    }
+
+    HeartbeatCoordinator(EndpointManager endpointManager, AdminServerClient adminServerClient,
+                         PolicySyncService policySyncService, EventSenderService eventSenderService,
+                         ActiveUserResolver activeUserResolver, SystemInfoProvider systemInfoProvider,
+                         UsbGuardHealthProbe healthProbe, LongSupplier monotonicTime,
+                         Executor policyWorker, TaskScheduler scheduler, HeartbeatBackoff backoff,
+                         FileMonitorState fileMonitor, FileActivityForwarder fileActivity) {
         this.endpointManager = endpointManager;
         this.adminServerClient = adminServerClient;
         this.policySyncService = policySyncService;
@@ -105,6 +118,8 @@ public class HeartbeatCoordinator {
         this.policyWorker = policyWorker;
         this.scheduler = scheduler;
         this.backoff = backoff;
+        this.fileMonitor = fileMonitor;
+        this.fileActivity = fileActivity;
     }
 
     // Preserve the existing six-argument construction route used outside Spring.
@@ -128,6 +143,8 @@ public class HeartbeatCoordinator {
 
     @EventListener(ApplicationReadyEvent.class)
     public void start() {
+        // Restore the saved flag before any heartbeat can advertise a revision.
+        if (fileMonitor != null) fileMonitor.restoreAtStartup();
         heartbeat = scheduler.schedule(this::runScheduledCycle, context -> {
             var completed = context.lastCompletion();
             if (completed == null) return context.getClock().instant().plusMillis(backoff.initialDelayMs());
@@ -201,6 +218,7 @@ public class HeartbeatCoordinator {
                 .operatingSystem(systemInfoProvider == null ? null : systemInfoProvider.getOperatingSystem())
                 .currentUser(currentUser)
                 .usbGuardStatus(healthProbe == null ? "UNKNOWN" : healthProbe.measure(recentVerification()))
+                .fileMonitorStatus(fileMonitor == null ? null : fileMonitor.status())
                 .build();
 
         Optional<HeartbeatResponse> responseOpt = adminServerClient.sendHeartbeat(request, agentToken);
@@ -249,6 +267,7 @@ public class HeartbeatCoordinator {
 
         // 5. Nếu Server đang ONLINE, gửi bù các sự kiện cũ trong hàng đợi spool ngoại tuyến
         eventSenderService.requestOutboxDrain();
+        if (fileActivity != null && "OK".equals(response.getStatus())) fileActivity.requestDrain(registration);
     }
 
     private boolean recentVerification() {
@@ -263,7 +282,8 @@ public class HeartbeatCoordinator {
         }
         reconnectPending = true;
         if (policyInProgress.compareAndSet(false, true)) {
-            submit(registration, () -> policySyncService.recoverOffline(registration));
+            var fence = revisionFence(registration, connectionEpoch);
+            submit(registration, () -> policySyncService.recoverOffline(registration, fence));
         }
     }
 
@@ -276,11 +296,14 @@ public class HeartbeatCoordinator {
         lastVerificationAttempt = now;
         submit(registration, () -> {
             if (reconnect) policySyncService.recheckRevokeAfterReconnect();
-            var fence = new PolicySyncService.RevisionFence(revisionPublication,
-                    revision -> isCurrent(registration, epoch, revision));
+            var fence = revisionFence(registration, epoch);
             boolean verified = policySyncService.syncPolicy(registration, desired, user, fence);
             lastVerification = verified ? new Verification(epoch, monotonicTime.getAsLong()) : null;
         });
+    }
+
+    private PolicySyncService.RevisionFence revisionFence(EndpointRegistration registration, long epoch) {
+        return new PolicySyncService.RevisionFence(revisionPublication, revision -> isCurrent(registration, epoch, revision));
     }
 
     private boolean isCurrent(EndpointRegistration registration, long epoch, long revision) {

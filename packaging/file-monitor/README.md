@@ -8,7 +8,7 @@ The package creates `/var/lib/usbshield-file-monitor` with tmpfiles. Queue segme
 
 After processing, the Agent atomically renames a regular file into `agent/cursor`. Its contents are the decimal segment ID, one ASCII space, the decimal byte offset and an optional LF. The queue helper removes acknowledged segments and retains the prefix needed to recover any unmatched `START`. The active segment advances to a new ID before an acknowledged active segment is removed. The helper syncs each append and the directory entries for new or removed segments. It truncates an incomplete tail after a restart and records a matching `FINISH` with state `UNKNOWN` and cause `RESTART` for unmatched `START` records.
 
-The queue is limited to 64 MiB or 20,000 records. Admission reserves one maximum-sized line for each pending `FINISH` and space for a `GAP`. Saturation records a queue `GAP` and drops new activity until space becomes available. Transfer completions use the reserved space. USB queue overflow ends active copies with `UNKNOWN/OVERFLOW`. Home overflow affects inference only. `GAP.operation` identifies `usb`, `home` or `queue`.
+The queue is limited to 64 MiB or 20,000 records. Admission reserves one maximum-sized line for each pending `FINISH` and space for a `GAP`. Saturation records a `GAP` with `operation=queue` and `cause=QUEUE_FULL`, then drops new activity until space becomes available. Transfer completions use the reserved space. USB queue overflow ends active copies with `UNKNOWN/OVERFLOW`. Home overflow affects inference only. The `usb` and `home` GAP operations use `cause=OVERFLOW`.
 
 The Agent atomically writes `agent/enabled` with `0` or `1` and optional LF. Only regular files owned by the `usbshield` user and at most 64 bytes can supply these Agent inputs. The last valid flag is stored in `state/enabled`. With neither flag the helper starts inactive. Disabling finishes active transfers as `UNKNOWN/DISABLED` and removes marks.
 
@@ -23,11 +23,11 @@ The Agent atomically writes `agent/enabled` with `0` or `1` and optional LF. Onl
 | `sizeBytes`, `sourceSizeBytes` | Byte counts when available. |
 | `linuxUsername`, `program`, `exe`, `occurredAt` | Optional Linux attribution and UTC event time. |
 | `groupId`, `fileCount` | Group identifier shared by file details and their folder summary. The summary records file count and total bytes. Its state is `DONE` unless a file finishes in another state, in which case the summary keeps the state and cause of the most recently finalized file with a non-`DONE` state. |
-| `device` | USB port, VID:PID, optional serial and a boolean `ambiguous`. |
+| `device` | Every record has this object with boolean `ambiguous` and optional fields `port`, `vidPid`, `serial`. Their `Lossy` and `B64` fields also belong inside this object. A `GAP` has only `ambiguous: false` in its `device` object. |
 
 `FINISH` repeats the transfer metadata so it can be processed independently of `START`. Empty strings and absent optional fields indicate unknown or inapplicable values. `UNSUPPORTED` with operation `UNSUPPORTED_FILESYSTEM` reports a USB mount outside the supported driver. Operation `UNSUPPORTED_FANOTIFY_MARK` reports an NTFS3 mount that could not be watched. The helper skips that mount until it is removed and continues to watch other mounts.
 
-The serializer escapes C0 controls, U+007F, U+2028, U+2029, quotes and backslashes with `\uXXXX`. Invalid UTF-8 is replaced by U+FFFD. The affected field also has `<field>Lossy: true` and `<field>B64` containing the retained original bytes. Names are at most 255 bytes, paths 4,096 bytes, and program and executable names 256 bytes. The entire line is at most 16 KiB including LF. When a limit requires cutting a field, the record has `truncated: true`.
+The serializer escapes C0 controls, U+007F, U+2028, U+2029, quotes and backslashes with `\uXXXX`. Each invalid UTF-8 byte is replaced by U+FFFD, which uses three UTF-8 bytes. The affected field also has `<field>Lossy: true` and `<field>B64` containing the retained original bytes. Limits apply to the original bytes and the UTF-8 text after JSON decoding. File names have a limit of 255 bytes, paths 4,096, `program`, `exe` and `linuxUsername` 256 each, `groupId` 64, `device.port` and `device.serial` 255 each, and `device.vidPid` 9. The entire line is at most 16 KiB including LF. When a limit requires cutting a field, the record has `truncated: true`.
 
 ## Observation limits
 

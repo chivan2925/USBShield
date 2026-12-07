@@ -1,15 +1,8 @@
 package com.group.usbshield.server;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.group.usbshield.server.auth.AdminProvisioningService;
-import com.group.usbshield.server.auth.AdminUserRepository;
-import com.group.usbshield.server.auth.WorkspaceRepository;
-import com.group.usbshield.server.device.UsbDevice;
-import com.group.usbshield.server.device.UsbDeviceRepository;
 import com.group.usbshield.server.endpoint.Endpoint;
 import com.group.usbshield.server.endpoint.EndpointRepository;
-import org.flywaydb.core.Flyway;
-import org.flywaydb.core.api.MigrationVersion;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -36,21 +29,35 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class UsbDeviceStateProjectionTest {
     private static final String HASH = "synthetic-shared-hash";
     private static final Instant WHEN = Instant.parse("2026-11-01T10:00:00Z");
+    private static final String AGENT_TOKEN = WorkspaceTestData.digest(UUID.randomUUID().toString());
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) {
         TestPostgresSchemas.register(registry, UsbDeviceStateProjectionTest.class);
-        registry.add("spring.flyway.target", () -> "11");
+        // Seed V11 with JDBC before Hibernate starts. Spring then runs the real V12 backfill and V13.
+        var legacy = TestPostgresSchemas.flywayFor(UsbDeviceStateProjectionTest.class).target("11").load();
+        legacy.migrate();
+        var sql = new JdbcTemplate(legacy.getConfiguration().getDataSource());
+        long a = legacyWorkspace(sql, WorkspaceTestData.ADMIN);
+        long b = legacyWorkspace(sql, "projection-other");
+        legacyEndpoint(sql, a, "EP-PROJECTION-A", "host-a");
+        legacyEndpoint(sql, b, "EP-PROJECTION-B", "host-b");
+        long deviceA = device(sql, a, HASH, null);
+        event(sql, a, "EP-PROJECTION-A", deviceA, "CONNECTED", "BLOCKED", WHEN);
+        event(sql, a, "EP-PROJECTION-A", deviceA, "DISCONNECTED", "BLOCKED", WHEN);
+        event(sql, a, "EP-PROJECTION-A", deviceA, "POLICY_ALLOW_APPLIED", "ALLOWED", WHEN.plusSeconds(1));
+        event(sql, a, "EP-PROJECTION-A", deviceA, "POLICY_REVOKE_APPLIED", "BLOCKED", WHEN.plusSeconds(2));
+        event(sql, a, "EP-PROJECTION-A", deviceA, "POLICY_APPLIED", "ALLOWED", WHEN.plusSeconds(3));
+        event(sql, a, "EP-PROJECTION-A", device(sql, a, null, "same-serial"), "CONNECTED", "BLOCKED", WHEN);
+        event(sql, a, "EP-PROJECTION-A", device(sql, a, null, "same-serial"), "DISCONNECTED", "BLOCKED", WHEN.plusSeconds(1));
+        event(sql, a, "EP-PROJECTION-A", device(sql, a, null, null), "CONNECTED", "DETECTED", WHEN);
+        event(sql, a, "EP-PROJECTION-A", device(sql, a, null, null), "CONNECTED", "DETECTED", WHEN);
+        event(sql, b, "EP-PROJECTION-B", device(sql, b, HASH, null), "CONNECTED", "ALLOWED", WHEN);
     }
 
     @Autowired WorkspaceTestData workspace;
-    @Autowired AdminProvisioningService admins;
-    @Autowired AdminUserRepository users;
-    @Autowired WorkspaceRepository workspaces;
     @Autowired EndpointRepository endpoints;
-    @Autowired UsbDeviceRepository devices;
     @Autowired JdbcTemplate jdbc;
-    @Autowired Flyway flyway;
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired javax.sql.DataSource dataSource;
@@ -75,32 +82,12 @@ class UsbDeviceStateProjectionTest {
     @Test
     void migrationAndLiveEventIngestMatchTheOriginalLatestQuery() throws Exception {
         long a = workspace.workspaceId();
-        admins.create("projection-other", WorkspaceTestData.PASSWORD);
-        long b = workspaces.findByOwnerAdminId(users.findByUsername("projection-other").orElseThrow().getId())
-                .orElseThrow().getId();
-        String token = WorkspaceTestData.digest(UUID.randomUUID().toString());
-        endpoint(a, "EP-PROJECTION-A", "host-a", token);
-        endpoint(b, "EP-PROJECTION-B", "host-b", token);
-
-        long deviceA = device(a, HASH, null);
-        event(a, "EP-PROJECTION-A", deviceA, "CONNECTED", "BLOCKED", WHEN);
-        event(a, "EP-PROJECTION-A", deviceA, "DISCONNECTED", "BLOCKED", WHEN);
-        event(a, "EP-PROJECTION-A", deviceA, "POLICY_ALLOW_APPLIED", "ALLOWED", WHEN.plusSeconds(1));
-        event(a, "EP-PROJECTION-A", deviceA, "POLICY_REVOKE_APPLIED", "BLOCKED", WHEN.plusSeconds(2));
-        event(a, "EP-PROJECTION-A", deviceA, "POLICY_APPLIED", "ALLOWED", WHEN.plusSeconds(3));
-        event(a, "EP-PROJECTION-A", device(a, null, "same-serial"), "CONNECTED", "BLOCKED", WHEN);
-        event(a, "EP-PROJECTION-A", device(a, null, "same-serial"), "DISCONNECTED", "BLOCKED", WHEN.plusSeconds(1));
-        event(a, "EP-PROJECTION-A", device(a, null, null), "CONNECTED", "DETECTED", WHEN);
-        event(a, "EP-PROJECTION-A", device(a, null, null), "CONNECTED", "DETECTED", WHEN);
-        event(b, "EP-PROJECTION-B", device(b, HASH, null), "CONNECTED", "ALLOWED", WHEN);
-
-        Flyway.configure().configuration(flyway.getConfiguration()).target(MigrationVersion.LATEST).load().migrate();
         assertEquivalent();
 
-        postEvent(token, WHEN.plusSeconds(10), "CONNECTED", "BLOCKED", "observed-host-a");
-        postEvent(token, WHEN.plusSeconds(8), "DISCONNECTED", "BLOCKED", null);
-        postEvent(token, WHEN.plusSeconds(12), "POLICY_APPLIED", "ALLOWED", null);
-        postEvent(token, WHEN.plusSeconds(10), "CONNECTED", "ALLOWED", null);
+        postEvent(AGENT_TOKEN, WHEN.plusSeconds(10), "CONNECTED", "BLOCKED", "observed-host-a");
+        postEvent(AGENT_TOKEN, WHEN.plusSeconds(8), "DISCONNECTED", "BLOCKED", null);
+        postEvent(AGENT_TOKEN, WHEN.plusSeconds(12), "POLICY_APPLIED", "ALLOWED", null);
+        postEvent(AGENT_TOKEN, WHEN.plusSeconds(10), "CONNECTED", "ALLOWED", null);
         assertEquivalent();
 
         jdbc.update("UPDATE endpoints SET hostname='renamed-host-a' WHERE workspace_id = ? AND endpoint_id = ?", a,
@@ -144,13 +131,33 @@ class UsbDeviceStateProjectionTest {
                 .endpointId(id).hostname(hostname).agentTokenHash(WorkspaceTestData.digest(token)).build());
     }
 
-    private long device(long workspaceId, String hash, String serial) {
-        return devices.save(UsbDevice.builder().workspaceId(workspaceId).deviceHash(hash).serialNumber(serial)
-                .vendorId("0951").productId("1665").build()).getId();
+    private static long legacyWorkspace(JdbcTemplate sql, String username) {
+        return sql.queryForObject("""
+                WITH owner AS (
+                    INSERT INTO admin_users (username, password_hash, created_at)
+                    VALUES (?, 'unused-mock-session-password', CURRENT_TIMESTAMP) RETURNING id
+                )
+                INSERT INTO workspaces (owner_admin_id) SELECT id FROM owner RETURNING id
+                """, Long.class, username);
     }
 
-    private void event(long workspace, String endpoint, long device, String type, String decision, Instant time) {
-        jdbc.update("""
+    private static void legacyEndpoint(JdbcTemplate sql, long workspace, String id, String name) {
+        sql.update("""
+                INSERT INTO endpoints (workspace_id, endpoint_id, hostname, installation_id, agent_token_hash,
+                                       status, policy_version, applied_policy_version)
+                VALUES (?, ?, ?, ?, ?, 'OFFLINE', 1, 0)
+                """, workspace, id, name, UUID.randomUUID(), WorkspaceTestData.digest(AGENT_TOKEN));
+    }
+
+    private static long device(JdbcTemplate sql, long workspaceId, String hash, String serial) {
+        return sql.queryForObject("""
+                INSERT INTO usb_devices (workspace_id, device_hash, serial_number, vendor_id, product_id, created_at)
+                VALUES (?, ?, ?, '0951', '1665', CURRENT_TIMESTAMP) RETURNING id
+                """, Long.class, workspaceId, hash, serial);
+    }
+
+    private static void event(JdbcTemplate sql, long workspace, String endpoint, long device, String type, String decision, Instant time) {
+        sql.update("""
                 INSERT INTO usb_events (workspace_id, endpoint_id, usb_device_id, linux_username,
                     event_type, decision, occurred_at, received_at)
                 VALUES (?, ?, ?, 'UNKNOWN', ?, ?, ?, ?)

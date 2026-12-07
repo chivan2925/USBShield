@@ -26,6 +26,10 @@ public class PolicyResponse {
     private List<RevokeObligation> revokeObligations;
     @JsonSetter(nulls = Nulls.FAIL)
     private RevokeObservation revokeObservation;
+    @JsonSetter(nulls = Nulls.FAIL)
+    private Integer fileMonitorContract;
+    @JsonSetter(nulls = Nulls.FAIL)
+    private Boolean fileMonitorEnabled;
     @JsonIgnore
     private boolean whitelistReceived;
 

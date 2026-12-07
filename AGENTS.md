@@ -10,11 +10,9 @@
 
 ## Mức độ (Owner 07/12/2026)
 
-- USBShield là đồ án môn học, không có người dùng thật. Không lấy "ảnh hưởng người dùng thật" làm lý do mở rộng scope.
-- Plan, code và test tập trung vào luồng chính. Không theo đuổi edge case nhỏ (ví dụ tên tệp quá N ký tự) qua nhiều vòng sửa.
-- Reviewer chỉ chặn khi có lỗi luồng chính, lỗ hổng bảo mật rõ ràng, mất dữ liệu, hoặc test/CI đỏ. Phần còn lại ghi là nit không chặn. Mục tiêu là ACCEPT ngay vòng đầu nếu luồng chính đúng.
-- Tester native chỉ nghiệm thu luồng cơ bản. Hướng dẫn nghiệm thu chỉ ghi ca cơ bản.
-- Nếu repo có `graphify-out/`, dùng `graphify query` để khoanh vùng trước khi đọc rộng. Với Java, ưu tiên công cụ symbol của Serena nếu có.
+- Đồ án môn học: plan, code, test và nghiệm thu chỉ theo luồng chính, bỏ edge case nhỏ.
+- Reviewer chỉ chặn lỗi luồng chính, bảo mật rõ, mất dữ liệu hoặc CI đỏ. Còn lại là nit.
+- Có `graphify-out/` thì `graphify query` trước khi đọc rộng. Java ưu tiên Serena.
 
 ## Nhánh và phạm vi
 

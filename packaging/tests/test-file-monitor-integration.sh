@@ -13,12 +13,18 @@ skip() {
     exit 0
 }
 
+stage() {
+    step=$1
+    printf 'fixture: %s\n' "$step" >&2
+}
+
+stage 'Check runner and fixture prerequisites'
 [[ $(id -u) == 0 ]] || skip 'integration fixture requires root'
 [[ $(ps -p 1 -o comm=) == systemd ]] || skip 'runner has no systemd'
 if ! grep -qw ntfs3 /proc/filesystems; then
     modprobe ntfs3 2>/dev/null || skip 'runner has no ntfs3 module'
 fi
-for needed in mkfs.ntfs losetup mount umount runuser python3 systemd-tmpfiles dd; do
+for needed in mkfs.ntfs losetup mount umount runuser python3 systemd-tmpfiles dd findmnt; do
     command -v "$needed" >/dev/null || skip "runner lacks $needed"
 done
 losetup --find >/dev/null 2>&1 || skip 'runner has no usable loop device'
@@ -31,7 +37,9 @@ if getent passwd "$lab_user" >/dev/null || [[ -e /home/$lab_user ]]; then
     exit 1
 fi
 
-work=$(mktemp -d /run/usbshield-fm-test.XXXXXXXX)
+stage 'Create fixture workspace on a mount that allows execution'
+# The fixture unit executes the helper from this directory.
+work=$(mktemp -d /var/tmp/usbshield-fm-test.XXXXXXXX)
 mountpoint="/media/${work##*/}"
 zero_mount="$mountpoint-zero"
 unit="/run/systemd/system/$name"
@@ -41,15 +49,17 @@ created_agent=0
 created_lab=0
 created_store=0
 cleanup() {
-    if [[ $? -ne 0 ]]; then
-        journalctl -u "$name" -b --since '-3 min' --no-pager -o cat |
-            awk '/file-monitor (overflow|stopped|home_mark_removed)/ { print }' || :
+    local status=$?
+    if [[ $status -ne 0 ]]; then
+        printf 'fixture: failed (%s) during %s\n' "$status" "$step" >&2
+        systemctl show -p Result,ExecMainCode,ExecMainStatus "$name" >&2 || :
+        journalctl -u "$name" -b --no-pager >&2 || :
     fi
     systemctl stop "$name" 2>/dev/null || :
     if mountpoint -q -- "$zero_mount"; then umount -- "$zero_mount" || :; fi
     if mountpoint -q -- "$mountpoint"; then umount -- "$mountpoint" || :; fi
-    if [[ -n $zero_loop ]]; then losetup -d -- "$zero_loop" || :; fi
-    if [[ -n $loop ]]; then losetup -d -- "$loop" || :; fi
+    if [[ -n $zero_loop ]]; then losetup -d "$zero_loop" || :; fi
+    if [[ -n $loop ]]; then losetup -d "$loop" || :; fi
     rm -f -- "$unit" "$unit.d/fixture.conf"
     rmdir -- "$unit.d" "$mountpoint" "$zero_mount" 2>/dev/null || :
     systemctl daemon-reload
@@ -59,6 +69,13 @@ cleanup() {
     rm -rf -- "$work"
 }
 trap cleanup EXIT
+work_options=$(findmnt -no OPTIONS --target "$work")
+if [[ ,$work_options, == *,noexec,* ]]; then
+    printf 'fixture: %s is on a noexec mount\n' "$work" >&2
+    exit 1
+fi
+
+stage 'Prepare fixture accounts, mount points and queue'
 chmod 0755 "$work"
 mkdir -- "$mountpoint" "$zero_mount"
 if ! getent passwd usbshield >/dev/null; then
@@ -73,9 +90,11 @@ systemd-tmpfiles --create "$repo/packaging/file-monitor/usbshield-file-monitor.c
 printf '1\n' > "$store/agent/enabled"
 chown usbshield:usbshield "$store/agent/enabled"
 chmod 0640 "$store/agent/enabled"
+stage 'Format and attach the primary NTFS image'
 truncate -s 96M "$work/fixture.img"
 mkfs.ntfs -F -Q "$work/fixture.img" >"$work/mkfs.log" 2>&1
 loop=$(losetup --find --show "$work/fixture.img")
+stage 'Format and attach the zero-serial NTFS image'
 truncate -s 96M "$work/zero-serial.img"
 mkfs.ntfs -F -Q "$work/zero-serial.img" >"$work/mkfs-zero.log" 2>&1
 # Change only the synthetic image, before it is attached to a loop device.
@@ -92,6 +111,7 @@ fixture_device() {
     printf '%s\n' "$serial" > "$ancestry/../../serial"
     ln -s "fixture/$port/$port:1.0/block" "$work/sys/$device_id"
 }
+stage 'Install the fixture unit, helper and synthetic USB ancestry'
 fixture_device "$loop" 5-1 test-device
 fixture_device "$zero_loop" 5-2 zero-serial-device
 mkdir -p "$unit.d"
@@ -104,8 +124,11 @@ ExecStart=$work/helper
 BindReadOnlyPaths=$work/sys:/sys/dev/block
 EOF
 
+stage 'Reload the systemd fixture unit'
 systemctl daemon-reload
+stage 'Start fixture unit'
 systemctl start "$name"
+stage 'Check fixture unit state and capture its process identity'
 systemctl is-active --quiet "$name"
 invocation=$(systemctl show -p InvocationID --value "$name")
 helper_pid=$(systemctl show -p MainPID --value "$name")
@@ -115,9 +138,12 @@ same_helper() {
        $(systemctl show -p InvocationID --value "$name") == "$invocation" ]]
 }
 ntfs_options="rw,exec,uid=$(id -u "$lab_user"),gid=$(id -g "$lab_user"),umask=0077"
+stage 'Mount the primary NTFS3 volume'
 mount -t ntfs3 -o "$ntfs_options" "$loop" "$mountpoint"
 sleep 2
+stage 'Mount the zero-serial NTFS3 volume'
 mount -t ntfs3 -o "$ntfs_options" "$zero_loop" "$zero_mount"
+stage 'Check the zero-serial notice and fixture process identity'
 python3 - "$store/queue" <<'PY'
 import json
 import pathlib
@@ -135,6 +161,7 @@ else:
 PY
 same_helper
 
+stage 'Exercise copy to USB, read, rename, delete and exec on the primary volume'
 runuser -u "$lab_user" -- bash -eu -c '
     usb=$1
     head -c 16777216 /dev/zero > "$HOME/fixture-source"
@@ -155,6 +182,7 @@ runuser -u "$lab_user" -- bash -eu -c '
 ' fixture "$mountpoint"
 same_helper
 
+stage 'Try a UTF-8 filename above 255 bytes'
 long_name_status=$(runuser -u "$lab_user" -- python3 - "$mountpoint" <<'PY'
 import errno
 import pathlib
@@ -176,6 +204,7 @@ if [[ $long_name_status == rejected ]]; then
 fi
 same_helper
 
+stage 'Copy from USB to home'
 runuser -u "$lab_user" -- python3 - "$mountpoint/fixture-copy" "$lab_home/fixture-copy" <<'PY'
 import shutil
 import sys
@@ -214,6 +243,7 @@ for entry in entries:
 PY
     same_helper
 }
+stage 'Check home mark expiry and copy an unrelated home file'
 before=$(home_count)
 [[ $before =~ ^[0-9]+$ ]]
 home_mark_absent
@@ -223,6 +253,7 @@ after=$(home_count)
 [[ $after == "$before" ]]
 printf 'PASS unrelated large home copy: home events added = %s\n' "$((after - before))"
 
+stage 'Check final USB activity and release of USB descriptors'
 runuser -u "$lab_user" -- mkdir "$mountpoint/fixture-detach"
 python3 - "$store/queue" "$helper_pid" "$mountpoint" <<'PY'
 import json
@@ -261,12 +292,14 @@ else:
     raise AssertionError('final USB event or descriptor release not observed before unmount')
 PY
 same_helper
+stage 'Unmount the primary volume and stop the fixture unit'
 umount -- "$mountpoint"
 same_helper
 systemctl stop "$name"
 journalctl -u "$name" -b --since '-3 min' --no-pager -o cat |
     awk '/file-monitor stopped: home_events=[0-9]+/ { print }'
 
+stage 'Verify the final queue records'
 python3 - "$store/queue" "$long_name_status" <<'PY'
 import json
 import pathlib

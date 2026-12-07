@@ -92,10 +92,21 @@ Test:
 - Job hằng ngày (dùng `@EnableScheduling` thêm bằng một lớp cấu hình riêng; slice `file-activity-sync` dùng lại lớp này) xóa trong `usb_events`:
   - sự kiện nhận (`received_at`) trước 30 ngày;
   - sự kiện cũ nhất vượt 200.000 mỗi workspace, theo `(received_at, ingest_order)`. Dòng được giữ (mục dưới) tính vào mức 200.000 nhưng không bao giờ bị xóa; khi chỉ còn dòng được giữ thì job dừng, để mỗi lần chạy luôn kết thúc.
-- **Luôn giữ sự kiện mới nhất của mỗi cặp (endpoint, `usb_device_id`)** với `usb_device_id IS NOT NULL`, kể cả khi cũ hơn 30 ngày. "Mới nhất" là lớn nhất theo `(received_at, ingest_order)`. Sự kiện có `usb_device_id` NULL không được giữ riêng. Điều kiện Allow (`EndpointPolicyService.java:64`) yêu cầu USB đã từng được endpoint báo lên; xóa hết sự kiện của cặp đó sẽ làm Allow bị từ chối. Bảng `usb_device_states` (V12) không bị job đụng tới.
+- **Luôn giữ sự kiện mới nhất của mỗi cặp (endpoint, `usb_device_id`) khi USB có HASH**, tức dòng `usb_devices` tương ứng có `device_hash IS NOT NULL`, kể cả khi cũ hơn 30 ngày. "Mới nhất" là lớn nhất theo `(received_at, ingest_order)`. Điều kiện kiểm bằng join khóa chính sang `usb_devices`, không cần index mới.
+  - Lý do giữ: điều kiện Allow (`EndpointPolicyService.java:64`) yêu cầu USB đã từng được endpoint báo lên; xóa hết sự kiện của cặp đó sẽ làm Allow bị từ chối.
+  - Allow cũng từ chối USB không có HASH hợp lệ (`EndpointPolicyService.java:69`), nên giữ sự kiện của USB không có HASH không bảo vệ gì. Mặt khác, `UsbCatalogWriter.observe` tạo một dòng `usb_devices` mới cho mỗi sự kiện của USB không có HASH và không có serial. Nếu giữ cả nhóm này thì mỗi sự kiện như vậy là "mới nhất" của cặp riêng, không bao giờ bị xóa, và bảng tăng không giới hạn.
+  - Sự kiện có `usb_device_id` NULL, hoặc của USB không có HASH, bị xóa theo ngày và số lượng như mọi sự kiện khác.
+- **Projection `usb_device_states` (V12).** USB không có HASH và không có serial dùng định danh `event:<id>` (view `usb_device_observations`), nên mỗi sự kiện như vậy là một dòng riêng. Truy vấn `LATEST` trước V12 tự bỏ các dòng này khi sự kiện bị xóa. Projection thì giữ mãi, làm trang USB lệch dữ liệu còn lại và bảng tăng không giới hạn. Vì vậy:
+  - trong cùng giao dịch với mỗi lô xóa, job xóa dòng `usb_device_states` khớp `(workspace_id, endpoint_id, identity_key)` của đúng các sự kiện vừa xóa. Lấy bộ id bằng `DELETE … RETURNING workspace_id, endpoint_id, id` (hoặc đúng tập id đã chọn cho lô). Dựng `identity_key` bằng cùng biểu thức với view, `CONCAT('event:', CAST(id AS VARCHAR))`. Bộ ba này là khóa chính của bảng, nên không cần thêm index;
+  - không đụng dòng `hash:` và `serial:`. Các dòng này giữ quan sát mới nhất của USB, kể cả khi sự kiện gốc đã bị xóa.
+  - Giới hạn đã biết, ngoài scope: dòng `usb_devices` của USB không có HASH có thể còn lại sau khi mọi sự kiện của nó bị xóa. Dòng `serial:` trong projection vẫn tham chiếu nó bằng khóa ngoại. Job không xóa `usb_devices`.
 - Không bảng nào tham chiếu `usb_events` bằng khóa ngoại (kiểm lại khi làm). Xóa theo lô (ví dụ 5.000 dòng mỗi giao dịch), log số dòng đã xóa. Phần xóa theo ngày và số lượng dùng index V12 `usb_events(workspace_id, received_at, ingest_order)`; phần giữ dòng mới nhất dùng index V12 `(workspace_id, endpoint_id, usb_device_id)`. Không thêm index ngoài V12.
 - Ghi chú trong API.md: sự kiện bị xóa thì Agent gửi lại cùng `eventId` sẽ được nhận như mới; outbox Agent không giữ sự kiện lâu tới 30 ngày trong vận hành bình thường.
-- Test với `Clock` giả: xóa đúng theo ngày và theo số lượng, hai workspace độc lập, sự kiện mới nhất của mỗi cặp được giữ, workspace chỉ còn dòng được giữ mà vẫn vượt mức thì job kết thúc, dòng có `usb_device_id` NULL bị xóa theo ngày, Allow vẫn thành công với USB chỉ còn sự kiện cũ, `/device-states` không đổi.
+- Test với `Clock` giả, nạp sự kiện qua `/api/agent/events` khi có thể: xóa đúng theo ngày và theo số lượng, hai workspace độc lập, sự kiện mới nhất của mỗi cặp có HASH được giữ, sự kiện cũ của USB không có HASH (có hoặc không có serial) bị xóa theo ngày, workspace chỉ còn dòng được giữ mà vẫn vượt mức thì job kết thúc, dòng có `usb_device_id` NULL bị xóa theo ngày, Allow vẫn thành công với USB chỉ còn sự kiện cũ. Với projection:
+  - dòng `hash:` và `serial:` và kết quả `/device-states` của chúng không đổi;
+  - dòng `event:` của sự kiện bị xóa biến mất khỏi bảng, khỏi `/device-states` và khỏi các số đếm của `/dashboard/summary`, còn dòng `event:` của sự kiện còn giữ thì vẫn còn;
+  - sau mỗi lần chạy, mọi dòng `event:` đều trỏ tới một sự kiện còn tồn tại cùng workspace và endpoint;
+  - xóa lô của workspace A không đụng projection của workspace B.
 
 **6. Tên do Agent hoặc USB báo hiển thị an toàn** (Owner duyệt 06/12/2026).
 
@@ -179,7 +190,7 @@ Ghi NOT EXECUTED trong slice.
 - API.md: ghi rõ dòng `FAILED` gồm cả lỗi body, kiểu tham số, kiểm hợp lệ và ràng buộc dữ liệu. Sửa ngữ nghĩa bộ lọc nếu bước 5 thấy tài liệu lệch server.
 - IT_SETUP_GUIDE: nếu đổi unit Agent làm khác bước chẩn đoán, cập nhật lệnh kiểm.
 - ADMIN_GUIDE: một câu về dòng `Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay`. Dòng này nghĩa là máy trạm hoặc USB đã báo chuỗi có ký tự điều khiển, ví dụ để đánh lừa cách hiển thị. Central vẫn lưu giá trị gốc. Danh tính USB là HASH.
-- ADMIN_GUIDE và ARCHITECTURE: Central giữ sự kiện USB 30 ngày hoặc 200.000 bản ghi mỗi workspace, luôn giữ lần thấy gần nhất của mỗi USB trên mỗi máy.
+- ADMIN_GUIDE và ARCHITECTURE: Central giữ sự kiện USB 30 ngày hoặc 200.000 bản ghi mỗi workspace, luôn giữ lần thấy gần nhất của mỗi USB có HASH trên mỗi máy. ARCHITECTURE thêm: retention xóa cùng lúc dòng `event:` trong `usb_device_states` của sự kiện bị xóa, còn trạng thái của USB có HASH hoặc serial vẫn giữ. Trên Tổng quan, các số đếm USB giảm theo dòng `event:` bị xóa, còn "Sự kiện đã lưu" giảm theo mọi sự kiện bị xóa.
 
 ## 8. Bàn giao
 

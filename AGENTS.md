@@ -8,6 +8,14 @@
 - **Tester native:** một thành viên chạy nghiệm thu thật trên Central Windows và Ubuntu **một lần sau khi hoàn thành mọi slice**, theo [hướng dẫn nghiệm thu](docs/LAB_ACCEPTANCE_GUIDE.md).
 - **CI GitHub Actions** chạy test tự động trên Windows và Ubuntu thay Owner. Xem [harness](.codex/HARNESS.md).
 
+## Mức độ (Owner 07/12/2026)
+
+- USBShield là đồ án môn học, không có người dùng thật. Không lấy "ảnh hưởng người dùng thật" làm lý do mở rộng scope.
+- Plan, code và test tập trung vào luồng chính. Không theo đuổi edge case nhỏ (ví dụ tên tệp quá N ký tự) qua nhiều vòng sửa.
+- Reviewer chỉ chặn khi có lỗi luồng chính, lỗ hổng bảo mật rõ ràng, mất dữ liệu, hoặc test/CI đỏ. Phần còn lại ghi là nit không chặn. Mục tiêu là ACCEPT ngay vòng đầu nếu luồng chính đúng.
+- Tester native chỉ nghiệm thu luồng cơ bản. Hướng dẫn nghiệm thu chỉ ghi ca cơ bản.
+- Nếu repo có `graphify-out/`, dùng `graphify query` để khoanh vùng trước khi đọc rộng. Với Java, ưu tiên công cụ symbol của Serena nếu có.
+
 ## Nhánh và phạm vi
 
 - Chỉ làm trên `vinhkhang` tại `chivan2925/USBShield` (ID `1384491487`).

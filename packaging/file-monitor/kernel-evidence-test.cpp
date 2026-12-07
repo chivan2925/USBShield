@@ -1,0 +1,75 @@
+#include "kernel-evidence.hpp"
+#include "file-descriptor.hpp"
+
+#include <cstdlib>
+#include <fcntl.h>
+#include <fstream>
+#include <iostream>
+#include <stdexcept>
+#include <unistd.h>
+
+using namespace monitor;
+namespace fs = std::filesystem;
+
+namespace {
+struct Root {
+    fs::path path;
+    Root() {
+        char pattern[] = "/tmp/usbshield-kernel-evidence.XXXXXX";
+        const auto result = mkdtemp(pattern);
+        if (!result) throw std::runtime_error("mkdtemp");
+        path = result;
+    }
+    ~Root() { fs::remove_all(path); }
+};
+
+void check(bool condition, const char* info) {
+    if (!condition) throw std::runtime_error(info);
+}
+}
+
+int main() {
+    auto mounts = parseMounts(
+        "43 29 8:33 / /media/user/my\\040usb rw,nosuid shared:2 - ntfs3 /dev/sdc1 rw\n"
+        "44 29 0:68 / /media/user/old\\011usb rw - fuseblk /dev/sdc1 rw,new\n"
+        "45 29 8:1 / / rw - ext4 /dev/sda1 rw\n"
+        "garbage\n");
+    check(mounts.size() == 3 && mounts[0].path == "/media/user/my usb" && mounts[0].majorMinor == "8:33" &&
+          mounts[1].path == "/media/user/old\tusb", "mountinfo fields and escapes");
+    Root root;
+    const auto usb = root.path / "devices/usb2/2-3.2";
+    const auto iface = usb / "2-3.2:1.0";
+    const auto partition = iface / "target2/block/sdc/sdc1";
+    fs::create_directories(partition);
+    fs::create_directories(root.path / "dev/block");
+    fs::create_directories(root.path / "class/block");
+    std::ofstream(usb / "idVendor") << "1234\n";
+    std::ofstream(usb / "idProduct") << "5678\n";
+    std::ofstream(usb / "serial") << "fixture-ab\n";
+    std::ofstream(iface / "bInterfaceClass") << "08\n";
+    fs::create_directory_symlink(partition, root.path / "dev/block/8:33");
+    fs::create_directory_symlink(partition, root.path / "class/block/sdc1");
+    const auto device = usbDevice(mounts[0], root.path);
+    check(device && device->port == "2-3.2" && device->vidPid == "1234:5678" && device->serial == "fixture-ab",
+          "NTFS3 block device traced to USB mass storage parent");
+    check(usbDevice(mounts[1], root.path).has_value(), "FUSE mount with USB block source is recognized");
+    check(!usbDevice(mounts[2], root.path), "non-USB block source ignored");
+    std::ofstream(iface / "bInterfaceClass", std::ios::trunc) << "03\n";
+    check(!usbDevice(mounts[0], root.path), "USB interface must be mass storage");
+    const auto process = inspectProcess(getpid());
+    check(process.start.has_value() && process.uid == getuid() && !process.program.empty() && !process.exe.empty(),
+          "process snapshot uses real starttime and caller identity");
+    int usbFd, homeFd;
+    {
+        BatchMounts batch;
+        const auto openRoot = [&] { return Fd(open(root.path.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC)); };
+        usbFd = batch.usb(7, openRoot).get();
+        homeFd = batch.home(openRoot).get();
+        check(usbFd >= 0 && homeFd >= 0 && usbFd != homeFd &&
+              batch.usb(7, openRoot).get() == usbFd && fcntl(usbFd, F_GETFD) >= 0,
+              "batch owns and reuses the short-lived descriptors");
+    }
+    check(fcntl(usbFd, F_GETFD) < 0 && errno == EBADF &&
+          fcntl(homeFd, F_GETFD) < 0 && errno == EBADF, "batch leaves zero open mount descriptors");
+    std::cout << "kernel evidence tests passed\n";
+}

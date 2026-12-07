@@ -427,7 +427,20 @@ configure_revoke_socket() {
 }
 configure_revoke_socket /etc/systemd/system/usbshield-revoke.socket.d
 
+configure_file_monitor() {
+    local start=$1
+    if ! systemd-tmpfiles --create /usr/lib/tmpfiles.d/usbshield-file-monitor.conf ||
+            ! systemctl enable usbshield-file-monitor.service; then
+        echo 'WARNING: USBShield file monitor setup failed. Inspect the service and tmpfiles status.' >&2
+        return 0
+    fi
+    if [ "$start" = yes ] && ! systemctl start usbshield-file-monitor.service; then
+        echo 'WARNING: USBShield file monitor did not start. Inspect journalctl -u usbshield-file-monitor.service.' >&2
+    fi
+}
+
 if [ ! -f /etc/usbshield-agent/agent.env ]; then
+    configure_file_monitor no
     echo 'USBShield Agent installed. Configure the Central URL and TLS before starting the Agent.'
     exit 0
 fi
@@ -447,5 +460,6 @@ if [ "$ready" -ne 1 ]; then
     exit 1
 fi
 echo 'USBShield Agent is running. Central enrollment is checked separately.'
+configure_file_monitor yes
 
 exit 0

@@ -39,7 +39,7 @@ jobs:
         run: python -B packaging/tests/test_verify_vmware_usb.py
       - name: Shell syntax
         run: |
-          git ls-files -z '*.sh' packaging/agent-deb/DEBIAN/postinst packaging/agent-deb/DEBIAN/prerm |
+          git ls-files -z '*.sh' packaging/agent-deb/DEBIAN/postinst packaging/agent-deb/DEBIAN/prerm packaging/agent-deb/DEBIAN/postrm |
             xargs -0 -n1 bash -n
       - name: Agent service identity preflight
         run: bash packaging/tests/test-agent-service-identities.sh
@@ -64,6 +64,32 @@ jobs:
           sudo apt-get install --no-install-recommends -y g++ make libusbguard-dev libqb-dev
       - name: Build and test
         run: make -C packaging/revoke-helper all test
+
+  file-monitor:
+    name: USB file monitor (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Install build and fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y g++ make libusbguard-dev libqb-dev ntfs-3g
+      - name: Build and test helper
+        run: |
+          make -C packaging/file-monitor all test
+          bash packaging/tests/test-file-monitor-unit.sh
+      - name: Test synthetic NTFS3 mount
+        run: sudo bash packaging/tests/test-file-monitor-integration.sh
+      - name: Build Agent DEB with the tested binary
+        run: USBSHIELD_FILE_MONITOR_BINARY="$PWD/target/usbshield-file-monitor/usbshield-file-monitor" bash packaging/scripts/build-deb.sh
 
   agent:
     name: Client Agent (${{ matrix.os }})

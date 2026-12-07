@@ -15,7 +15,8 @@
 [CmdletBinding()]
 param(
     [switch]$SkipJavaBuild,
-    [string]$RevokeHelperPath = ''
+    [string]$RevokeHelperPath = '',
+    [string]$FileMonitorPath = ''
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -36,19 +37,25 @@ $packageVersion = "1.0.0+build$buildStamp"
 $output = Join-Path $outputDir "usbshield-agent_${packageVersion}_amd64.deb"
 $releaseManifest = Join-Path $outputDir 'usbshield-agent.release.json'
 $jar = Join-Path $root 'client-agent/target/usbshield-agent.jar'
-if (-not $RevokeHelperPath) { $RevokeHelperPath = Join-Path $root 'target/usbshield-revoke-helper/usbshield-revoke-helper' }
-if (-not (Test-Path -LiteralPath $RevokeHelperPath -PathType Leaf)) {
-    throw 'Build the Ubuntu 24.04 amd64 Revoke helper with make -C packaging/revoke-helper all, then pass -RevokeHelperPath.'
-}
-$RevokeHelperPath = (Resolve-Path -LiteralPath $RevokeHelperPath).Path
-$elf = [IO.File]::OpenRead($RevokeHelperPath)
-try {
-    $header = [byte[]]::new(20)
-    $elf.ReadExactly($header)
-    if ([Convert]::ToHexString($header[0..5]) -cne '7F454C460201' -or $header[18] -ne 62 -or $header[19] -ne 0) {
-        throw 'Revoke helper must be a Linux amd64 ELF binary.'
+function Get-UbuntuHelper([string]$Path, [string]$Name, [string]$BuildCommand) {
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        throw "Missing $Name binary. Build it on Ubuntu 24.04 amd64 with $BuildCommand."
     }
-} finally { $elf.Dispose() }
+    $resolved = (Resolve-Path -LiteralPath $Path).Path
+    $elf = [IO.File]::OpenRead($resolved)
+    try {
+        $header = [byte[]]::new(20)
+        $elf.ReadExactly($header)
+        if ([Convert]::ToHexString($header[0..5]) -cne '7F454C460201' -or $header[18] -ne 62 -or $header[19] -ne 0) {
+            throw "$Name must be a Linux amd64 ELF binary."
+        }
+    } finally { $elf.Dispose() }
+    return $resolved
+}
+if (-not $RevokeHelperPath) { $RevokeHelperPath = Join-Path $root 'target/usbshield-revoke-helper/usbshield-revoke-helper' }
+if (-not $FileMonitorPath) { $FileMonitorPath = Join-Path $root 'target/usbshield-file-monitor/usbshield-file-monitor' }
+$RevokeHelperPath = Get-UbuntuHelper $RevokeHelperPath 'Revoke helper' 'make -C packaging/revoke-helper all'
+$FileMonitorPath = Get-UbuntuHelper $FileMonitorPath 'File monitor' 'make -C packaging/file-monitor all'
 $utf8 = [System.Text.UTF8Encoding]::new($false)
 $ascii = [System.Text.Encoding]::ASCII
 $epoch = [System.DateTimeOffset]::FromUnixTimeSeconds(0)
@@ -97,6 +104,8 @@ $data = @(
     @{ Src='packaging/revoke-helper/usbshield-revoke.acl'; Path='usr/libexec/usbshield/usbshield-revoke.acl'; Mode='0644'; Text=$true },
     @{ Src='packaging/revoke-helper/usbshield-revoke@.service'; Path='usr/lib/systemd/system/usbshield-revoke@.service'; Mode='0644'; Text=$true },
     @{ Src='packaging/revoke-helper/usbshield-revoke.socket'; Path='usr/lib/systemd/system/usbshield-revoke.socket'; Mode='0644'; Text=$true },
+    @{ Src='packaging/file-monitor/usbshield-file-monitor.service'; Path='usr/lib/systemd/system/usbshield-file-monitor.service'; Mode='0644'; Text=$true },
+    @{ Src='packaging/file-monitor/usbshield-file-monitor.conf'; Path='usr/lib/tmpfiles.d/usbshield-file-monitor.conf'; Mode='0644'; Text=$true },
     @{ Src='packaging/usbguard/prepare-boot-policy.sh'; Path='usr/libexec/usbshield/usbshield-boot-policy'; Mode='0755'; Text=$true },
     @{ Src='packaging/usbguard/40-usbshield-boot-policy.conf'; Path='usr/lib/systemd/system/usbguard.service.d/40-usbshield-boot-policy.conf'; Mode='0644'; Text=$true },
     @{ Src='packaging/desktop/usbshield-notifier.desktop'; Path='etc/xdg/autostart/usbshield-notifier.desktop'; Mode='0644'; Text=$true },
@@ -111,11 +120,16 @@ $helperEntry = 'usr/libexec/usbshield/usbshield-revoke-helper'
 $helperDest = Join-Path (Join-Path $stage 'data') $helperEntry
 [IO.File]::Copy($RevokeHelperPath, $helperDest)
 $dataEntries += [pscustomobject]@{ Path=$helperEntry; File=$helperDest; Mode='0755' }
+$monitorEntry = 'usr/libexec/usbshield/usbshield-file-monitor'
+$monitorDest = Join-Path (Join-Path $stage 'data') $monitorEntry
+[IO.File]::Copy($FileMonitorPath, $monitorDest)
+$dataEntries += [pscustomobject]@{ Path=$monitorEntry; File=$monitorDest; Mode='0755' }
 
 $control = @(
     @{ Src='packaging/agent-deb/DEBIAN/control'; Path='control'; Mode='0644' },
     @{ Src='packaging/agent-deb/DEBIAN/postinst'; Path='postinst'; Mode='0755' },
-    @{ Src='packaging/agent-deb/DEBIAN/prerm'; Path='prerm'; Mode='0755' }
+    @{ Src='packaging/agent-deb/DEBIAN/prerm'; Path='prerm'; Mode='0755' },
+    @{ Src='packaging/agent-deb/DEBIAN/postrm'; Path='postrm'; Mode='0755' }
 )
 $controlEntries = @()
 foreach ($item in $control) {

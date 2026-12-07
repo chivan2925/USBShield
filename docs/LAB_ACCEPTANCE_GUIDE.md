@@ -52,9 +52,17 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 | E18 | Đăng xuất mọi phiên desktop rồi cắm USB. Dừng notifier của phiên rồi cắm lại | Sự kiện vẫn ghi với người dùng **Chưa xác định**. Bảo vệ không đổi khi không có thông báo |
 | E19 | Thu hồi khi đang chép tệp lớn vào USB, với USB nhiều phân vùng, và khi rút USB giữa chừng. Khoảng boot: giữ một USB còn Allow và một USB vừa Revoke đã ACK. Tắt nguồn VM (**Power Off**), bật lại và cắm cả hai USB ngay khi màn hình đăng nhập hiện, trước khi Agent chạy xong | Chặn trực tiếp không cần rút. Có thể mất dữ liệu đang ghi. Thất bại không bao giờ báo thành công. Khi boot, cả hai USB bị chặn ngay từ đầu. Sau khi Agent khôi phục, USB còn Allow dùng được (có thể cần rút và cắm lại), USB đã Revoke vẫn bị chặn |
 | E20 | Bằng user thường: `ls -l /run/usbshield-revoke.sock`, thử `python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/run/usbshield-revoke.sock')"`, thử sửa tệp trong `/etc/usbshield-agent` | Kết nối socket bị từ chối quyền. Không sửa được cấu hình |
-| E21 | Theo dõi tệp trên USB NTFS: chép tệp và thư mục hai chiều bằng GNOME Files và `cp`, đọc, đổi tên, xóa, thu hồi giữa lúc chép, mất LAN, tắt theo dõi | Theo [ADR 0005](adr/0005-usb-file-activity.md). **Mục tiêu, chưa triển khai**: ghi `NOT EXECUTED` cho đến khi slice theo dõi tệp bổ sung bước chi tiết |
+| E21 | Theo dõi tệp trên USB NTFS. Chạy phần [nghiệm thu helper](#kiểm-helper-theo-dõi-tệp-usb-e21) sau khi Agent có hỗ trợ ghi cờ | Kiểm driver `ntfs3`, queue, tháo an toàn, CPU khi chép trong home và cờ tắt sau reboot. Ghi `NOT EXECUTED` cho đến nghiệm thu tổng |
 | E22 | Chạy các bước [kiểm tra boot và phục hồi trên Ubuntu](#kiểm-tra-boot-và-phục-hồi-trên-ubuntu-e22) | Cả ba unit tự lên, link enable của socket nằm dưới `usbguard.service.wants` và không có ordering cycle. Heartbeat, Allow/Revoke và phục hồi rule sau khi USBGuard bị kill hoạt động như mô tả |
 | E23 | Chạy các bước [đo độ trễ Admin khi Agent gửi bù](#đo-độ-trễ-admin-khi-agent-gửi-bù-e23) trên Windows Central đã cài với hai Ubuntu guest | Ghi p95 và lỗi theo từng route trong lúc gửi bù. Ghi riêng kết quả job `load` của CI |
+
+### Kiểm helper theo dõi tệp USB (E21)
+
+1. Dùng USB thử chứa dữ liệu tổng hợp. Sau khi Allow và mount, chạy `findmnt -no FSTYPE --target <đường-dẫn-mount>` và kiểm kết quả là `ntfs3`. Ghi giá trị `cat /proc/sys/kernel/pid_max` và kết quả `systemctl is-active usbshield-file-monitor`.
+2. Sau khi Agent đăng ký và ghi cờ bật, chép tệp hai chiều, đọc, đổi tên và xóa một tệp thử. Đếm dòng queue tại máy bằng `sudo find /var/lib/usbshield-file-monitor/queue -maxdepth 1 -name '*.jsonl' -exec wc -l {} +`. Ghi số dòng và thời điểm, giữ nội dung trên máy. Nếu Agent đồng thời đọc queue, đối chiếu số dòng ngay trong khi tạo hoạt động hoặc trên lượt test cô lập. Chép thử riêng bằng `cp` và GNOME Files. Với mỗi công cụ, ghi số bản ghi chép có cả người dùng và chương trình trên tổng số bản ghi chép quan sát được.
+3. Dùng **Tháo USB an toàn** trong GNOME Files khi helper đang active và vừa xử lý sự kiện. Ghi PASS nếu tháo được trên cùng lượt.
+4. Khi đã tháo USB và helper vẫn chạy, chép tệp tổng hợp dung lượng lớn trong home. Ghi CPU của tiến trình helper và kiểm không có hoạt động USB mới.
+5. Tắt theo dõi bằng policy khi slice đồng bộ đã sẵn sàng. Sau khi Agent ghi cờ tắt, ngắt LAN rồi reboot Ubuntu. Lặp thao tác trên USB thử đã Allow và kiểm không có bản ghi mới.
 
 ### Kiểm audit Allow bị từ chối (E14)
 

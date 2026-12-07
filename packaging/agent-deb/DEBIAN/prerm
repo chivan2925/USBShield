@@ -92,4 +92,9 @@ else
     echo "USBShield Agent service stopped for package upgrade (service remains enabled)."
 fi
 
+if [ -f /usr/lib/systemd/system/usbshield-file-monitor.service ]; then
+    systemctl stop usbshield-file-monitor.service || true
+    systemctl disable usbshield-file-monitor.service || true
+fi
+
 exit 0

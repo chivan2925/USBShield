@@ -60,6 +60,12 @@ Nếu reconcile rules thất bại sau khi Agent đã xác thực và lưu check
 
 Gói Agent R1 bật Allow/Revoke native (`native-revoke-enabled: true` trong cấu hình gói) trên cấu hình Ubuntu 24.04 amd64 được hỗ trợ. Cấu hình mặc định khi chạy từ source để giá trị này `false`. Agent gửi một HASH tới helper riêng qua Unix socket. Helper xác thực UID của Agent và danh tính tiến trình USBGuard, chọn Mass Storage trên cùng kết nối rồi xác minh lại định danh, `authorized=0` và việc các block device dưới đúng node USB đã biến mất. systemd chạy USBGuard foreground để PID tạo listener khớp `MainPID`. Helper dùng tài khoản riêng và ACL chỉ cho thao tác cần thiết. Khi backend vắng hoặc không qua xác thực, Central nhận `FAILED/BACKEND_UNAVAILABLE`. [Cấu hình và kiểm thử lab](LAB_ACCEPTANCE_GUIDE.md#helper-revoke-trên-ubuntu)
 
+## Helper theo dõi tệp USB
+
+Gói Agent chạy `usbshield-file-monitor` như một dịch vụ riêng trên Ubuntu. Helper gắn mark fanotify lên USB Mass Storage dùng `ntfs3`, quan sát metadata và ghi JSON Lines vào hàng đợi riêng. Quyền duyệt thiết bị và áp dụng quy tắc vẫn thuộc Agent và USBGuard.
+
+Helper nhận cờ và cursor từ tệp do Agent ghi, rồi duy trì queue bền vững để Agent đọc. Nhận diện HASH và gửi lên Central thuộc slice đồng bộ tiếp theo. Luồng trên máy được kiểm riêng với USB thật trong E21. [Hợp đồng helper](../packaging/file-monitor/README.md)
+
 ## Quyết định v2.5
 
 [Blueprint](../BLUEPRINT.md) lưu phạm vi sản phẩm, các quyết định Owner và ma trận nghiệm thu. [Hướng dẫn IT](IT_SETUP_GUIDE.md) mô tả bộ cài Central, triển khai Agent và bảo trì.

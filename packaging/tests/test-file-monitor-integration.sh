@@ -1,0 +1,299 @@
+#!/usr/bin/env bash
+# Synthetic loop-device check. The production unit sees fixture USB ancestry
+# through a private bind mount. Nothing is installed on a native workstation.
+set -euo pipefail
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+name=usbshield-file-monitor-test.service
+store=/var/lib/usbshield-file-monitor
+lab_user=usbshield-fm-fixture
+
+skip() {
+    printf 'NOT EXECUTED: %s\n' "$1"
+    exit 0
+}
+
+[[ $(id -u) == 0 ]] || skip 'integration fixture requires root'
+[[ $(ps -p 1 -o comm=) == systemd ]] || skip 'runner has no systemd'
+if ! grep -qw ntfs3 /proc/filesystems; then
+    modprobe ntfs3 2>/dev/null || skip 'runner has no ntfs3 module'
+fi
+for needed in mkfs.ntfs losetup mount umount runuser python3 systemd-tmpfiles dd; do
+    command -v "$needed" >/dev/null || skip "runner lacks $needed"
+done
+losetup --find >/dev/null 2>&1 || skip 'runner has no usable loop device'
+
+binary=${1:-"$repo/target/usbshield-file-monitor/usbshield-file-monitor"}
+[[ -x "$binary" ]]
+[[ ! -e $store && ! -L $store && ! -e /run/systemd/system/$name ]]
+if getent passwd "$lab_user" >/dev/null || [[ -e /home/$lab_user ]]; then
+    echo 'Fixture account or its home already exists.' >&2
+    exit 1
+fi
+
+work=$(mktemp -d /run/usbshield-fm-test.XXXXXXXX)
+mountpoint="/media/${work##*/}"
+zero_mount="$mountpoint-zero"
+unit="/run/systemd/system/$name"
+loop=''
+zero_loop=''
+created_agent=0
+created_lab=0
+created_store=0
+cleanup() {
+    if [[ $? -ne 0 ]]; then
+        journalctl -u "$name" -b --since '-3 min' --no-pager -o cat |
+            awk '/file-monitor (overflow|stopped|home_mark_removed)/ { print }' || :
+    fi
+    systemctl stop "$name" 2>/dev/null || :
+    if mountpoint -q -- "$zero_mount"; then umount -- "$zero_mount" || :; fi
+    if mountpoint -q -- "$mountpoint"; then umount -- "$mountpoint" || :; fi
+    if [[ -n $zero_loop ]]; then losetup -d -- "$zero_loop" || :; fi
+    if [[ -n $loop ]]; then losetup -d -- "$loop" || :; fi
+    rm -f -- "$unit" "$unit.d/fixture.conf"
+    rmdir -- "$unit.d" "$mountpoint" "$zero_mount" 2>/dev/null || :
+    systemctl daemon-reload
+    if [[ $created_store == 1 ]]; then rm -rf -- "$store"; fi
+    if [[ $created_lab == 1 ]]; then userdel -r "$lab_user" 2>/dev/null || :; fi
+    if [[ $created_agent == 1 ]]; then userdel usbshield || :; fi
+    rm -rf -- "$work"
+}
+trap cleanup EXIT
+chmod 0755 "$work"
+mkdir -- "$mountpoint" "$zero_mount"
+if ! getent passwd usbshield >/dev/null; then
+    useradd --system --user-group usbshield
+    created_agent=1
+fi
+useradd --create-home --user-group --shell /bin/bash "$lab_user"
+created_lab=1
+lab_home="/home/$lab_user"
+created_store=1
+systemd-tmpfiles --create "$repo/packaging/file-monitor/usbshield-file-monitor.conf"
+printf '1\n' > "$store/agent/enabled"
+chown usbshield:usbshield "$store/agent/enabled"
+chmod 0640 "$store/agent/enabled"
+truncate -s 96M "$work/fixture.img"
+mkfs.ntfs -F -Q "$work/fixture.img" >"$work/mkfs.log" 2>&1
+loop=$(losetup --find --show "$work/fixture.img")
+truncate -s 96M "$work/zero-serial.img"
+mkfs.ntfs -F -Q "$work/zero-serial.img" >"$work/mkfs-zero.log" 2>&1
+# Change only the synthetic image, before it is attached to a loop device.
+dd if=/dev/zero of="$work/zero-serial.img" bs=1 count=8 seek=$((0x48)) conv=notrunc status=none
+zero_loop=$(losetup --find --show "$work/zero-serial.img")
+fixture_device() {
+    local block=$1 port=$2 serial=$3 device_id ancestry
+    device_id=$(cat "/sys/class/block/${block##*/}/dev")
+    ancestry="$work/sys/fixture/$port/$port:1.0/block"
+    mkdir -p "$ancestry"
+    printf '1234\n' > "$ancestry/../../idVendor"
+    printf 'abcd\n' > "$ancestry/../../idProduct"
+    printf '08\n' > "$ancestry/../bInterfaceClass"
+    printf '%s\n' "$serial" > "$ancestry/../../serial"
+    ln -s "fixture/$port/$port:1.0/block" "$work/sys/$device_id"
+}
+fixture_device "$loop" 5-1 test-device
+fixture_device "$zero_loop" 5-2 zero-serial-device
+mkdir -p "$unit.d"
+install -m 0755 "$binary" "$work/helper"
+install -m 0644 "$repo/packaging/file-monitor/usbshield-file-monitor.service" "$unit"
+cat > "$unit.d/fixture.conf" <<EOF
+[Service]
+ExecStart=
+ExecStart=$work/helper
+BindReadOnlyPaths=$work/sys:/sys/dev/block
+EOF
+
+systemctl daemon-reload
+systemctl start "$name"
+systemctl is-active --quiet "$name"
+invocation=$(systemctl show -p InvocationID --value "$name")
+helper_pid=$(systemctl show -p MainPID --value "$name")
+same_helper() {
+    systemctl is-active --quiet "$name" &&
+    [[ $(systemctl show -p MainPID --value "$name") == "$helper_pid" &&
+       $(systemctl show -p InvocationID --value "$name") == "$invocation" ]]
+}
+ntfs_options="rw,exec,uid=$(id -u "$lab_user"),gid=$(id -g "$lab_user"),umask=0077"
+mount -t ntfs3 -o "$ntfs_options" "$loop" "$mountpoint"
+sleep 2
+mount -t ntfs3 -o "$ntfs_options" "$zero_loop" "$zero_mount"
+python3 - "$store/queue" <<'PY'
+import json
+import pathlib
+import sys
+import time
+
+queue = pathlib.Path(sys.argv[1])
+for _ in range(100):
+    rows = [json.loads(line) for p in queue.glob('*.jsonl') for line in p.read_bytes().split(b'\n')[:-1]]
+    if any(r['type'] == 'UNSUPPORTED' and r['device'].get('serial') == 'zero-serial-device' for r in rows):
+        break
+    time.sleep(0.05)
+else:
+    raise AssertionError('missing UNSUPPORTED record for zero-serial NTFS volume')
+PY
+same_helper
+
+runuser -u "$lab_user" -- bash -eu -c '
+    usb=$1
+    head -c 16777216 /dev/zero > "$HOME/fixture-source"
+    cp "$HOME/fixture-source" "$usb/fixture-copy"
+    cat "$usb/fixture-copy" >/dev/null
+    mkdir "$usb/fixture-listing"
+    ls "$usb/fixture-listing" >/dev/null
+    printf abc > "$usb/x.tmp"
+    mv "$usb/x.tmp" "$usb/x"
+    sleep 3
+    mv "$usb/x" "$usb/y"
+    rm "$usb/y"
+    cp /usr/bin/sleep "$usb/fixture-exec"
+    printf "#!/bin/sh\nsleep 1\n" > "$usb/fixture-script"
+    chmod 700 "$usb/fixture-exec" "$usb/fixture-script"
+    "$usb/fixture-exec" 1
+    "$usb/fixture-script"
+' fixture "$mountpoint"
+same_helper
+
+long_name_status=$(runuser -u "$lab_user" -- python3 - "$mountpoint" <<'PY'
+import errno
+import pathlib
+import sys
+
+path = pathlib.Path(sys.argv[1]) / ('fixture-long-' + '\u4e2d' * 100)
+try:
+    path.write_bytes(b'fixture')
+except OSError as error:
+    if error.errno != errno.ENAMETOOLONG:
+        raise
+    print('rejected')
+else:
+    print('accepted')
+PY
+)
+if [[ $long_name_status == rejected ]]; then
+    echo 'NOT EXECUTED: ntfs3 rejected the UTF-8 name above 255 bytes'
+fi
+same_helper
+
+runuser -u "$lab_user" -- python3 - "$mountpoint/fixture-copy" "$lab_home/fixture-copy" <<'PY'
+import shutil
+import sys
+import time
+
+with open(sys.argv[1], 'rb') as source:
+    time.sleep(0.5)
+    with open(sys.argv[2], 'wb') as destination:
+        shutil.copyfileobj(source, destination)
+        source.close()
+        time.sleep(0.3)
+    time.sleep(0.5)
+PY
+
+sleep 12
+home_count() {
+    journalctl "_SYSTEMD_INVOCATION_ID=$invocation" --no-pager -o cat |
+        sed -n 's/.*file-monitor home_mark_removed home_events=\([0-9][0-9]*\)$/\1/p' | tail -n 1
+}
+home_mark_absent() {
+    same_helper
+    python3 - "$helper_pid" <<'PY'
+import pathlib
+import re
+import sys
+
+entries = list((pathlib.Path('/proc') / sys.argv[1] / 'fdinfo').iterdir())
+assert entries, 'helper fdinfo is empty'
+for entry in entries:
+    try:
+        text = entry.read_text()
+    except FileNotFoundError:
+        # The helper may close a short-lived descriptor during the scan.
+        continue
+    assert not re.search(r'^fanotify .* mask:0*8(?:\s|$)', text, re.M), 'home mark remains active'
+PY
+    same_helper
+}
+before=$(home_count)
+[[ $before =~ ^[0-9]+$ ]]
+home_mark_absent
+runuser -u "$lab_user" -- cp "$lab_home/fixture-source" "$lab_home/fixture-unrelated"
+home_mark_absent
+after=$(home_count)
+[[ $after == "$before" ]]
+printf 'PASS unrelated large home copy: home events added = %s\n' "$((after - before))"
+
+runuser -u "$lab_user" -- mkdir "$mountpoint/fixture-detach"
+python3 - "$store/queue" "$helper_pid" "$mountpoint" <<'PY'
+import json
+import pathlib
+import sys
+import time
+
+queue = pathlib.Path(sys.argv[1])
+fds = pathlib.Path('/proc') / sys.argv[2] / 'fd'
+mount = sys.argv[3]
+
+def usb_fds_open():
+    for fd in fds.iterdir():
+        try:
+            target = str(fd.readlink())
+        except FileNotFoundError:
+            continue
+        if target == mount or target.startswith(mount + '/'):
+            return True
+    return False
+
+for _ in range(100):
+    present = False
+    for segment in queue.glob('*.jsonl'):
+        for line in segment.read_bytes().split(b'\n')[:-1]:
+            record = json.loads(line)
+            if record.get('fileName') == 'fixture-detach':
+                present = True
+                break
+        if present:
+            break
+    if present and not usb_fds_open():
+        break
+    time.sleep(0.05)
+else:
+    raise AssertionError('final USB event or descriptor release not observed before unmount')
+PY
+same_helper
+umount -- "$mountpoint"
+same_helper
+systemctl stop "$name"
+journalctl -u "$name" -b --since '-3 min' --no-pager -o cat |
+    awk '/file-monitor stopped: home_events=[0-9]+/ { print }'
+
+python3 - "$store/queue" "$long_name_status" <<'PY'
+import json
+import pathlib
+import sys
+
+segments = sorted(pathlib.Path(sys.argv[1]).glob('*.jsonl'))
+rows = [json.loads(line) for p in segments for line in p.read_bytes().split(b'\n') if line]
+unsupported = [r for r in rows if r['type'] == 'UNSUPPORTED' and r['device'].get('serial') == 'zero-serial-device']
+assert len(unsupported) == 1, 'zero-serial NTFS volume must produce exactly one UNSUPPORTED'
+assert unsupported[0]['operation'] == 'UNSUPPORTED_FANOTIFY_MARK', 'unexpected reason for rejecting the zero-serial volume'
+assert any(r.get('fileName') == 'fixture-detach' and r['device'].get('serial') == 'test-device' for r in rows), (
+    'the first volume stopped producing records after the second mount'
+)
+if sys.argv[2] == 'accepted':
+    long_rows = [r for r in rows if r.get('fileName', '').startswith('fixture-long-')]
+    assert long_rows and all(r.get('truncated') and len(r['fileName'].encode()) <= 255 for r in long_rows), (
+        'NTFS3 accepted a long name but the helper did not record a truncated name'
+    )
+assert any(r['direction'] == 'HOST_TO_USB' for r in rows), 'missing HOST_TO_USB'
+assert any(r['direction'] == 'USB_TO_HOST' for r in rows), 'missing USB_TO_HOST'
+assert any(r['direction'] == 'READ' for r in rows), 'missing READ'
+assert sum(r.get('fileName') == 'x' for r in rows) == 1, 'temporary-write/rename duplicate'
+assert not any(r['direction'] == 'READ' and r.get('fileName') == 'fixture-listing' for r in rows), 'directory emitted READ'
+for name in ('fixture-exec', 'fixture-script'):
+    assert sum(r['direction'] == 'EXEC' and r.get('fileName') == name for r in rows) == 1, 'missing or duplicate EXEC'
+    assert not any(r['direction'] == 'READ' and r.get('fileName') == name for r in rows), 'EXEC emitted READ'
+assert not any(r['type'] == 'GAP' and r['operation'] == 'home' for r in rows), 'home fanotify overflow'
+assert not any(r.get('fileName') == 'fixture-unrelated' for r in rows), 'unrelated home write recorded'
+print('PASS simulated USB workflow, short-lived handles and post-start mount')
+PY

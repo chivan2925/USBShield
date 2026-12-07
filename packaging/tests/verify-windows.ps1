@@ -24,7 +24,8 @@ param(
     [string]$NginxPath = 'C:/nginx/nginx.exe',
     [string]$OpenSslPath = 'C:/Program Files/Git/usr/bin/openssl.exe',
     [string]$PsqlPath = 'C:/Program Files/PostgreSQL/18/bin/psql.exe',
-    [string]$RevokeHelperPath
+    [string]$RevokeHelperPath,
+    [string]$FileMonitorPath
 )
 
 Set-StrictMode -Version Latest
@@ -35,6 +36,7 @@ if (-not $IsWindows -or $PSVersionTable.PSEdition -ne 'Core') {
 }
 $root = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 if (-not $RevokeHelperPath) { $RevokeHelperPath = Join-Path $root 'target/usbshield-revoke-helper/usbshield-revoke-helper' }
+if (-not $FileMonitorPath) { $FileMonitorPath = Join-Path $root 'target/usbshield-file-monitor/usbshield-file-monitor' }
 $serverJar = Join-Path $root 'admin-server/target/usbshield-admin-server.jar'
 $builder = Join-Path $root 'packaging/scripts/build-deb.ps1'
 $debManifest = Join-Path $root 'packaging/dist/usbshield-agent.release.json'
@@ -206,7 +208,8 @@ function Assert-DebPackage() {
     $controlExpected = @(
         @('control','packaging/agent-deb/DEBIAN/control','0644',$true),
         @('postinst','packaging/agent-deb/DEBIAN/postinst','0755',$true),
-        @('prerm','packaging/agent-deb/DEBIAN/prerm','0755',$true)
+        @('prerm','packaging/agent-deb/DEBIAN/prerm','0755',$true),
+        @('postrm','packaging/agent-deb/DEBIAN/postrm','0755',$true)
     )
     $dataExpected = @(
         @('opt/usbshield-agent/usbshield-agent.jar','client-agent/target/usbshield-agent.jar','0755',$false),
@@ -215,6 +218,9 @@ function Assert-DebPackage() {
         @('etc/usbshield-agent/rules-v0.1.conf','packaging/usbguard/rules-v0.1.conf','0644',$true),
         @('usr/lib/systemd/system/usbshield-agent.service','packaging/systemd/usbshield-agent.service','0644',$true),
         @('usr/libexec/usbshield/usbshield-revoke-helper',$RevokeHelperPath,'0755',$false),
+        @('usr/libexec/usbshield/usbshield-file-monitor',$FileMonitorPath,'0755',$false),
+        @('usr/lib/systemd/system/usbshield-file-monitor.service','packaging/file-monitor/usbshield-file-monitor.service','0644',$true),
+        @('usr/lib/tmpfiles.d/usbshield-file-monitor.conf','packaging/file-monitor/usbshield-file-monitor.conf','0644',$true),
         @('usr/libexec/usbshield/usbshield-revoke-check','packaging/revoke-helper/usbshield-revoke-check.sh','0755',$true),
         @('usr/libexec/usbshield/usbshield-revoke.acl','packaging/revoke-helper/usbshield-revoke.acl','0644',$true),
         @('usr/lib/systemd/system/usbshield-revoke.socket','packaging/revoke-helper/usbshield-revoke.socket','0644',$true),
@@ -231,7 +237,7 @@ function Assert-DebPackage() {
     foreach ($item in $dataExpected) {
         Assert-DebSource $data $item[0] $item[1] $item[2] $item[3] $manifest.version
     }
-    foreach ($path in @('control', 'postinst', 'prerm', 'md5sums')) {
+    foreach ($path in @('control', 'postinst', 'prerm', 'postrm', 'md5sums')) {
         Assert-True ($control.ContainsKey($path)) "Control archive contains $path"
     }
     foreach ($path in @(
@@ -243,7 +249,7 @@ function Assert-DebPackage() {
     )) {
         Assert-True ($data.ContainsKey($path)) "Data archive contains $path"
     }
-    foreach ($path in @('postinst','prerm')) {
+    foreach ($path in @('postinst','prerm','postrm')) {
         Assert-True ($control[$path].Mode -eq [Convert]::ToInt32('0755', 8)) "$path is executable"
     }
     $md5Map = @{}
@@ -409,7 +415,7 @@ try {
         if (-not $SkipDebBuild) {
             $pwsh = Join-Path $PSHOME 'pwsh.exe'
             Invoke-Checked 'Build Windows-native Agent .deb' $pwsh @(
-                '-NoProfile','-NonInteractive','-File',$builder,'-RevokeHelperPath',$RevokeHelperPath)
+                '-NoProfile','-NonInteractive','-File',$builder,'-RevokeHelperPath',$RevokeHelperPath,'-FileMonitorPath',$FileMonitorPath)
         } else {
             Write-Warning 'DEB build skipped; inspecting existing package only.'
         }

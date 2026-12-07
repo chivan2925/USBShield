@@ -1,0 +1,473 @@
+#include "core.hpp"
+
+#include <algorithm>
+#include <charconv>
+#include <sstream>
+#include <utility>
+
+namespace monitor {
+namespace {
+
+constexpr Seconds copyWindow = 5;
+constexpr Seconds renameWindow = 2;
+constexpr Seconds readWindow = 60;
+constexpr Seconds staleWindow = 30;
+constexpr std::size_t maxProcesses = 4096;
+constexpr std::size_t maxPending = 4096;
+constexpr std::size_t maxCachedHandles = 16'384;
+
+std::string nameOf(const std::string& path) {
+    const auto separator = path.rfind('/');
+    return separator == std::string::npos ? path : path.substr(separator + 1);
+}
+
+std::string parentOf(const std::string& path) {
+    const auto separator = path.rfind('/');
+    return separator == std::string::npos ? std::string{} : path.substr(0, separator);
+}
+
+bool hiddenDirectory(const std::string& path) {
+    for (auto i = path.find('/', 6); i != std::string::npos; i = path.find('/', i + 1)) {
+        if (i + 1 < path.size() && path[i + 1] == '.' && path.find('/', i + 1) != std::string::npos) return true;
+    }
+    return false;
+}
+
+Record observed(const Event& event, const Process& actor, std::string direction, std::string operation) {
+    Record record{};
+    record.type = "OP";
+    record.direction = std::move(direction);
+    record.operation = std::move(operation);
+    record.evidence = "OBSERVED";
+    record.state = "DONE";
+    record.usbPath = event.path;
+    record.fileName = nameOf(event.path);
+    record.size = event.size;
+    record.actor = actor;
+    record.timestamp = event.timestamp;
+    record.device = event.device;
+    return record;
+}
+
+} // namespace
+
+std::optional<std::uint64_t> parseStartTime(const std::string& stat) {
+    const auto end = stat.rfind(')');
+    if (end == std::string::npos) return {};
+    std::istringstream fields(stat.substr(end + 1));
+    std::string field;
+    for (int index = 3; index <= 22; ++index) if (!(fields >> field)) return {};
+    std::uint64_t start = 0;
+    const auto parsed = std::from_chars(field.data(), field.data() + field.size(), start);
+    if (parsed.ec != std::errc{} || parsed.ptr != field.data() + field.size()) return {};
+    return start;
+}
+
+bool enabledFlag(std::optional<bool> current, std::optional<bool> saved) {
+    return current.value_or(saved.value_or(false));
+}
+
+bool inUserHome(const Process& process, const std::string& path) {
+    if (process.uid.value_or(0) < 1000 || process.username.empty()) return false;
+    const auto prefix = "/home/" + process.username + "/";
+    return path.size() > prefix.size() && path.compare(0, prefix.size(), prefix) == 0;
+}
+
+Core::Core(Sink sink, Id id) : sink_(std::move(sink)), id_(std::move(id)) {}
+
+Core::ProcessKey Core::processKey(const Process& process, Seconds now) {
+    auto key = ProcessKey(process.pid, process.start.has_value(), process.start.value_or(0));
+    if (!process.start) std::get<2>(key) = ++unknown_;
+    auto position = processes_.find(key);
+    if (position != processes_.end()) {
+        recent_.splice(recent_.begin(), recent_, position->second.recency);
+        position->second.lastUsb = now;
+        return key;
+    }
+    if (processes_.size() >= maxProcesses) evictLeastRecentProcess();
+    recent_.push_front(key);
+    const Process actor = process.start ? process : Process{process.pid, {}, {}, {}, {}, {}};
+    processes_.emplace(key, ProcessEntry{actor, {}, {}, now, recent_.begin()});
+    return key;
+}
+
+void Core::evictLeastRecentProcess() {
+    const auto oldest = processes_.find(recent_.back());
+    cachedHandles_ -= oldest->second.executions.size() + oldest->second.reads.size();
+    processes_.erase(oldest);
+    recent_.pop_back();
+}
+
+Core::ProcessEntry* Core::latestProcess(int pid) {
+    for (const auto& key : recent_) if (std::get<0>(key) == pid) return &processes_.at(key);
+    return nullptr;
+}
+
+bool Core::continuesExecution(const Event& event, const FileKey& file, const ProcessEntry* process) const {
+    return (event.kind == Kind::open || event.kind == Kind::closeRead) && process &&
+           process->executions.find(file) != process->executions.end();
+}
+
+void Core::handle(const Event& event) {
+    if (event.path.empty() || event.handle.empty()) return;
+    if (event.directory && (event.kind == Kind::open || event.kind == Kind::execute || event.kind == Kind::closeRead ||
+                            event.kind == Kind::closeWrite || event.kind == Kind::modify || event.kind == Kind::homeClose)) return;
+    const FileKey file{event.volume, event.handle};
+    if (event.kind == Kind::homeClose) {
+        if (!event.process.start) return;
+        const ProcessKey process{event.process.pid, true, *event.process.start};
+        auto entry = processes_.find(process);
+        if (entry != processes_.end() && event.now - entry->second.lastUsb <= copyWindow)
+            observeHome({process, file}, event, entry->second.actor);
+        return;
+    }
+    if (!event.process.start && continuesExecution(event, file, latestProcess(event.process.pid))) return;
+    const auto key = processKey(event.process, event.now);
+    auto& process = processes_.at(key);
+    const ActivityKey activity{key, file};
+    if (continuesExecution(event, file, &process)) return;
+
+    switch (event.kind) {
+        case Kind::execute: {
+            const auto last = process.executions.find(file);
+            if (last == process.executions.end() || event.now - last->second >= readWindow) {
+                sink_(observed(event, process.actor, "EXEC", "EXEC"));
+                cachedHandles_ += process.executions.insert_or_assign(file, event.now).second;
+            }
+            reads_.erase(activity);
+            break;
+        }
+        case Kind::open:
+            break;
+        case Kind::closeRead:
+            observeRead(activity, observed(event, process.actor, "READ", "READ"), event.now);
+            for (auto pending = homeWrites_.lower_bound({key, {}}); pending != homeWrites_.end() && pending->first.first == key;) {
+                const auto& write = pending->second;
+                if (event.now - write.now > copyWindow ||
+                    (nameOf(event.path) != nameOf(write.path) && (!event.size || event.size != write.size))) {
+                    ++pending;
+                    continue;
+                }
+                auto delayed = write;
+                const auto homeKey = pending->first;
+                homeWrites_.erase(pending);
+                delayed.now = event.now;
+                observeHome(homeKey, delayed, process.actor);
+                break;
+            }
+            break;
+        case Kind::modify:
+        case Kind::closeWrite:
+            observeWrite(activity, event, process.actor);
+            break;
+        case Kind::create:
+        case Kind::remove:
+        case Kind::movedFrom:
+        case Kind::movedTo:
+            directoryEvent(activity, event);
+            break;
+        case Kind::homeClose:
+            break;
+    }
+    while (cachedHandles_ > maxCachedHandles) evictLeastRecentProcess();
+}
+
+void Core::observeRead(const ActivityKey& key, Record record, Seconds now) {
+    auto& process = processes_.at(key.first);
+    const auto last = process.reads.find(key.second);
+    const bool reportRead = last == process.reads.end() || now - last->second >= readWindow;
+    if (reportRead) cachedHandles_ += process.reads.insert_or_assign(key.second, now).second;
+
+    const auto until = now + copyWindow;
+    auto existing = reads_.find(key);
+    if (existing != reads_.end()) {
+        auto& read = existing->second;
+        if (now <= read.until) {
+            // Refresh the copy window without postponing an earlier standalone READ.
+            read.until = until;
+            if (reportRead && !read.reportAt) read.reportAt = until;
+            return;
+        }
+        if (read.reportAt) sink_(read.record);
+        reads_.erase(existing);
+    }
+    if (reads_.size() >= maxPending) {
+        if (reportRead) sink_(record);
+        return;
+    }
+    reads_.emplace(key, Read{std::move(record), until, reportRead ? std::optional<Seconds>(until) : std::nullopt});
+}
+
+void Core::observeHome(const ActivityKey& key, const Event& event, const Process& actor) {
+    if (!inUserHome(actor, event.path) || hiddenDirectory(event.path)) return;
+    auto match = reads_.end();
+    for (auto read = reads_.lower_bound({key.first, {}}); read != reads_.end() && read->first.first == key.first; ++read) {
+        if (event.now > read->second.until) continue;
+        const auto& record = read->second.record;
+        if (record.fileName != nameOf(event.path) && (!record.size || record.size != event.size)) continue;
+        if (match != reads_.end()) return; // Ambiguous sources are still recorded as READ.
+        match = read;
+    }
+    if (match == reads_.end()) {
+        if (homeWrites_.size() < maxPending) homeWrites_[key] = event;
+        return;
+    }
+    Event groupEvent = event;
+    groupEvent.volume = match->first.second.first;
+    auto record = std::move(match->second.record);
+    reads_.erase(match);
+    record.direction = "USB_TO_HOST";
+    record.operation = "COPY";
+    record.evidence = "INFERRED";
+    record.homePath = event.path;
+    record.sourceSize = record.size;
+    record.size = event.size;
+    record.timestamp = event.timestamp;
+    if (record.size && record.sourceSize && *record.size < *record.sourceSize) record.state = "INCOMPLETE";
+    auto group = assignGroup(key.first, groupEvent, record);
+    finish({record, event.now, {}, group}, record.state, {}, event.timestamp, event.now);
+}
+
+std::optional<Core::GroupKey> Core::assignGroup(const ProcessKey& process, const Event& event, Record& record) {
+    auto usb = parentOf(record.usbPath);
+    auto home = parentOf(record.homePath);
+    if (usb.empty() || home.empty() || !std::get<1>(process)) return {};
+    while (nameOf(usb) == nameOf(home)) {
+        auto usbParent = parentOf(usb);
+        auto homeParent = parentOf(home);
+        if (usbParent.empty() || !inUserHome(record.actor, homeParent)) break;
+        usb = std::move(usbParent);
+        home = std::move(homeParent);
+    }
+    const GroupKey key{process, event.volume, record.direction, usb, home};
+    auto group = groups_.find(key);
+    if (group == groups_.end()) {
+        if (groups_.size() >= maxPending) return {};
+        auto summary = record;
+        summary.type = "OP";
+        summary.operation = "COPY_DIRECTORY";
+        summary.fileName = nameOf(usb);
+        summary.usbPath = usb;
+        summary.homePath = home;
+        summary.groupId = id_();
+        summary.size = 0;
+        summary.sourceSize.reset();
+        group = groups_.emplace(key, Group{std::move(summary), event.now + copyWindow, 0}).first;
+    }
+    ++group->second.active;
+    record.groupId = group->second.record.groupId;
+    return key;
+}
+
+void Core::observeWrite(const ActivityKey& key, const Event& event, const Process& actor) {
+    // An unknown MODIFY cannot establish a transfer a separate sample owns.
+    // An observed close still records a transfer, with only its own identity.
+    if (!event.process.start && event.kind == Kind::modify) return;
+    auto found = transfers_.find(key);
+    if (found == transfers_.end()) {
+        if (transfers_.size() >= maxPending) return;
+        auto record = observed(event, actor, "HOST_TO_USB", "COPY");
+        record.type = "START";
+        record.state = "ACTIVE";
+        record.transferId = id_();
+        record.evidence = "UNKNOWN";
+        if (event.source && inUserHome(actor, event.source->path)) {
+            record.homePath = event.source->path;
+            record.sourceSize = event.source->size;
+            record.evidence = "INFERRED";
+        }
+        auto group = assignGroup(key.first, event, record);
+        if (!sink_(record)) {
+            if (group) --groups_.at(*group).active;
+            return;
+        }
+        found = transfers_.emplace(key, Transfer{std::move(record), event.now, {}, group}).first;
+    }
+    auto& transfer = found->second;
+    if (transfer.closedAt && event.kind == Kind::modify) transfer.closedAt.reset();
+    transfer.record.device.ambiguous |= event.device.ambiguous;
+    transfer.record.size = event.size;
+    transfer.lastActivity = event.now;
+    transfer.record.timestamp = event.timestamp;
+    if (event.kind == Kind::closeWrite) transfer.closedAt = event.now;
+}
+
+void Core::directoryEvent(const ActivityKey& key, const Event& event) {
+    const auto& actor = processes_.at(key.first).actor;
+    if (event.kind == Kind::create && !event.directory) return;
+    if (event.kind == Kind::movedFrom) {
+        if (moves_.size() < maxPending) {
+            auto from = event;
+            from.process = actor;
+            moves_[key.second] = std::move(from);
+        }
+        return;
+    }
+    if (event.kind == Kind::movedTo) {
+        auto transfer = transfers_.end();
+        bool tied = false;
+        for (auto pending = transfers_.begin(); pending != transfers_.end(); ++pending) {
+            if (pending->first.second != key.second || event.now - pending->second.lastActivity > renameWindow) continue;
+            const bool closed = pending->second.closedAt.has_value();
+            if (transfer == transfers_.end() || (closed && !transfer->second.closedAt)) {
+                transfer = pending;
+                tied = false;
+            } else if (closed == transfer->second.closedAt.has_value()) {
+                tied = true;
+            }
+        }
+        if (transfer != transfers_.end() && !tied) {
+            transfer->second.record.usbPath = event.path;
+            transfer->second.record.fileName = nameOf(event.path);
+            moves_.erase(key.second);
+            return;
+        }
+        auto previous = moves_.find(key.second);
+        const auto change = previous == moves_.end() ? "MOVE_TO"
+            : parentOf(previous->second.path) == parentOf(event.path) ? "RENAME" : "MOVE";
+        moves_.erase(key.second);
+        sink_(observed(event, actor, "ON_USB", change));
+        return;
+    }
+    sink_(observed(event, actor, "ON_USB", event.kind == Kind::create ? "CREATE_DIRECTORY" : "DELETE"));
+}
+
+void Core::finish(Transfer transfer, const std::string& state, const std::string& cause,
+                  const std::string& timestamp, Seconds now) {
+    auto& record = transfer.record;
+    if (record.type == "START") record.type = "FINISH";
+    record.state = state;
+    record.cause = cause;
+    record.timestamp = timestamp;
+    sink_(record);
+    if (transfer.group) {
+        auto& group = groups_.at(*transfer.group);
+        --group.active;
+        ++group.record.fileCount;
+        *group.record.size += record.size.value_or(0);
+        group.record.timestamp = timestamp;
+        group.record.state = state == "DONE" ? group.record.state : state;
+        group.record.cause = cause;
+        group.until = now + copyWindow;
+    }
+}
+
+void Core::finishClosed(Transfer transfer) {
+    const bool partial = transfer.record.sourceSize && transfer.record.size &&
+                         *transfer.record.size < *transfer.record.sourceSize;
+    const auto timestamp = transfer.record.timestamp;
+    const auto closedAt = *transfer.closedAt;
+    finish(std::move(transfer), partial ? "INCOMPLETE" : "DONE", {}, timestamp, closedAt);
+}
+
+void Core::advance(Seconds now) {
+    for (auto write = homeWrites_.begin(); write != homeWrites_.end();) {
+        if (now - write->second.now > copyWindow) write = homeWrites_.erase(write);
+        else ++write;
+    }
+    for (auto entry = reads_.begin(); entry != reads_.end();) {
+        auto& read = entry->second;
+        if (read.reportAt && now >= *read.reportAt) {
+            sink_(read.record);
+            read.reportAt.reset();
+        }
+        if (now >= read.until) entry = reads_.erase(entry);
+        else ++entry;
+    }
+    for (auto entry = transfers_.begin(); entry != transfers_.end();) {
+        auto& current = entry->second;
+        const auto timestamp = current.record.timestamp;
+        if (current.closedAt && now - *current.closedAt >= renameWindow) {
+            finishClosed(std::move(current));
+        } else if (!current.closedAt && now - current.lastActivity >= staleWindow) {
+            finish(std::move(current), "UNKNOWN", "STALE", timestamp, now);
+        } else { ++entry; continue; }
+        entry = transfers_.erase(entry);
+    }
+    for (auto entry = moves_.begin(); entry != moves_.end();) {
+        if (now - entry->second.now < renameWindow) { ++entry; continue; }
+        const auto& event = entry->second;
+        sink_(observed(event, event.process, "ON_USB", "MOVE_FROM"));
+        entry = moves_.erase(entry);
+    }
+    for (auto entry = groups_.begin(); entry != groups_.end();) {
+        if (entry->second.active || now < entry->second.until) { ++entry; continue; }
+        if (entry->second.record.fileCount > 1) sink_(entry->second.record);
+        entry = groups_.erase(entry);
+    }
+}
+
+bool Core::watchesHome(Seconds now) const {
+    if (!transfers_.empty()) return true;
+    return !recent_.empty() && now - processes_.at(recent_.front()).lastUsb <= 2 * copyWindow;
+}
+
+bool Core::matchesHomePid(int pid, Seconds now) const {
+    for (const auto& key : recent_) {
+        const auto& entry = processes_.at(key);
+        if (now - entry.lastUsb > copyWindow) break;
+        if (std::get<0>(key) == pid) return true;
+    }
+    return false;
+}
+
+std::optional<Process> Core::cachedProcess(int pid, std::uint64_t start) const {
+    const auto found = processes_.find({pid, true, start});
+    return found == processes_.end() ? std::nullopt : std::optional<Process>(found->second.actor);
+}
+
+std::optional<Process> Core::homeProcess(int pid, std::uint64_t start, Seconds now) const {
+    const auto found = processes_.find({pid, true, start});
+    if (found == processes_.end() || now - found->second.lastUsb > copyWindow ||
+        found->second.actor.uid.value_or(0) < 1000 || found->second.actor.username.empty()) return {};
+    return found->second.actor;
+}
+
+void Core::markVolumeAmbiguous(const std::string& volume) {
+    for (auto& [key, read] : reads_) if (key.second.first == volume) read.record.device.ambiguous = true;
+    for (auto& [key, transfer] : transfers_) if (key.second.first == volume) transfer.record.device.ambiguous = true;
+    for (auto& [key, group] : groups_) if (std::get<1>(key) == volume) group.record.device.ambiguous = true;
+}
+
+void Core::closeVolume(const std::optional<std::string>& volume, const std::string& state, const std::string& cause,
+                       const std::string& timestamp, Seconds now) {
+    for (auto entry = transfers_.begin(); entry != transfers_.end();) {
+        if (volume && entry->first.second.first != *volume) { ++entry; continue; }
+        if (entry->second.closedAt) finishClosed(std::move(entry->second));
+        else finish(std::move(entry->second), state, cause, timestamp, now);
+        entry = transfers_.erase(entry);
+    }
+}
+
+void Core::removeVolume(const std::string& volume, Seconds now, const std::string& timestamp) {
+    closeVolume(volume, "INTERRUPTED", "UNKNOWN", timestamp, now);
+}
+
+void Core::overflow(bool home, Seconds now, const std::string& timestamp) {
+    Record gap{};
+    gap.type = "GAP";
+    gap.operation = home ? "home" : "usb";
+    gap.cause = "OVERFLOW";
+    gap.timestamp = timestamp;
+    sink_(gap);
+    for (const auto& read : reads_) if (read.second.reportAt) sink_(read.second.record);
+    reads_.clear();
+    homeWrites_.clear();
+    if (!home) {
+        closeVolume({}, "UNKNOWN", "OVERFLOW", timestamp, now);
+        moves_.clear();
+    }
+}
+
+void Core::disable(Seconds now, const std::string& timestamp) {
+    closeVolume({}, "UNKNOWN", "DISABLED", timestamp, now);
+    reads_.clear();
+    homeWrites_.clear();
+    moves_.clear();
+    groups_.clear();
+    processes_.clear();
+    recent_.clear();
+    cachedHandles_ = 0;
+}
+
+} // namespace monitor

@@ -1,0 +1,39 @@
+# USB file activity helper
+
+The Ubuntu service observes metadata on mounted USB Mass Storage filesystems using the kernel `ntfs3` driver. It runs independently of Agent and USBGuard. It reads no file contents and accepts no commands or network requests. The Agent sync slice consumes the durable queue and maps the USB port, VID:PID and serial to an Agent-owned USBGuard HASH. Ambiguous device matches remain unidentified.
+
+## Queue and Agent files
+
+The package creates `/var/lib/usbshield-file-monitor` with tmpfiles. Queue segments are named `<20-digit-decimal-segment-id>.jsonl`. Read segment IDs in ascending numerical order. Each UTF-8 JSON line ends in LF and uses schema `1`. Ignore a last line without LF. Use a byte offset measured immediately after the last processed LF.
+
+After processing, the Agent atomically renames a regular file into `agent/cursor`. Its contents are the decimal segment ID, one ASCII space, the decimal byte offset and an optional LF. The queue helper removes acknowledged segments and retains the prefix needed to recover any unmatched `START`. The active segment advances to a new ID before an acknowledged active segment is removed. The helper syncs each append and the directory entries for new or removed segments. It truncates an incomplete tail after a restart and records a matching `FINISH` with state `UNKNOWN` and cause `RESTART` for unmatched `START` records.
+
+The queue is limited to 64 MiB or 20,000 records. Admission reserves one maximum-sized line for each pending `FINISH` and space for a `GAP`. Saturation records a queue `GAP` and drops new activity until space becomes available. Transfer completions use the reserved space. USB queue overflow ends active copies with `UNKNOWN/OVERFLOW`. Home overflow affects inference only. `GAP.operation` identifies `usb`, `home` or `queue`.
+
+The Agent atomically writes `agent/enabled` with `0` or `1` and optional LF. Only regular files owned by the `usbshield` user and at most 64 bytes can supply these Agent inputs. The last valid flag is stored in `state/enabled`. With neither flag the helper starts inactive. Disabling finishes active transfers as `UNKNOWN/DISABLED` and removes marks.
+
+## Record contract
+
+| Field | Meaning |
+| --- | --- |
+| `schema`, `eventId`, `transferId`, `type` | Schema 1, a UUID per record, a shared UUID for START/FINISH, and `START`, `FINISH`, `OP`, `GAP` or `UNSUPPORTED`. Other records have an empty transfer ID. |
+| `operation`, `direction`, `evidence` | Copy, folder summary, read, exec, directory creation, delete or move operation. Direction is `HOST_TO_USB`, `USB_TO_HOST`, `READ`, `EXEC` or `ON_USB`. Evidence is `OBSERVED`, `INFERRED` or `UNKNOWN`. |
+| `state`, `cause` | Transfer status and reason, including `ACTIVE`, `DONE`, `INCOMPLETE`, `INTERRUPTED/UNKNOWN` and `UNKNOWN` with `RESTART`, `DISABLED`, `OVERFLOW` or `STALE`. |
+| `usbPath`, `homePath`, `fileName` | Path relative to the USB mount, absolute home path when inferred, and basename. |
+| `sizeBytes`, `sourceSizeBytes` | Byte counts when available. |
+| `linuxUsername`, `program`, `exe`, `occurredAt` | Optional Linux attribution and UTC event time. |
+| `groupId`, `fileCount` | Group identifier shared by file details and their folder summary. The summary records file count and total bytes. |
+| `device` | USB port, VID:PID, optional serial and a boolean `ambiguous`. |
+
+`FINISH` repeats the transfer metadata so it can be processed independently of `START`. Empty strings and absent optional fields indicate unknown or inapplicable values. `UNSUPPORTED` with operation `UNSUPPORTED_FILESYSTEM` reports a USB mount outside the supported driver. Operation `UNSUPPORTED_FANOTIFY_MARK` reports an NTFS3 mount that could not be watched. The helper skips that mount until it is removed and continues to watch other mounts.
+
+The serializer escapes C0 controls, U+007F, U+2028, U+2029, quotes and backslashes with `\uXXXX`. Invalid UTF-8 is replaced by U+FFFD. The affected field also has `<field>Lossy: true` and `<field>B64` containing the retained original bytes. Names are at most 255 bytes, paths 4,096 bytes, and program and executable names 256 bytes. The entire line is at most 16 KiB including LF. When a limit requires cutting a field, the record has `truncated: true`.
+
+## Observation limits
+
+- USB and home events are asynchronous. A PID recycled before the helper reads `/proc/<pid>/stat` can be attributed to the new process. Later events use the pair of PID and observed start time. Record `/proc/sys/kernel/pid_max` during native acceptance.
+- The process cache keeps at most 4,096 entries and 16,384 cached read or execution handles in total. Either limit evicts whole least-recently-used process entries. Within an entry, an execution handle remains available to suppress later open and read-close events.
+- The 60-second standalone `READ` deduplication window does not suppress copy inference. A repeated USB read still supplies a five-second candidate for a separate `USB_TO_HOST` record.
+- Malformed fanotify notices are discarded and counted in `malformed_notices`. If the event length cannot frame the notice, the helper discards the unframeable tail of that batch.
+- The service marks the filesystem containing `/home` temporarily and evaluates only recent USB processes. A home copy destination is inferred from the same process within five seconds and matching basename or size. Files under hidden home directories are excluded. A copy elsewhere can appear as `READ`.
+- The marks are independent of USBGuard. File and mount descriptors used to resolve events are scoped to one batch. Safe removal is a separate native acceptance check.

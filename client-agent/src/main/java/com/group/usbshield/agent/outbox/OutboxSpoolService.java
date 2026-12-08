@@ -217,6 +217,10 @@ public class OutboxSpoolService {
         cachedQuarantineMtime = directoryMtime(spoolPath.resolve("quarantine"));
     }
 
+    private synchronized void invalidateUsage() {
+        cachedUsage = null;
+    }
+
     private SpoolUsage currentUsage() throws IOException {
         // O(1) metadata reads for ordinary appends; a metadata change indicates
         // external modification, drain deletion or quarantine relocation.
@@ -426,6 +430,7 @@ public class OutboxSpoolService {
 
             if (success) {
                 if (file.delete()) {
+                    invalidateUsage();
                     log.info("[OUTBOX-DRAIN] Successfully delivered and cleared spooled event: {}", file.getName());
                 } else {
                     log.warn("[OUTBOX-DRAIN] Successfully delivered but failed to delete file: {}", file.getName());

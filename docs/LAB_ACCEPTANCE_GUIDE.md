@@ -48,19 +48,19 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 | E14 | Đăng xuất, đăng nhập user Linux khác rồi cắm USB. Mở một dòng Allow/Revoke trong **Nhật ký quản trị**. Đổi tên máy và [đăng ký lại vào cùng slot](DEVELOPER_GUIDE.md#bảo-trì-và-chẩn-đoán), rồi tải lại nhật ký và mở dòng cũ. Gửi Allow với revision cũ theo [bước kiểm audit](#kiểm-audit-allow-bị-từ-chối-e14) | Cột **Người dùng** đổi theo phiên mới. Cột **Tài khoản** trong nhật ký giữ tài khoản USBShield đã thao tác. Cột **Máy trạm** và **USB** hiện tên, dòng cũ hiện tên máy mới và chi tiết có ID máy cùng HASH đầy đủ. Allow bị từ chối có đúng một dòng `FAILED` |
 | E15 | Khi USB đang cắm, chạy `sudo systemctl restart usbguard`, rồi rút và cắm lại | Sự kiện vẫn được ghi. Khi thiếu bằng chứng, quyết định hiện **Chưa xác định** |
 | E16 | Trong lúc mất LAN, cắm và rút USB vài lần rồi nối lại | Mỗi sự kiện xuất hiện đúng một lần, đúng workspace |
-| E17 | Khởi động lại Windows. Rút USB đã Allow, chạy lại `Deploy-USBShieldAgent.ps1` từ Windows với `-ReleaseManifest <đường dẫn usbshield-agent.release.json của gói mới>`. Làm bước gỡ sau cùng, khi mọi ca khác đã xong: trên Ubuntu chạy `sudo apt remove usbshield-agent` | Dịch vụ Windows tự chạy lại. Nâng cấp giữ đăng ký và policy. Gỡ xóa các rule USBShield quản lý. Không có gói mới hơn thì ghi phần nâng cấp `NOT EXECUTED`. Cài đè Windows bị từ chối theo thiết kế: ghi `UNSUPPORTED` |
+| E17 | Khởi động lại Windows. Rút USB đã Allow, chạy lại `Deploy-USBShieldAgent.ps1` từ Windows với `-ReleaseManifest <đường dẫn usbshield-agent.release.json của gói mới>`. Làm bước gỡ sau cùng, khi mọi ca khác đã xong. Trên Ubuntu chạy `sudo apt remove usbshield-agent`, sau đó chạy `sudo systemctl restart usbguard` và `systemctl is-active usbguard` | Dịch vụ Windows tự chạy lại. Nâng cấp giữ đăng ký và policy. Gỡ xóa các rule USBShield quản lý. USBGuard khởi động lại và báo `active` mà không cần reboot. Không có gói mới hơn thì ghi phần nâng cấp `NOT EXECUTED`. Cài đè Windows bị từ chối theo thiết kế: ghi `UNSUPPORTED` |
 | E18 | Đăng xuất mọi phiên desktop rồi cắm USB. Dừng notifier của phiên rồi cắm lại | Sự kiện vẫn ghi với người dùng **Chưa xác định**. Bảo vệ không đổi khi không có thông báo |
 | E19 | Thu hồi khi đang chép tệp lớn vào USB, với USB nhiều phân vùng, và khi rút USB giữa chừng. Khoảng boot: giữ một USB còn Allow và một USB vừa Revoke đã ACK. Tắt nguồn VM (**Power Off**), bật lại và cắm cả hai USB ngay khi màn hình đăng nhập hiện, trước khi Agent chạy xong | Chặn trực tiếp không cần rút. Có thể mất dữ liệu đang ghi. Thất bại không bao giờ báo thành công. Khi boot, cả hai USB bị chặn ngay từ đầu. Sau khi Agent khôi phục, USB còn Allow dùng được (có thể cần rút và cắm lại), USB đã Revoke vẫn bị chặn |
 | E20 | Bằng user thường: `ls -l /run/usbshield-revoke.sock`, thử `python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/run/usbshield-revoke.sock')"`, thử sửa tệp trong `/etc/usbshield-agent` | Kết nối socket bị từ chối quyền. Không sửa được cấu hình |
-| E21 | Chạy [nghiệm thu hoạt động tệp trên USB NTFS](#kiểm-hoạt-động-tệp-trên-usb-e21) trên Ubuntu và Desktop | Desktop hiện chép hai chiều, thư mục và thao tác trên USB. Kiểm nguyên nhân gián đoạn, cờ tắt/bật và gửi bù đúng một lần. Ghi `NOT EXECUTED` cho đến nghiệm thu tổng |
-| E22 | Chạy các bước [kiểm tra boot và phục hồi trên Ubuntu](#kiểm-tra-boot-và-phục-hồi-trên-ubuntu-e22) | Cả ba unit tự lên, link enable của socket nằm dưới `usbguard.service.wants` và không có ordering cycle. Heartbeat, Allow/Revoke và phục hồi rule sau khi USBGuard bị kill hoạt động như mô tả |
+| E21 | Chạy [nghiệm thu hoạt động tệp trên USB NTFS](#kiểm-hoạt-động-tệp-trên-usb-e21) trên Ubuntu và Desktop | Desktop hiện chép hai chiều, thư mục và thao tác trên USB. Kiểm nguyên nhân gián đoạn, cờ tắt/bật và gửi bù đúng một lần |
+| E22 | Chạy các bước [kiểm tra boot và phục hồi trên Ubuntu](#kiểm-tra-boot-và-phục-hồi-trên-ubuntu-e22) | Cả bốn unit tự lên, link enable của socket nằm dưới `usbguard.service.wants` và không có ordering cycle. Heartbeat, Allow/Revoke và phục hồi rule sau khi USBGuard bị kill hoạt động như mô tả |
 | E23 | Chạy các bước [đo độ trễ Admin khi Agent gửi bù](#đo-độ-trễ-admin-khi-agent-gửi-bù-e23) trên Windows Central đã cài với hai Ubuntu guest | Ghi p95 và lỗi theo từng route trong lúc gửi bù. Ghi riêng kết quả job `load` của CI |
 
 ### Kiểm hoạt động tệp trên USB (E21)
 
-Dùng USB thử và tệp tổng hợp. Mở **Hoạt động tệp** trong workspace của máy được thử. Giữ cửa sổ Desktop được chọn và dùng trang đầu không lọc khi kiểm dòng tiến độ.
+Dùng USB thử và tệp tổng hợp. Mở **Hoạt động tệp** trong workspace của máy được thử. Dùng trang đầu không lọc và giữ cửa sổ Desktop được chọn vì tiến độ live chỉ cập nhật khi cửa sổ đó đang được chọn.
 
-1. Allow và mount USB NTFS. `systemctl is-active usbshield-file-monitor` trả `active`. `findmnt -no FSTYPE --target <đường-dẫn-mount>` trả `ntfs3`.
+1. Dùng USB NTFS đã được tháo an toàn ở lần dùng trước. Allow và mount USB. `systemctl is-active usbshield-file-monitor` trả `active`. Chạy `findmnt -no FSTYPE --target <đường-dẫn-mount>`. Nếu kết quả khác `ntfs3` (ví dụ `fuseblk`), ghi **UNSUPPORTED** cho E21 kèm FSTYPE.
 2. Dùng GNOME Files chép một tệp và một thư mục có ba tệp từ máy sang USB. Desktop hiện **Chép Máy → USB · Đã xong** và dòng thư mục. Mở chi tiết kiểm đủ ba tệp con. Helper tạo dòng thư mục từ hai tệp trở lên.
 3. Dùng GNOME Files chép một tệp ít nhất 100 MB từ USB về home. Desktop hiện **Chép USB → Máy · Đã xong**.
 4. Chạy `stat -c %d /home /var/tmp`. Nếu hai số khác nhau, ghi **UNSUPPORTED** cho bước này. Nếu giống nhau, dùng `cp` trong terminal để chép một tệp ít nhất 100 MB từ USB vào `/var/tmp`. Desktop hiện **Chép USB → Máy · Đã xong** với đường dẫn trong `/var/tmp`.
@@ -82,13 +82,13 @@ Chuẩn bị hai USB có HASH đã được cùng một máy trạm báo lên v�
 1. Khởi động lại Ubuntu sau khi cài Agent. Sau đó lặp lại với VM cấu hình **1 vCPU**. Sau mỗi lần boot, chạy:
 
    ```bash
-   systemctl is-active usbguard usbshield-revoke.socket usbshield-agent
+   systemctl is-active usbguard usbshield-revoke.socket usbshield-agent usbshield-file-monitor
    sudo journalctl -b -o cat | grep -i 'ordering cycle'
    systemctl show usbshield-revoke.socket -p After -p WantedBy
    ls /etc/systemd/system/*.wants/usbshield-revoke.socket
    ```
 
-   Cả ba unit báo `active`, journal không có dòng ordering cycle liên quan, `After=` có `usbguard.service` và `WantedBy=` có `usbguard.service`. Link enable nằm trong `usbguard.service.wants`. Với gói mới, kiểm Central nhận heartbeat của Agent và làm thử cả Allow lẫn Revoke trên USB thử.
+   Cả bốn unit báo `active`, journal không có dòng ordering cycle liên quan, `After=` có `usbguard.service` và `WantedBy=` có `usbguard.service`. Link enable nằm trong `usbguard.service.wants`. Với gói mới, kiểm Central nhận heartbeat của Agent. Thử Allow và Revoke trên USB thử. Sau khi Desktop tải lại dữ liệu, kiểm thông báo **Đã lưu quyền cho phép. Agent áp dụng ở lần đồng bộ tới.** và **Đã lưu thu hồi quyền. Agent chặn ở lần đồng bộ tới.** tương ứng.
 
 2. Khi ba unit đang `active`, cắm sẵn một USB đã Allow và một USB chưa Allow. Xác nhận USB đã Allow truy cập được và USB chưa Allow bị chặn. Ghi giờ rồi chạy `sudo systemctl kill -s KILL usbguard`. Sau vài giây, kiểm cả ba unit đã tự về `active` bằng `systemctl is-active usbguard usbshield-revoke.socket usbshield-agent`.
 
@@ -103,7 +103,27 @@ Chuẩn bị hai USB có HASH đã được cùng một máy trạm báo lên v�
 ### Đo độ trễ Admin khi Agent gửi bù (E23)
 
 1. Trên hai guest đã đăng ký vào cùng workspace lab, tắt adapter host-only và tạo tồn đọng bằng cách cắm, rút USB thử. Ghi cấu hình Windows Central, số sự kiện tồn đọng và khoảng thời gian gửi bù sau khi nối lại LAN.
-2. Trong lúc hai Agent gửi bù, dùng phiên Admin lab qua HTTPS loopback của Central để lặp các GET `/api/admin/device-states`, `/api/admin/events` và `/api/admin/dashboard/summary`. Giữ nguyên bộ lọc trong một lần đo và gửi `from`, `to` hợp lệ cho tổng quan. Tính thời gian từ lúc gửi yêu cầu đến khi đọc hết phản hồi. Ghi mã HTTP và đánh dấu lần đo còn nằm trong khoảng gửi bù.
+2. Trong lúc hai Agent gửi bù, dùng phiên Admin lab qua HTTPS loopback của Central để lặp các GET `/api/admin/device-states`, `/api/admin/events`, `/api/admin/dashboard/summary` và `/api/admin/file-activity/live`. Giữ nguyên bộ lọc trong một lần đo và gửi `from`, `to` hợp lệ cho tổng quan. Tính thời gian từ lúc gửi yêu cầu đến khi đọc hết phản hồi. Ghi mã HTTP và đánh dấu lần đo còn nằm trong khoảng gửi bù.
+
+   Chạy ví dụ bằng PowerShell 7 trên Windows Central. Đăng nhập trước khi nối lại LAN. Trong khối `try`, lặp lệnh GET cuối với từng route trong khoảng gửi bù. Cột thứ hai của kết quả là thời gian tính bằng giây.
+
+   ```powershell
+   $central = 'https://127.0.0.1'
+   $ca = "$env:ProgramData\USBShield\pki\central-ca.pem"
+   $jar = (New-TemporaryFile).FullName
+   try {
+       $csrf = curl.exe -fsS --cacert $ca -c $jar "$central/api/auth/csrf" | ConvertFrom-Json
+       $admin = Get-Credential -Message 'Tài khoản Admin lab'
+       @{username = $admin.UserName; password = $admin.GetNetworkCredential().Password} |
+           ConvertTo-Json -Compress |
+           curl.exe -fsS --cacert $ca -b $jar -c $jar -H "$($csrf.headerName): $($csrf.token)" `
+               -H 'Content-Type: application/json' --data-binary '@-' -o NUL "$central/api/auth/login"
+       if ($LASTEXITCODE -ne 0) { throw 'Đăng nhập lab thất bại' }
+       curl.exe -sS --cacert $ca -b $jar -o NUL -w '%{http_code} %{time_total}\n' "$central/api/admin/file-activity/live"
+   } finally {
+       Remove-Item -LiteralPath $jar
+   }
+   ```
 3. Với từng route, ghi số mẫu thành công, số lỗi và p95 của các mẫu thành công trong khoảng gửi bù. Sắp mẫu theo thời gian tăng dần và lấy vị trí làm tròn lên của `0,95 × số mẫu`, đếm từ 1. Nếu một đợt gửi bù kết thúc quá nhanh để lấy mẫu, tạo lại tồn đọng rồi đo thêm với cùng cấu hình. Báo số liệu Windows riêng. Bài tải 100 Agent trên Ubuntu CI yêu cầu p95 dưới 300 ms cho `/api/admin/file-activity/live` và dưới 1 giây cho các route Admin còn lại.
 
 ## Script kiểm luồng USB

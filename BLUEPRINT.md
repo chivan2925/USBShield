@@ -112,7 +112,7 @@ D01 đã chốt: workspace là security boundary; trong MVP mỗi Central Admin 
 - App logout xóa session/credential cache không cần thiết; state/token của Agent được bảo vệ bằng quyền OS/service; không plaintext password/token trong logs; Central Admin passwords dùng BCrypt hoặc encoder đã review. Tạo account/enrollment/reset cần flow rõ, không mở public registration tùy ý.
 - Cài đặt tài khoản trong Central Desktop chỉ phục vụ đổi username và mật khẩu của Admin đang đăng nhập. Xác nhận bằng mật khẩu hiện tại, giữ nguyên accountId/workspaceId và vô hiệu hóa các phiên cũ sau khi đổi.
 
-Các bảng chính hiện hành gồm `workspaces`, `admin_users`, `endpoints`, `usb_devices`, `endpoint_whitelist_entries`, `usb_events`, `usb_device_states` và `admin_audit`. Flyway quản lý schema và khóa theo workspace. V10 loại bỏ bảng dữ liệu của pilot đã dừng. V11 liên kết sự kiện xác nhận Revoke với đúng obligation. V12 dùng projection từ sự kiện để đọc trạng thái USB hiện tại. Agent giữ applied state và outbox bền vững trên máy trạm. Secrets không commit.
+Các bảng chính hiện hành gồm `workspaces`, `admin_users`, `endpoints`, `usb_devices`, `endpoint_whitelist_entries`, `usb_events`, `usb_device_states`, `usb_file_activity`, `usb_file_activity_receipts` và `admin_audit`. Flyway quản lý schema và khóa theo workspace. V10 loại bỏ bảng dữ liệu của pilot đã dừng. V11 liên kết sự kiện xác nhận Revoke với đúng obligation. V12 dùng projection từ sự kiện để đọc trạng thái USB hiện tại. V13 thêm bảng hoạt động tệp và biên nhận. Agent giữ applied state và outbox bền vững trên máy trạm. Secrets không commit.
 
 ## 6. Policy versioning, immediate Revoke và recovery
 
@@ -148,7 +148,7 @@ Test version monotonicity, stale/invalid payload, duplicate/retry, concurrent ce
 
 ## 8. Desktop UI và notification
 
-Central JavaFX hiện có Đăng nhập, Tổng quan, Máy trạm và chi tiết máy, USB, Danh sách cho phép, Sự kiện USB, Nhật ký quản trị và Cài đặt tài khoản. Danh sách dùng 15 dòng mỗi trang; Tổng quan hiển thị tối đa 15 sự kiện USB mới nhất. Audit hiển thị lý do Allow/Revoke, kết quả của thao tác Central và bằng chứng Revoke riêng. Admin có thể lưu desired revision khi máy ngoại tuyến; ACK chỉ thay đổi theo phản hồi Agent.
+Central JavaFX hiện có Đăng nhập, Tổng quan, Máy trạm và chi tiết máy, USB, Danh sách cho phép, Sự kiện USB, **Hoạt động tệp**, Nhật ký quản trị và Cài đặt tài khoản. Danh sách dùng 15 dòng mỗi trang; Tổng quan hiển thị tối đa 15 sự kiện USB mới nhất. Audit hiển thị lý do Allow/Revoke, kết quả của thao tác Central và bằng chứng Revoke riêng. Admin có thể lưu desired revision khi máy ngoại tuyến; ACK chỉ thay đổi theo phản hồi Agent.
 
 Tạo tài khoản từ màn hình đăng nhập qua quyền quản trị Windows và profile bảo trì non-web. Mỗi tài khoản sở hữu workspace riêng. Cài đặt tài khoản chỉ để đổi tên đăng nhập và mật khẩu. Demo Mode được chọn rõ ràng bằng `--demo`, dùng cùng controller và dữ liệu mô phỏng trong bộ nhớ. Tạo tài khoản qua Windows chỉ có trong chế độ thật. UI dùng FXML/CSS; network I/O chạy nền, cập nhật UI trên FX thread. [Hướng dẫn Desktop](docs/ADMIN_GUIDE.md)
 

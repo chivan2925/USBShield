@@ -77,6 +77,7 @@ final class DesktopController implements AutoCloseable {
         return thread;
     });
     private Task<?> active;
+    private String pendingNotice;
     private Task<LivePage> liveTask;
     private Timeline liveTimer;
     private Instant liveLastUpdated;
@@ -251,6 +252,7 @@ final class DesktopController implements AutoCloseable {
 
     private void showLogin() {
         stopLivePolling();
+        pendingNotice = null;
         scope = null;
         backStack.clear();
         show(workspace, false);
@@ -778,7 +780,8 @@ final class DesktopController implements AutoCloseable {
         policyReason(action, description.stripTrailing(), action).ifPresent(reason -> {
             UUID operation = UUID.randomUUID();
             change(() -> client.setFileMonitor(endpoint.endpointId(), !endpoint.fileMonitorEnabled(),
-                    reason, endpoint.policyVersion(), operation));
+                    reason, endpoint.policyVersion(), operation),
+                    "Đã lưu thay đổi theo dõi tệp. Agent áp dụng ở lần đồng bộ tới.");
         });
     }
 
@@ -883,7 +886,8 @@ final class DesktopController implements AutoCloseable {
                                         + "Xem trạng thái trên trang USB."),
                         "Cho phép").ifPresent(reason -> {
                     UUID operation = UUID.randomUUID();
-                    change(() -> client.allow(value.endpointId(), value.usbDeviceId(), reason, endpoint.policyVersion(), operation));
+                    change(() -> client.allow(value.endpointId(), value.usbDeviceId(), reason, endpoint.policyVersion(), operation),
+                            "Đã lưu quyền cho phép. Agent áp dụng ở lần đồng bộ tới.");
                 }), true);
     }
 
@@ -897,7 +901,8 @@ final class DesktopController implements AutoCloseable {
                                         : "Xem trạng thái thực thi trong chi tiết Nhật ký quản trị."),
                         "Thu hồi").ifPresent(reason -> {
                     UUID operation = UUID.randomUUID();
-                    change(() -> client.revoke(value.endpointId(), value.id(), reason, endpoint.policyVersion(), operation));
+                    change(() -> client.revoke(value.endpointId(), value.id(), reason, endpoint.policyVersion(), operation),
+                            "Đã lưu thu hồi quyền. Agent chặn ở lần đồng bộ tới.");
                 }), true);
     }
 
@@ -934,12 +939,15 @@ final class DesktopController implements AutoCloseable {
     private void revokeCredential(Endpoint value) {
         if (confirm("Thu hồi thông tin xác thực Agent", value.endpointId()
                 + "\nAgent sẽ cần vé mới để kết nối lại. Quy tắc USBGuard trên máy vẫn có hiệu lực cục bộ.")) {
-            change(() -> client.revokeCredential(value.endpointId()));
+            change(() -> client.revokeCredential(value.endpointId()), "Đã thu hồi thông tin xác thực Agent.");
         }
     }
 
-    private void change(CheckedAction command) {
-        run(() -> { command.run(); return null; }, ignored -> reloadCurrent(pageIndex, currentPageFilters()), false);
+    private void change(CheckedAction command, String successNotice) {
+        run(() -> { command.run(); return null; }, ignored -> {
+            pendingNotice = successNotice;
+            reloadCurrent(pageIndex, currentPageFilters());
+        }, false);
     }
 
     private void changeCredentials(CredentialChange change) {
@@ -1061,11 +1069,20 @@ final class DesktopController implements AutoCloseable {
             if (activeLoadFilters != null) appliedFilters = activeLoadFilters;
             finish();
             success.accept(task.getValue());
+            // A mutation callback starts a reload. Keep the notice for that task's result.
+            if (active == null && pendingNotice != null) {
+                message(pendingNotice, false);
+                pendingNotice = null;
+            }
         });
         task.setOnFailed(ignored -> {
             boolean load = activeLoadFilters != null;
             finish();
             failure.accept(task.getException());
+            if (pendingNotice != null) {
+                if (workspace.isVisible()) message(pendingNotice + " " + notice.getText(), true);
+                pendingNotice = null;
+            }
             if (load && workspace.isVisible()) {
                 table.setPlaceholder(new Label("Không tải được dữ liệu. Dùng Tải lại để thử lại."));
                 if (!table.getItems().isEmpty()) message(notice.getText() + " Đang giữ kết quả đã tải trước đó.", true);
@@ -1074,6 +1091,7 @@ final class DesktopController implements AutoCloseable {
         task.setOnCancelled(ignored -> {
             boolean load = activeLoadFilters != null;
             finish();
+            pendingNotice = null;
             if (load && table.getItems().isEmpty()) table.setPlaceholder(new Label("Đã hủy tải dữ liệu."));
             message("Đã hủy tải dữ liệu.", false);
         });

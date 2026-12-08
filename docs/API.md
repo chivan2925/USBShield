@@ -47,6 +47,8 @@ Agent báo kết quả gửi thêm `X-USBShield-Enforcement: 1` khi pull để n
 
 ## Hoạt động tệp USB
 
+[AgentFileActivityController](../admin-server/src/main/java/com/group/usbshield/server/fileactivity/AgentFileActivityController.java) · [AdminFileActivityController](../admin-server/src/main/java/com/group/usbshield/server/fileactivity/AdminFileActivityController.java) · [FileActivityLiveController](../admin-server/src/main/java/com/group/usbshield/server/fileactivity/FileActivityLiveController.java)
+
 `POST /api/agent/file-activity` nhận mảng tối đa 200 phần tử và nhỏ hơn 512 KiB. Mỗi phần tử có `record` là object JSON nguyên vẹn của một dòng queue helper schema 1, `deviceHash` là HASH hoặc `UNKNOWN`, và `agentCause` là `REVOKED`, `UNPLUGGED` hoặc null. Central lấy workspace và endpoint từ credential của Agent. `UNKNOWN` được lưu thành null. `agentCause` chỉ áp dụng cho `INTERRUPTED/UNKNOWN` và được lưu riêng với `cause` của helper.
 
 HTTP `200` trả mảng `{eventId, result}` theo thứ tự gửi, với `ACCEPTED`, `DUPLICATE`, `CONFLICT` hoặc `INVALID` trên từng phần tử. Central tính digest từ `record` với khóa JSON sắp theo thứ tự. Gửi lại cùng `record` với HASH hoặc nguyên nhân mới vẫn là `DUPLICATE`. Giá trị biết được đầu tiên của từng trường bổ sung được giữ. HTTP `413` áp dụng cho lô vượt giới hạn, HTTP `422` cho lô sai cấu trúc hoặc khóa JSON trùng. Agent chia đôi lô khi gặp hai mã này. Agent giữ cursor để gửi lại khi lỗi mạng hoặc Central tạm thời không phục vụ.

@@ -10,7 +10,7 @@ Trước P2, Spring Boot đóng gói frontend Node/Vite. Hiện tại JavaFX tha
 
 - Dùng module `admin-desktop` với JavaFX tương thích JDK 21, FXML/CSS và client HTTPS typed. Controller/view model giữ UI. Use case application điều phối request, timeout, cancel và pagination ngoài FX thread. Đóng gói runtime Windows cho app, giữ Spring Boot/JPA/PostgreSQL/Flyway và Agent Spring Boot non-web. Giữ notifier process và entry point hiện có trong `client-agent` cho đến khi có lý do tách module.
 - Desktop chạy dưới user Windows trên Central host và giữ session/CSRF qua TLS. Desktop xác thực IP SAN `127.0.0.1`; Agent dùng DNS SAN `usbshield.lab` và CA công khai do script triển khai chuyển qua SSH. Admin API chỉ truy cập qua loopback. Listener LAN chỉ mở Agent API trên 443 cho CIDR đã cấp. Backend và PostgreSQL bind loopback. UI tách desired/applied/actual và offline/stale theo ADR 0002.
-- Desktop quản lý đăng nhập, tổng quan, máy trạm, USB, Danh sách cho phép, sự kiện USB, audit và đổi thông tin đăng nhập tài khoản. Demo Mode dùng cùng giao diện với adapter mô phỏng; luồng tạo tài khoản dùng quyền Windows chỉ có ở chế độ thật.
+- Desktop quản lý đăng nhập, tổng quan, máy trạm, USB, Danh sách cho phép, sự kiện USB, **Hoạt động tệp**, audit và đổi thông tin đăng nhập tài khoản. Demo Mode dùng cùng giao diện với adapter mô phỏng; luồng tạo tài khoản dùng quyền Windows chỉ có ở chế độ thật.
 - Phân tách Windows service identity cho DB, backend và Nginx adapter theo dữ liệu cần đọc, tránh quyền local admin lúc chạy. Secret/PKI và DB data vào thư mục dữ liệu bảo vệ, binary vào thư mục ứng dụng. TLS private key chỉ proxy/service identity đã cấp, app chỉ cần CA. Dùng log rotation và health checks để launcher báo service/DB/TLS lỗi chính xác.
 
 ## Bộ cài và lifecycle

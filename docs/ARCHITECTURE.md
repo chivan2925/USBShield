@@ -4,7 +4,7 @@
 
 ![Triển khai Windows Central và Ubuntu Agent với hai listener HTTPS](../diagrams/deployment.svg)
 
-Windows chạy Central Admin Desktop JavaFX, Nginx, Spring Boot và PostgreSQL. Nginx kết thúc TLS trên hai listener. Listener loopback chỉ chuyển tiếp Admin và auth, listener LAN chỉ chuyển tiếp Agent API từ CIDR đã cấp. Backend và PostgreSQL bind loopback. PostgreSQL lưu tài khoản, endpoint, thiết bị, sự kiện và danh sách cho phép theo endpoint. Flyway quản lý schema.
+Windows chạy Central Admin Desktop JavaFX, Nginx, Spring Boot và PostgreSQL. Nginx kết thúc TLS trên hai listener. Listener loopback chỉ chuyển tiếp Admin và auth, listener LAN chỉ chuyển tiếp Agent API từ CIDR đã cấp. Backend và PostgreSQL bind loopback. PostgreSQL lưu tài khoản, endpoint, thiết bị, sự kiện, hoạt động tệp USB và danh sách cho phép theo endpoint. Flyway quản lý schema.
 
 Nginx tái sử dụng kết nối HTTP/1.1 tới backend. Central dùng tối đa 20 kết nối PostgreSQL và chờ tối đa 3 giây để lấy một kết nối. Khi pool cạn, Agent API trả HTTP 503 kèm `Retry-After`.
 

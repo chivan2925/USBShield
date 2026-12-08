@@ -782,6 +782,85 @@ class DesktopViewTest {
         }
     }
 
+    @Test void showsAllowSuccessAfterRefreshingDevices() throws Exception {
+        assertNoticeAfterAllow(false, "Đã lưu quyền cho phép. Agent áp dụng ở lần đồng bộ tới.");
+    }
+
+    @Test void showsAllowSuccessBeforeTheRefreshError() throws Exception {
+        assertNoticeAfterAllow(true, "Đã lưu quyền cho phép. Agent áp dụng ở lần đồng bộ tới. "
+                + "Central trả HTTP 503. Tải lại trước khi thử lại thao tác. Đang giữ kết quả đã tải trước đó.");
+    }
+
+    private void assertNoticeAfterAllow(boolean failReload, String expectedNotice) throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            var reasons = new CopyOnWriteArrayList<String>();
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/device-states", exchange -> {
+                int read = reads.incrementAndGet();
+                if (read > 1 && failReload) {
+                    LocalHttpsFixture.respond(exchange, 503, "{}");
+                } else {
+                    LocalHttpsFixture.respond(exchange, 200, """
+                            {"content":[{"usbDeviceId":9,"hash":"hash-synthetic","name":"USB thử",
+                            "endpointId":"EP-TEST","whitelisted":%s}],"page":0,"size":15,"totalElements":1}
+                            """.formatted(read > 1));
+                }
+            });
+            fixture.server.createContext("/api/admin/endpoints/EP-TEST/whitelist", exchange -> {
+                var body = new ObjectMapper().readTree(exchange.getRequestBody().readAllBytes());
+                if ("POST".equals(exchange.getRequestMethod()) && body.path("usbDeviceId").asLong() == 9
+                        && body.path("expectedRevision").asLong() == 2 && body.hasNonNull("operationId")
+                        && "after-login".equals(exchange.getRequestHeaders().getFirst("X-CSRF-TOKEN"))) {
+                    reasons.add(body.path("reason").asText());
+                    LocalHttpsFixture.respond(exchange, 204, "");
+                } else {
+                    LocalHttpsFixture.respond(exchange, 400, "{}");
+                }
+            });
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                button(view, "USB").fire();
+                return window;
+            });
+            try {
+                await(() -> reads.get() == 1 && !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    button(firstRow(view), "Cho phép").fire();
+                    return null;
+                });
+                await(() -> activeDialog(stage) != null);
+                fx(() -> {
+                    var pane = activeDialog(stage).getScene().getRoot();
+                    ((TextField) pane.lookup(".text-field")).setText("Sao lưu thử");
+                    button(pane, "Cho phép").fire();
+                    return null;
+                });
+                await(() -> reads.get() == 2 && !view.lookup("#workspace").isDisabled());
+                assertEquals(java.util.List.of("Sao lưu thử"), reasons);
+                fx(() -> {
+                    var notice = (Label) view.lookup("#notice");
+                    assertEquals(expectedNotice, notice.getText());
+                    assertEquals(failReload, notice.getStyleClass().contains("error"));
+                    return null;
+                });
+            } finally {
+                fx(() -> {
+                    var dialog = activeDialog(stage);
+                    if (dialog != null) dialog.hide();
+                    stage.close();
+                    return null;
+                });
+            }
+        }
+    }
+
     @Test void revokeDialogRequiresAReasonAndOnlySubmitsAfterConfirmation() throws Exception {
         try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
              var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {

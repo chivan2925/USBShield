@@ -22,6 +22,44 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class OutboxSpoolServiceTest {
+    @Test
+    void leavesEventsAfterTheDrainBudgetForTheNextCycle() {
+        for (int i = 0; i < 201; i++) {
+            assertTrue(outboxSpoolService.spool(UsbEventPayload.builder().endpointId("EP-01")
+                    .eventType("CONNECTED").decision("BLOCKED").occurredAt(java.time.Instant.now()).build()));
+        }
+        when(adminServerClient.sendEvent(anyString(), anyString(), any(UsbEventPayload.class))).thenReturn(true);
+        outboxSpoolService.drainOutbox("EP-01", "token-1", adminServerClient);
+        verify(adminServerClient, times(200)).sendEvent(eq("EP-01"), eq("token-1"), any(UsbEventPayload.class));
+        outboxSpoolService.drainOutbox("EP-01", "token-1", adminServerClient);
+        verify(adminServerClient, times(201)).sendEvent(eq("EP-01"), eq("token-1"), any(UsbEventPayload.class));
+    }
+
+    @Test
+    void leavesTheNextEventWhenItWouldExceedTheByteBudget() {
+        for (int i = 0; i < 3; i++) {
+            assertTrue(outboxSpoolService.spool(UsbEventPayload.builder().endpointId("EP-01")
+                    .device(Map.of("name", "x".repeat(400_000))).build()));
+        }
+        when(adminServerClient.sendEvent(anyString(), anyString(), any(UsbEventPayload.class))).thenReturn(true);
+        outboxSpoolService.drainOutbox("EP-01", "token-1", adminServerClient);
+        verify(adminServerClient, times(2)).sendEvent(eq("EP-01"), eq("token-1"), any(UsbEventPayload.class));
+        outboxSpoolService.drainOutbox("EP-01", "token-1", adminServerClient);
+        verify(adminServerClient, times(3)).sendEvent(eq("EP-01"), eq("token-1"), any(UsbEventPayload.class));
+    }
+
+    @Test
+    void startupCleansOnlyItsUnpublishedTemporaryEvents() throws Exception {
+        Path spool = tempDir.resolve("spool");
+        Path temp = spool.resolve(".event_1770000000000_11111111-2222-4333-8444-555555555555.json.tmp");
+        Path unrelated = spool.resolve(".event_unrelated.json.tmp");
+        Files.writeString(temp, "synthetic partial event");
+        Files.writeString(unrelated, "unrelated");
+        outboxSpoolService.init();
+        assertFalse(Files.exists(temp));
+        assertTrue(Files.isRegularFile(unrelated));
+    }
+
 
     @TempDir
     Path tempDir;

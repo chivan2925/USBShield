@@ -8,25 +8,42 @@ import javafx.util.Duration;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.UnaryOperator;
 
 final class DesktopTable {
-    record Row(Object source, List<String> cells) {}
+    record Row(Object source, List<String> cells, boolean detail) {
+        Row(Object source, List<String> cells) { this(source, cells, true); }
+    }
     record RowAction(String label, Runnable run) {}
 
     private DesktopTable() {}
 
     static <T> void show(TableView<Row> table, List<T> items, List<String> headings, Function<T, List<String>> values,
                          Consumer<Object> openDetails, Function<Object, List<RowAction>> actions) {
+        show(table, items, headings, values, openDetails, actions, Map.of());
+    }
+
+    static <T> void show(TableView<Row> table, List<T> items, List<String> headings, Function<T, List<String>> values,
+                         Consumer<Object> openDetails, Function<Object, List<RowAction>> actions,
+                         Map<String, UnaryOperator<String>> tooltipText) {
+        showRows(table, items.stream().map(item -> new Row(item, values.apply(item))).toList(),
+                headings, openDetails, actions, tooltipText);
+    }
+
+    static void showRows(TableView<Row> table, List<Row> rows, List<String> headings, Consumer<Object> openDetails,
+                         Function<Object, List<RowAction>> actions, Map<String, UnaryOperator<String>> tooltipText) {
         var columns = new ArrayList<TableColumn<Row, ?>>(headings.size() + 1);
         if (openDetails != null) columns.add(detailColumn(openDetails));
         if (actions != null) columns.add(actionColumn(actions));
         for (int index = 0; index < headings.size(); index++) {
-            columns.add(textColumn(headings.get(index), index));
+            var heading = headings.get(index);
+            columns.add(textColumn(heading, index, tooltipText.getOrDefault(heading, value -> value)));
         }
         table.getColumns().setAll(columns);
-        table.getItems().setAll(items.stream().map(item -> new Row(item, values.apply(item))).toList());
+        table.getItems().setAll(rows);
         table.setPlaceholder(new Label("Không có kết quả."));
         fitColumns(table);
     }
@@ -57,7 +74,7 @@ final class DesktopTable {
             }
             @Override protected void updateItem(Row value, boolean empty) {
                 super.updateItem(value, empty);
-                setGraphic(empty || value == null ? null : button);
+                    setGraphic(empty || value == null || !value.detail() ? null : button);
             }
         });
         column.setPrefWidth(114);
@@ -90,7 +107,7 @@ final class DesktopTable {
         return column;
     }
 
-    private static TableColumn<Row, String> textColumn(String name, int field) {
+    private static TableColumn<Row, String> textColumn(String name, int field, UnaryOperator<String> tooltipText) {
         var column = new TableColumn<Row, String>(name);
         column.setMinWidth(85);
         column.setPrefWidth(field == 0 || name.contains("điểm") || name.equals("Lý do") ? 154 : 120);
@@ -107,7 +124,7 @@ final class DesktopTable {
                 super.updateItem(value, empty);
                 setText(empty ? null : value);
                 setTooltip(empty || value == null || "—".equals(value) ? null
-                        : tooltip(value));
+                        : tooltip(tooltipText.apply(value)));
             }
         });
         column.setSortable(false);

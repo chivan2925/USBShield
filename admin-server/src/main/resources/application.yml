@@ -27,6 +27,10 @@ spring:
     username: ${USBSHIELD_DB_USERNAME:usbshield}
     password: ${USBSHIELD_DB_PASSWORD:}
 
+    hikari:
+      maximum-pool-size: 20
+      connection-timeout: 3000
+
   flyway:
     enabled: true
     baseline-on-migrate: false  # Existing DB requires explicit, reviewed one-time baseline.

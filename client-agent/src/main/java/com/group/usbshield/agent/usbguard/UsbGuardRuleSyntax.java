@@ -19,8 +19,49 @@ final class UsbGuardRuleSyntax {
     private static final Pattern INTERFACE = Pattern.compile("(?:[0-9a-fA-F]{2}|\\*):(?:[0-9a-fA-F]{2}|\\*):(?:[0-9a-fA-F]{2}|\\*)");
     private static final Set<String> OPERATORS = Set.of("all-of", "one-of", "none-of", "equals", "equals-ordered");
     private static final Set<String> CONNECT_TYPES = Set.of("hotplug", "hardwired", "unknown");
+    private static final Pattern PHYSICAL_PORT = Pattern.compile("\"[0-9][-0-9.:]{0,254}\"");
 
     private UsbGuardRuleSyntax() {
+    }
+
+    /** Read-only attribution. The fail-closed managed-rule tokenizer remains independent. */
+    static String physicalPort(String raw) {
+        if (raw == null || raw.isBlank()) return "";
+        String port = "";
+        boolean nextIsPort = false;
+        int cursor = 0;
+        while (cursor < raw.length()) {
+            char first = raw.charAt(cursor);
+            if (Character.isWhitespace(first)) {
+                cursor++;
+                continue;
+            }
+            int start = cursor++;
+            if (first == '"') {
+                boolean closed = false;
+                while (cursor < raw.length() && !closed) {
+                    char next = raw.charAt(cursor++);
+                    if (next == '\\' && cursor < raw.length()) cursor++;
+                    else if (next == '"') closed = true;
+                }
+                if (!closed) return "";
+            } else if (first != '{' && first != '}') {
+                while (cursor < raw.length()) {
+                    char next = raw.charAt(cursor);
+                    if (Character.isWhitespace(next) || next == '{' || next == '}' || next == '"') break;
+                    cursor++;
+                }
+            }
+            String token = raw.substring(start, cursor);
+            if (nextIsPort) {
+                if (!PHYSICAL_PORT.matcher(token).matches() || !port.isEmpty()) return "";
+                port = token.substring(1, token.length() - 1);
+                nextIsPort = false;
+            } else if ("via-port".equals(token)) {
+                nextIsPort = true;
+            }
+        }
+        return nextIsPort ? "" : port;
     }
 
     static int validateList(String output) {

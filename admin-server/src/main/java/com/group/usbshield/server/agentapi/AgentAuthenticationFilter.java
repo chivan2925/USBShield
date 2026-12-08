@@ -28,6 +28,16 @@ public class AgentAuthenticationFilter extends OncePerRequestFilter {
                 SecurityContextHolder.setContext(context);
             }
         } catch(ResponseStatusException e){s.setStatus(e.getStatusCode().value());s.setContentType("application/json");mapper.writeValue(s.getOutputStream(),ApiExceptionHandler.body(s.getStatus(),e.getReason()));return;}
+        catch (RuntimeException failure) {
+            // Credential lookups run before MVC and cannot reach controller advice.
+            if (!ApiExceptionHandler.isConnectionAcquisitionFailure(failure)) throw failure;
+            var response = ApiExceptionHandler.agentOverloaded();
+            s.setStatus(response.getStatusCode().value());
+            s.setContentType("application/json");
+            response.getHeaders().forEach((name, values) -> values.forEach(value -> s.addHeader(name, value)));
+            mapper.writeValue(s.getOutputStream(), response.getBody());
+            return;
+        }
         chain.doFilter(r,s);
     }
 

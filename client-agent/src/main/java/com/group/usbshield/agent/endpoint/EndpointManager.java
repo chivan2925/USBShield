@@ -2,6 +2,7 @@ package com.group.usbshield.agent.endpoint;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.group.usbshield.agent.config.AgentProperties;
+import com.group.usbshield.agent.config.StartupTemporaryFiles;
 import com.group.usbshield.agent.sync.AdminServerClient;
 import com.group.usbshield.agent.sync.dto.EnrollmentRequest;
 import com.group.usbshield.agent.sync.dto.EnrollmentResponse;
@@ -28,6 +29,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HexFormat;
 import java.util.Optional;
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 @Slf4j
 @Component
@@ -39,10 +41,13 @@ public class EndpointManager {
     private final ObjectMapper objectMapper;
 
     @Getter
-    private EndpointRegistration currentRegistration;
+    private volatile EndpointRegistration currentRegistration;
     private PolicyCheckpoint confirmedCheckpoint;
+    private boolean checkpointWriteUncertain;
     private Path storageFilePath;
     private static final SecureRandom TOKEN_RANDOM = new SecureRandom();
+    private static final java.util.regex.Pattern TEMPORARY_FILE = java.util.regex.Pattern.compile(
+            "\\.endpoint-" + StartupTemporaryFiles.UUID_FILENAME + "\\.tmp");
     private record EnrollmentBinding(UUID installationId, String machineId) {}
 
     private record PendingEnrollment(String machineId, UUID installationId, UUID requestId,
@@ -63,6 +68,9 @@ public class EndpointManager {
     @PostConstruct
     public void init() {
         resolveStoragePath();
+        if (storageFilePath != null) {
+            StartupTemporaryFiles.removeUnpublished(storageFilePath.toAbsolutePath().getParent(), TEMPORARY_FILE);
+        }
         loadLocalRegistration();
     }
 
@@ -96,6 +104,7 @@ public class EndpointManager {
 
     public synchronized void loadLocalRegistration() {
         confirmedCheckpoint = null;
+        checkpointWriteUncertain = false;
         if (storageFilePath == null || !Files.exists(storageFilePath)) {
             log.info("No existing endpoint credentials found. Ready for enrollment.");
             return;
@@ -180,7 +189,13 @@ public class EndpointManager {
     }
 
     public synchronized boolean preparePolicy(EndpointRegistration registration, PolicyCheckpoint incoming) {
+        return preparePolicy(registration, incoming, null, this);
+    }
+
+    public synchronized boolean preparePolicy(EndpointRegistration registration, PolicyCheckpoint incoming,
+                                              BooleanSupplier mayPublish, Object publicationLock) {
         if (registration == null || currentRegistration != registration) return false;
+        if (mayPublish != null && !mayPublish.getAsBoolean()) return false;
         Long applied = registration.getCurrentPolicyVersion();
         if (applied != null && incoming.version() < applied) return false;
         var previous = registration.getPolicyCheckpoint();
@@ -188,15 +203,24 @@ public class EndpointManager {
             if (!previous.accepts(incoming)) return false;
             if (incoming.equals(previous) && incoming.equals(confirmedCheckpoint)) return true;
         }
+        var candidate = registration.toBuilder().policyCheckpoint(incoming).build();
+        var result = persistAtomically(storageFilePath, candidate, true, mayPublish, publicationLock);
+        if (result == RecordWrite.DISCARDED) return false;
         registration.setPolicyCheckpoint(incoming);
-        if (savePolicyRegistration()) {
+        if (result == RecordWrite.SAVED) {
             confirmedCheckpoint = incoming;
+            checkpointWriteUncertain = false;
             return true;
         }
         // The rename may already have happened. Keep the observed digest pinned,
         // but require a successful write before any reconciliation can use it.
         confirmedCheckpoint = null;
+        checkpointWriteUncertain = true;
         return false;
+    }
+
+    public synchronized boolean canRecoverAfterSnapshotRejection(EndpointRegistration registration) {
+        return currentRegistration == registration && !checkpointWriteUncertain;
     }
 
     public synchronized boolean updateAppliedPolicyVersion(long newVersion) {
@@ -368,7 +392,15 @@ public class EndpointManager {
     }
 
     private boolean persistAtomically(Path destination, Object data, boolean requireDurableRename) {
-        if (destination == null) return false;
+        return persistAtomically(destination, data, requireDurableRename, null, this) == RecordWrite.SAVED;
+    }
+
+    private enum RecordWrite { SAVED, DISCARDED, FAILED }
+
+    private RecordWrite persistAtomically(Path destination, Object data, boolean requireDurableRename,
+                                          BooleanSupplier mayPublish, Object publicationLock) {
+        if (destination == null) return mayPublish == null ? RecordWrite.FAILED : RecordWrite.DISCARDED;
+        boolean admitted = mayPublish == null;
         try {
             if (destination.getParent() != null && !Files.exists(destination.getParent())) {
                 Files.createDirectories(destination.getParent());
@@ -387,28 +419,34 @@ public class EndpointManager {
                     output.write(json);
                     output.getFD().sync();
                 }
-                try {
-                    Files.move(temporary, destination,
-                            StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException unsupported) {
-                    if (requireDurableRename) throw unsupported;
-                    // A same-directory rename is still safer than writing credentials in place.
-                    Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
-                }
-                try {
-                    syncDirectory(parent);
-                } catch (IOException | UnsupportedOperationException failure) {
-                    if (requireDurableRename) throw failure;
-                    // Older enrollment storage may not support directory fsync.
+                // The latest advertised revision and checkpoint publication share
+                // this boundary. Slow serialization and temp-file fsync are speculative.
+                synchronized (publicationLock) {
+                    if (mayPublish != null && !mayPublish.getAsBoolean()) return RecordWrite.DISCARDED;
+                    admitted = true;
+                    try {
+                        Files.move(temporary, destination,
+                                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    } catch (AtomicMoveNotSupportedException unsupported) {
+                        if (requireDurableRename) throw unsupported;
+                        // A same-directory rename is still safer than writing credentials in place.
+                        Files.move(temporary, destination, StandardCopyOption.REPLACE_EXISTING);
+                    }
+                    try {
+                        syncDirectory(parent);
+                    } catch (IOException | UnsupportedOperationException failure) {
+                        if (requireDurableRename) throw failure;
+                        // Older enrollment storage may not support directory fsync.
+                    }
                 }
             } finally {
                 Files.deleteIfExists(temporary);
             }
             log.debug("Durably persisted Agent state to {}", destination);
-            return true;
+            return RecordWrite.SAVED;
         } catch (Exception e) {
             log.error("Failed to persist Agent state to {} ({})", destination, e.getClass().getSimpleName());
-            return false;
+            return admitted ? RecordWrite.FAILED : RecordWrite.DISCARDED;
         }
     }
 }

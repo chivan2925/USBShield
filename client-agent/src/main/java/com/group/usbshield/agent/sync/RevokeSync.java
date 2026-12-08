@@ -7,8 +7,9 @@ import com.group.usbshield.agent.sync.AdminServerClient.EnforcementDelivery;
 import com.group.usbshield.agent.sync.dto.EnforcementReport;
 import com.group.usbshield.agent.sync.dto.PolicyResponse.RevokeObligation;
 import com.group.usbshield.agent.usbguard.AttachedStorageRevoke;
-import lombok.RequiredArgsConstructor;
+import com.group.usbshield.agent.usbguard.UsbInsertionTracker;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
@@ -21,7 +22,6 @@ import java.util.concurrent.FutureTask;
 
 /** Called by the serialized policy sync after rule reconciliation and durable application. */
 @Component
-@RequiredArgsConstructor
 @Slf4j
 class RevokeSync {
     // The native IPC deadline is 8 seconds. Start a durable receipt during long batches
@@ -31,14 +31,50 @@ class RevokeSync {
     private final AttachedStorageRevoke helper;
     private final EndpointManager endpoints;
     private final AdminServerClient server;
+    private final UsbInsertionTracker insertions;
+    private final FileActivityEvidence activity;
+    private final Map<UUID, Long> acceptedInsertions = new LinkedHashMap<>();
+    private EndpointRegistration reportedRegistration;
+    private PolicySnapshot.Observation reportedWindow;
+    private long reportedVersion;
+
+    @Autowired
+    RevokeSync(AttachedStorageRevoke helper, EndpointManager endpoints, AdminServerClient server,
+               UsbInsertionTracker insertions, FileActivityEvidence activity) {
+        this.helper = helper;
+        this.endpoints = endpoints;
+        this.server = server;
+        this.insertions = insertions;
+        this.activity = activity;
+    }
+
+    RevokeSync(AttachedStorageRevoke helper, EndpointManager endpoints, AdminServerClient server,
+               UsbInsertionTracker insertions) {
+        this(helper, endpoints, server, insertions, null);
+    }
+
+    RevokeSync(AttachedStorageRevoke helper, EndpointManager endpoints, AdminServerClient server) {
+        this(helper, endpoints, server, new UsbInsertionTracker());
+    }
+
+    void recheckLiveEvidence() {
+        acceptedInsertions.clear();
+    }
 
     boolean recoverLocally(EndpointRegistration registration, PolicySnapshot policy) {
+        if (endpoints.getCurrentRegistration() != registration) return false;
         boolean complete = true;
-        for (var item : policy.obligations()) {
-            if (endpoints.getCurrentRegistration() != registration) return false;
-            if (helper.block(item.hash()).outcome() == AttachedStorageRevoke.Outcome.FAILED) complete = false;
+        if (activity != null) insertions.trackOnly(policy.obligations().stream().map(RevokeObligation::hash).toList());
+        var pass = activity == null ? null : activity.revokePass(insertions, () -> endpoints.getCurrentRegistration() == registration);
+        try {
+            for (var item : policy.obligations()) {
+                if (endpoints.getCurrentRegistration() != registration) return false;
+                if (block(item.hash(), pass).outcome() == AttachedStorageRevoke.Outcome.FAILED) complete = false;
+            }
+            return complete;
+        } finally {
+            if (pass != null && endpoints.getCurrentRegistration() == registration) pass.passFinished();
         }
-        return complete;
     }
 
     void reconcile(EndpointRegistration registration, PolicySnapshot policy, String linuxUsername) {
@@ -51,6 +87,16 @@ class RevokeSync {
         long version = policy.checkpoint().version();
         var active = new LinkedHashMap<UUID, RevokeObligation>();
         policy.obligations().forEach(item -> active.put(UUID.fromString(item.id()), item));
+        if (reportedRegistration != registration || !window.equals(reportedWindow) || reportedVersion != version) {
+            recheckLiveEvidence();
+            reportedRegistration = registration;
+            reportedWindow = window;
+            reportedVersion = version;
+        }
+        acceptedInsertions.keySet().retainAll(active.keySet());
+        var hashes = new LinkedHashSet<String>();
+        active.values().forEach(item -> hashes.add(item.hash()));
+        insertions.trackOnly(hashes);
         var pending = new LinkedHashMap<UUID, EnforcementReport>();
         if (stored != null && stored.credentialGeneration() == window.generation()) {
             for (var report : stored.pending()) {
@@ -60,15 +106,22 @@ class RevokeSync {
         if (active.isEmpty() && (stored == null || stored.pending().isEmpty())) return;
 
         var order = new LinkedHashSet<>(pending.keySet());
-        order.addAll(active.keySet());
+        active.forEach((id, obligation) -> {
+            var accepted = acceptedInsertions.get(id);
+            if (accepted == null || accepted != insertions.version(obligation.hash())) order.add(id);
+        });
+        var observedInsertions = new LinkedHashMap<UUID, Long>();
         FutureTask<EnforcementDelivery> early = null;
         int observed = 0;
+        var pass = activity == null ? null : activity.revokePass(insertions, () -> endpoints.getCurrentRegistration() == registration);
         try {
             for (var id : order) {
                 if (endpoints.getCurrentRegistration() != registration) return;
 
-                // Recheck live evidence after a reconnect or restart before replaying a durable observation.
-                var result = helper.block(active.get(id).hash());
+                // Recheck live evidence before replaying any durable observation.
+                String hash = active.get(id).hash();
+                observedInsertions.put(id, insertions.version(hash));
+                var result = block(hash, pass);
                 var report = pending.get(id);
                 if (!sameEvidence(report, result, window, version)) {
                     report = new EnforcementReport(id, version, window.id(), ++sequence,
@@ -85,14 +138,22 @@ class RevokeSync {
             }
             if (!save(registration, window, sequence, pending) || pending.isEmpty()) return;
 
-            deliver(registration, window, sequence, pending, order, early);
+            deliver(registration, window, sequence, pending, observedInsertions, order, early);
         } finally {
             if (early != null) early.cancel(true);
+            if (pass != null && endpoints.getCurrentRegistration() == registration) pass.passFinished();
         }
     }
 
+    private AttachedStorageRevoke.Result block(String hash, FileActivityEvidence.RevokePass pass) {
+        var at = pass == null ? null : pass.starting(hash);
+        var result = helper.block(hash);
+        if (pass != null) pass.blocked(hash, at, result);
+        return result;
+    }
+
     private void deliver(EndpointRegistration registration, PolicySnapshot.Observation window, long sequence,
-                         Map<UUID, EnforcementReport> pending, Iterable<UUID> order,
+                         Map<UUID, EnforcementReport> pending, Map<UUID, Long> observedInsertions, Iterable<UUID> order,
                          FutureTask<EnforcementDelivery> early) {
         boolean madeProgress = false;
         for (var id : order) {
@@ -101,7 +162,13 @@ class RevokeSync {
             early = null;
             switch (delivery) {
                 case ACCEPTED -> {
-                    pending.remove(id);
+                    var outcome = pending.remove(id).outcome();
+                    if (outcome == AttachedStorageRevoke.Outcome.CONFIRMED
+                            || outcome == AttachedStorageRevoke.Outcome.NOT_PRESENT) {
+                        acceptedInsertions.put(id, observedInsertions.get(id));
+                    } else {
+                        acceptedInsertions.remove(id);
+                    }
                     madeProgress = true;
                 }
                 case REJECTED -> {

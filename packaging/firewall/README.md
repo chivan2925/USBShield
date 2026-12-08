@@ -1,7 +1,9 @@
-# USBShield LAN firewall and HTTPS
+# Firewall và HTTPS trên Central
 
-- The Central backend uses 127.0.0.1:18080 and PostgreSQL binds loopback. Keep both ports inaccessible from LAN.
-- Fill the static LAN IPv4, Agent CIDR, internal DNS name and TLS paths in [the Nginx template](../nginx/usbshield-https-acl.conf.example). Use a server certificate with IP SAN 127.0.0.1 and the LAN DNS SAN. Keep the private key accessible to the proxy service identity.
-- Permit inbound TCP/443 on the LAN address from the authorized Agent CIDRs. Nginx forwards normalized Agent API paths only on that listener. The dedicated loopback listener serves Admin and authentication routes.
-- Match the Agent HTTPS URL to the LAN DNS SAN. Supply its provisioned CA using `USBSHIELD_TLS_CA_CERTIFICATE`. Desktop trusts the CA PEM from its launcher configuration and validates the loopback IP SAN.
-- Run the [ACL verifier](../tests/verify-phase3-https-acl.sh) from Windows Central loopback and separately from an actual Agent workstation. Check that the LAN listener denies Admin routes, and then verify enrollment and heartbeat with a valid Agent credential. [Setup and acceptance steps](../../docs/IT_SETUP_GUIDE.md)
+Bộ cài R1 tự cấu hình các mục dưới đây. Dùng tài liệu này khi cần đối chiếu hoặc cấu hình tay.
+
+- Backend Central dùng `127.0.0.1:18080`, PostgreSQL dùng `127.0.0.1:15432`. Không mở hai cổng này ra LAN.
+- Điền IPv4 LAN tĩnh, CIDR Agent, tên DNS nội bộ và đường dẫn TLS vào [mẫu Nginx](../nginx/usbshield-https-acl.conf.example). Chứng chỉ server cần IP SAN `127.0.0.1` và DNS SAN của LAN. Chỉ service identity của proxy đọc được private key.
+- Cho phép TCP/443 vào địa chỉ LAN từ các CIDR Agent đã cấp. Listener LAN chỉ chuyển tiếp đường dẫn Agent API đã chuẩn hóa. Listener loopback riêng phục vụ Admin và xác thực.
+- URL HTTPS của Agent phải khớp DNS SAN của LAN. Agent nhận CA qua `USBSHIELD_TLS_CA_CERTIFICATE`. Desktop tin CA PEM trong cấu hình launcher và xác thực IP SAN loopback.
+- Chạy [ACL verifier](../tests/verify-phase3-https-acl.sh) từ loopback của Central và từ một máy Agent thật. Lệnh và kết quả mong đợi nằm trong [hướng dẫn nghiệm thu](../../docs/LAB_ACCEPTANCE_GUIDE.md#kiểm-acl-và-tls).

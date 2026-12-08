@@ -5,6 +5,7 @@ import com.group.usbshield.server.agentapi.dto.AgentUsbDeviceDto;
 import com.group.usbshield.server.device.UsbCatalogWriter;
 import com.group.usbshield.server.device.UsbDeviceRepository;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import com.group.usbshield.server.event.UsbDeviceStateProjection;
 import com.group.usbshield.server.event.UsbEvent;
 import com.group.usbshield.server.event.UsbEventRepository;
 import io.swagger.v3.oas.annotations.Operation;
@@ -30,6 +31,7 @@ public class AgentEventController {
     private final UsbDeviceRepository usbDeviceRepository;
     private final AgentCredentialService credentials;
     private final UsbCatalogWriter catalog;
+    private final UsbDeviceStateProjection deviceStates;
 
     @org.springframework.transaction.annotation.Transactional
     @PostMapping
@@ -89,6 +91,7 @@ public class AgentEventController {
                 .build();
 
         usbEvent = usbEventRepository.save(usbEvent);
+        deviceStates.observe(workspaceId, usbEvent.getId());
 
         // Do not copy usernames, session identifiers, serials, hashes or raw event details into logs.
         log.info("Accepted USB event id={} endpointId={}", usbEvent.getId(), effectiveEndpointId);

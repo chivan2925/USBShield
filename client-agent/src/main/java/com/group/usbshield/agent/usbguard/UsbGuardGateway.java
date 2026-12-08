@@ -1,6 +1,7 @@
 package com.group.usbshield.agent.usbguard;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /**
  * Member 2 — Week 2: contract for USBGuard inspection (using UsbDeviceInfo records) and local policy enforcement.
@@ -23,6 +24,11 @@ public interface UsbGuardGateway {
      * Member 2 owns the real semantics; Member 3 owns the caller and policy ACK.
      */
     boolean applyWhitelist(List<String> whitelistFingerprints);
+
+    /** Live adapters also consult this guard immediately before each managed-rule mutation. */
+    default boolean applyWhitelist(List<String> whitelistFingerprints, BooleanSupplier mayApply) {
+        return mayApply.getAsBoolean() && applyWhitelist(whitelistFingerprints);
+    }
 
     /** Member 2 — Week 2: implement in UsbGuardCliGateway. */
     default List<UsbDeviceInfo> listDevices() {

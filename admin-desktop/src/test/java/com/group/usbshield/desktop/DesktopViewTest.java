@@ -24,7 +24,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.net.URI;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.concurrent.Callable;
@@ -32,6 +34,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -49,6 +52,210 @@ class DesktopViewTest {
     }
 
     @AfterAll static void stopToolkit() { Platform.exit(); }
+
+    @Test void mergesLiveAndCompletedCopiesUnderTheSameRowKey() throws Exception {
+        var time = new AtomicReference<>(Instant.parse("2026-12-07T00:00:00Z"));
+        var clock = new Clock() {
+            @Override public ZoneId getZone() { return ZoneId.of("UTC"); }
+            @Override public Clock withZone(ZoneId zone) { return Clock.fixed(instant(), zone); }
+            @Override public Instant instant() { return time.get(); }
+        };
+        try (var demo = new DemoBackend(clock)) {
+            demo.login("demo-admin", DemoBackend.PASSWORD);
+            var view = new FileActivityView.LiveRows();
+            var active = view.reconcile(demo.fileActivity(0, java.util.Map.of()).content(),
+                    demo.fileActivityLive(""), true, time.get());
+            var copyKeys = active.stream().filter(row -> row.live() != null).map(FileActivityView.Entry::key).toList();
+            assertEquals(2, copyKeys.size());
+            var incoming = active.stream().filter(row -> row.history() == null).findFirst().orElseThrow().key();
+
+            // The live worker can clear the snapshot before the heartbeat-driven durable upload.
+            time.set(time.get().plusSeconds(18));
+            view.reconcile(demo.fileActivity(0, java.util.Map.of()).content(), demo.fileActivityLive(""), true, time.get());
+            var gap = view.reconcile(demo.fileActivity(0, java.util.Map.of()).content(),
+                    java.util.List.of(), true, time.get().plusSeconds(1));
+            var awaiting = gap.stream().filter(row -> row.key().equals(incoming)).findFirst().orElseThrow();
+            assertTrue(awaiting.awaitingHistory());
+            assertNull(awaiting.history());
+            var unrelatedPage = new FileActivityView.LiveRows();
+            assertTrue(unrelatedPage.reconcile(demo.fileActivity(0, java.util.Map.of()).content(),
+                    demo.fileActivityLive(""), false, time.get()).stream().allMatch(row -> row.history() != null));
+            unrelatedPage.reconcile(demo.fileActivity(0, java.util.Map.of()).content(), demo.fileActivityLive(""),
+                    true, time.get());
+            assertTrue(unrelatedPage.reconcile(demo.fileActivity(0, java.util.Map.of()).content(),
+                    java.util.List.of(), true, time.get().plusSeconds(11)).stream().allMatch(row -> row.history() != null));
+
+            time.set(time.get().plusSeconds(2));
+            var complete = view.reconcile(demo.fileActivity(0, java.util.Map.of()).content(),
+                    demo.fileActivityLive(""), true, time.get());
+            for (var key : copyKeys) {
+                var row = complete.stream().filter(entry -> entry.key().equals(key)).findFirst().orElseThrow();
+                assertNull(row.live());
+                assertEquals("DONE", row.history().state());
+            }
+        }
+    }
+
+    @Test void returnsToLoginWhenLivePollingGetsUnauthorized() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            var liveRequests = new java.util.concurrent.atomic.AtomicInteger();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/file-activity/live", exchange -> {
+                liveRequests.incrementAndGet();
+                LocalHttpsFixture.respond(exchange, 401, "{}");
+            });
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                window.requestFocus();
+                button(view, "Hoạt động tệp").fire();
+                return window;
+            });
+            try {
+                await(() -> liveRequests.get() > 0);
+                await(() -> view.lookup("#login").isVisible());
+                assertEquals("Phiên đã hết hiệu lực. Hãy đăng nhập lại.",
+                        fx(() -> ((Label) view.lookup("#notice")).getText()));
+                assertFalse(fx(() -> view.lookup("#workspace").isVisible()));
+                Thread.sleep(2_300);
+                assertEquals(1, liveRequests.get());
+            } finally {
+                fx(() -> { stage.close(); return null; });
+            }
+        }
+    }
+
+    @Test void stopsLiveRequestsWhenNavigatingAway() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/file-activity/live", exchange -> {
+                requests.add("live");
+                LocalHttpsFixture.respond(exchange, 200, "[]");
+            });
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                window.requestFocus();
+                button(view, "Hoạt động tệp").fire();
+                return window;
+            });
+            try {
+                await(() -> requests.contains("live") && !view.lookup("#workspace").isDisabled());
+                int polls = fx(() -> {
+                    button(view, "Sự kiện USB").fire();
+                    return java.util.Collections.frequency(requests, "live");
+                });
+                await(() -> !view.lookup("#workspace").isDisabled());
+                fx(() -> { view.applyCss(); view.layout(); return null; });
+                Thread.sleep(2_300);
+                assertEquals(polls, java.util.Collections.frequency(requests, "live"));
+            } finally {
+                fx(() -> { stage.close(); return null; });
+            }
+        }
+    }
+
+    @Test void opensFileActivityInTheExistingTableAndShowsSafeFileDetails() throws Exception {
+        var backend = new DemoBackend();
+        try (var controller = new DesktopController(backend)) {
+            var view = signIn(controller, 1180, 760, "demo-admin", DemoBackend.PASSWORD);
+            fx(() -> {
+                button(view, "Hoạt động tệp").fire();
+                return null;
+            });
+            await(() -> !view.lookup("#workspace").isDisabled());
+            fx(() -> {
+                var table = (TableView<?>) view.lookup("#table");
+                assertEquals(15, table.getItems().size());
+                assertEquals("Tệp", table.getColumns().get(5).getText());
+                var row = (DesktopTable.Row) table.getItems().get(1);
+                var activity = ((FileActivityView.Entry) row.source()).history();
+                assertTrue(activity.fileName().contains("\u202e"));
+                assertEquals("Chép Máy → USB", table.getColumns().get(4).getCellObservableValue(1).getValue());
+                assertEquals("báo cáo.pdf", table.getColumns().get(5).getCellObservableValue(1).getValue());
+                assertEquals("Đã xong", table.getColumns().get(9).getCellObservableValue(1).getValue());
+                assertTrue(view.lookup("#fileEndpointFilter").isVisible());
+                assertTrue(view.lookup("#fileUsbFilter").isVisible());
+                return null;
+            });
+            String details = FileActivityView.detail(backend.fileActivityDetail(2));
+            assertTrue(details.contains("Tháo USB an toàn để chắc dữ liệu đã lưu."));
+            assertTrue(details.contains("Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay (Tệp)"));
+            assertFalse(details.contains("\u202e"));
+            assertTrue(FileActivityView.detail(backend.fileActivityDetail(16)).contains("Không xác định USB"));
+            var directoryDetails = FileActivityView.detail(backend.fileActivityDetail(3));
+            assertTrue(directoryDetails.contains("Chép thư mục (3 tệp)"));
+            assertTrue(directoryDetails.contains("dữ liệu�.csv"));
+            assertEquals(1, directoryDetails.lines().filter(line -> line.startsWith("Cảnh báo:")).count());
+        }
+    }
+
+    @Test void describesFileMonitorAuditWithOnlyRecordedTargetsAndRevision() {
+        var action = new CentralData.Audit("fixture-admin", "FILE_MONITOR_ENABLED", "EP-TEST", null,
+                "EP-TEST", null, 7L, "Bắt đầu theo dõi", null, null, null, null, null, null, "SUCCEEDED",
+                "Máy thử", null);
+        String details = DesktopController.auditDetailText(action);
+        assertTrue(details.contains("Thao tác: Bật theo dõi tệp"));
+        assertTrue(details.contains("Lý do: Bắt đầu theo dõi"));
+        assertTrue(details.contains("Máy trạm: Máy thử\nID máy trạm: EP-TEST"));
+        assertTrue(details.contains("Revision gửi: 7"));
+        assertFalse(details.contains("Revision đã ACK"));
+        assertFalse(details.contains("USB:"));
+        assertFalse(details.contains("HASH:"));
+        assertEquals("Tắt theo dõi tệp", DesktopLabels.status("FILE_MONITOR_DISABLED"));
+        assertEquals("Đổi theo dõi tệp", DesktopLabels.status("FILE_MONITOR_CHANGE"));
+    }
+
+    @Test void opensAuditDetailsWithAVisibleWarningForAReportedHostname() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/audit", exchange -> LocalHttpsFixture.respond(exchange, 200, """
+                    {"content":[{"actorUsername":"fixture-admin","action":"POLICY_ALLOW","targetId":"12",
+                      "endpointId":"EP-TEST","endpointName":"Máy\u202e thử","deviceHash":"full-hash","outcome":"SUCCEEDED"}],
+                      "page":0,"size":15,"totalElements":1}
+                    """));
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                button(view, "Nhật ký quản trị").fire();
+                return window;
+            });
+            try {
+                await(() -> !view.lookup("#workspace").isDisabled());
+                Platform.runLater(() -> openFirstRow(view));
+                await(() -> activeDialog(stage) != null);
+                String details = fx(() -> {
+                    var pane = (javafx.scene.control.DialogPane) activeDialog(stage).getScene().getRoot();
+                    return ((javafx.scene.control.TextArea) pane.getContent()).getText();
+                });
+                assertTrue(details.contains("Máy trạm: Máy thử\n"
+                        + "Cảnh báo: Có ký tự điều khiển đã ẩn hoặc thay (Máy trạm)\nID máy trạm: EP-TEST"));
+                assertTrue(details.contains("HASH: full-hash"));
+            } finally {
+                fx(() -> {
+                    var dialog = activeDialog(stage);
+                    if (dialog != null) dialog.hide();
+                    stage.close();
+                    return null;
+                });
+            }
+        }
+    }
 
     @Test void accountCreationConfirmsPasswordBeforeCallingTheWindowsAdapter() throws Exception {
         var calls = new CopyOnWriteArrayList<java.util.List<String>>();
@@ -263,10 +470,35 @@ class DesktopViewTest {
                     assertEquals(java.util.Set.of("Thành công", "Thất bại"), java.util.stream.IntStream
                             .range(0, table.getItems().size()).mapToObj(outcomes::getCellData)
                             .collect(java.util.stream.Collectors.toSet()));
+                    var workstations = table.getColumns().stream()
+                            .filter(c -> c.getText().equals("Máy trạm")).findFirst().orElseThrow();
+                    var usb = table.getColumns().stream().filter(c -> c.getText().equals("USB")).findFirst().orElseThrow();
+                    assertEquals("ubuntu-a-4", workstations.getCellData(0));
+                    assertEquals("USB mẫu 9", usb.getCellData(0));
+                    assertTrue(java.util.stream.IntStream.range(0, table.getItems().size())
+                            .mapToObj(usb::getCellData).anyMatch("USB chưa có tên (0123456789ab…)"::equals));
                     return null;
                 });
+                Platform.runLater(() -> openFirstRow(view));
+                await(() -> activeDialog(stage) != null);
+                String details = fx(() -> {
+                    var pane = (javafx.scene.control.DialogPane) activeDialog(stage).getScene().getRoot();
+                    String content = ((javafx.scene.control.TextArea) pane.getContent()).getText();
+                    ((Button) pane.lookupButton(javafx.scene.control.ButtonType.CLOSE)).fire();
+                    return content;
+                });
+                assertTrue(details.contains("Máy trạm: ubuntu-a-4"));
+                assertTrue(details.contains("ID máy trạm: EP-DEMO-A-4"));
+                assertTrue(details.contains("USB: USB mẫu 9"));
+                assertTrue(details.contains("HASH: fixture-A-usb-9"));
+                assertFalse(details.contains("Mã đối tượng: fixture-A-usb-9"));
             } finally {
-                fx(() -> { stage.close(); return null; });
+                fx(() -> {
+                    var dialog = activeDialog(stage);
+                    if (dialog != null) dialog.hide();
+                    stage.close();
+                    return null;
+                });
             }
         }
     }
@@ -324,7 +556,8 @@ class DesktopViewTest {
                     var eventResult = ((TableView<?>) view.lookup("#table")).getColumns().stream()
                             .filter(c -> c.getText().equals("Quyết định / Kết quả")).findFirst().orElseThrow();
                     assertEquals("Thành công", eventResult.getCellData(0));
-                    assertFalse(hasButton(view, "Hoạt động tệp"));
+                    assertFalse(view.lookup("#fileEndpointFilter").isVisible());
+                    assertFalse(view.lookup("#fileUsbFilter").isVisible());
                     return null;
                 });
             } finally {
@@ -447,7 +680,7 @@ class DesktopViewTest {
             fixture.server.start();
             var view = signIn(controller, 970, 650);
             fx(() -> {
-                assertFalse(hasButton(view, "Hoạt động tệp"));
+                assertTrue(hasButton(view, "Hoạt động tệp"));
                 button(view, "Máy trạm").fire();
                 return null;
             });
@@ -546,6 +779,85 @@ class DesktopViewTest {
             assertEquals("renamed-fixture", fx(() -> field(view, "username").getText()));
             assertEquals(2, updates.size());
             assertEquals("fixture-new-password", updates.getLast().newPassword());
+        }
+    }
+
+    @Test void showsAllowSuccessAfterRefreshingDevices() throws Exception {
+        assertNoticeAfterAllow(false, "Đã lưu quyền cho phép. Agent áp dụng ở lần đồng bộ tới.");
+    }
+
+    @Test void showsAllowSuccessBeforeTheRefreshError() throws Exception {
+        assertNoticeAfterAllow(true, "Đã lưu quyền cho phép. Agent áp dụng ở lần đồng bộ tới. "
+                + "Central trả HTTP 503. Tải lại trước khi thử lại thao tác. Đang giữ kết quả đã tải trước đó.");
+    }
+
+    private void assertNoticeAfterAllow(boolean failReload, String expectedNotice) throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new CopyOnWriteArrayList<String>();
+            var reasons = new CopyOnWriteArrayList<String>();
+            var reads = new java.util.concurrent.atomic.AtomicInteger();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, requests));
+            fixture.server.createContext("/api/admin/device-states", exchange -> {
+                int read = reads.incrementAndGet();
+                if (read > 1 && failReload) {
+                    LocalHttpsFixture.respond(exchange, 503, "{}");
+                } else {
+                    LocalHttpsFixture.respond(exchange, 200, """
+                            {"content":[{"usbDeviceId":9,"hash":"hash-synthetic","name":"USB thử",
+                            "endpointId":"EP-TEST","whitelisted":%s}],"page":0,"size":15,"totalElements":1}
+                            """.formatted(read > 1));
+                }
+            });
+            fixture.server.createContext("/api/admin/endpoints/EP-TEST/whitelist", exchange -> {
+                var body = new ObjectMapper().readTree(exchange.getRequestBody().readAllBytes());
+                if ("POST".equals(exchange.getRequestMethod()) && body.path("usbDeviceId").asLong() == 9
+                        && body.path("expectedRevision").asLong() == 2 && body.hasNonNull("operationId")
+                        && "after-login".equals(exchange.getRequestHeaders().getFirst("X-CSRF-TOKEN"))) {
+                    reasons.add(body.path("reason").asText());
+                    LocalHttpsFixture.respond(exchange, 204, "");
+                } else {
+                    LocalHttpsFixture.respond(exchange, 400, "{}");
+                }
+            });
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(() -> {
+                var window = new Stage();
+                window.setScene(view.getScene());
+                window.show();
+                button(view, "USB").fire();
+                return window;
+            });
+            try {
+                await(() -> reads.get() == 1 && !view.lookup("#workspace").isDisabled());
+                fx(() -> {
+                    button(firstRow(view), "Cho phép").fire();
+                    return null;
+                });
+                await(() -> activeDialog(stage) != null);
+                fx(() -> {
+                    var pane = activeDialog(stage).getScene().getRoot();
+                    ((TextField) pane.lookup(".text-field")).setText("Sao lưu thử");
+                    button(pane, "Cho phép").fire();
+                    return null;
+                });
+                await(() -> reads.get() == 2 && !view.lookup("#workspace").isDisabled());
+                assertEquals(java.util.List.of("Sao lưu thử"), reasons);
+                fx(() -> {
+                    var notice = (Label) view.lookup("#notice");
+                    assertEquals(expectedNotice, notice.getText());
+                    assertEquals(failReload, notice.getStyleClass().contains("error"));
+                    return null;
+                });
+            } finally {
+                fx(() -> {
+                    var dialog = activeDialog(stage);
+                    if (dialog != null) dialog.hide();
+                    stage.close();
+                    return null;
+                });
+            }
         }
     }
 

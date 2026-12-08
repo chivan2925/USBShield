@@ -12,4 +12,6 @@ public class AgentPolicyResponse {
     private Integer revokeContract;
     private List<Obligation> revokeObligations;
     private Observation revokeObservation;
+    private Integer fileMonitorContract;
+    private Boolean fileMonitorEnabled;
 }

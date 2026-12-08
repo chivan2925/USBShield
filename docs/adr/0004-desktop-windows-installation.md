@@ -10,7 +10,7 @@ Trước P2, Spring Boot đóng gói frontend Node/Vite. Hiện tại JavaFX tha
 
 - Dùng module `admin-desktop` với JavaFX tương thích JDK 21, FXML/CSS và client HTTPS typed. Controller/view model giữ UI. Use case application điều phối request, timeout, cancel và pagination ngoài FX thread. Đóng gói runtime Windows cho app, giữ Spring Boot/JPA/PostgreSQL/Flyway và Agent Spring Boot non-web. Giữ notifier process và entry point hiện có trong `client-agent` cho đến khi có lý do tách module.
 - Desktop chạy dưới user Windows trên Central host và giữ session/CSRF qua TLS. Desktop xác thực IP SAN `127.0.0.1`; Agent dùng DNS SAN `usbshield.lab` và CA công khai do script triển khai chuyển qua SSH. Admin API chỉ truy cập qua loopback. Listener LAN chỉ mở Agent API trên 443 cho CIDR đã cấp. Backend và PostgreSQL bind loopback. UI tách desired/applied/actual và offline/stale theo ADR 0002.
-- Desktop quản lý đăng nhập, tổng quan, máy trạm, USB, Danh sách cho phép, sự kiện USB, audit và đổi thông tin đăng nhập tài khoản. Demo Mode dùng cùng giao diện với adapter mô phỏng; luồng tạo tài khoản dùng quyền Windows chỉ có ở chế độ thật.
+- Desktop quản lý đăng nhập, tổng quan, máy trạm, USB, Danh sách cho phép, sự kiện USB, **Hoạt động tệp**, audit và đổi thông tin đăng nhập tài khoản. Demo Mode dùng cùng giao diện với adapter mô phỏng; luồng tạo tài khoản dùng quyền Windows chỉ có ở chế độ thật.
 - Phân tách Windows service identity cho DB, backend và Nginx adapter theo dữ liệu cần đọc, tránh quyền local admin lúc chạy. Secret/PKI và DB data vào thư mục dữ liệu bảo vệ, binary vào thư mục ứng dụng. TLS private key chỉ proxy/service identity đã cấp, app chỉ cần CA. Dùng log rotation và health checks để launcher báo service/DB/TLS lỗi chính xác.
 
 ## Bộ cài và lifecycle
@@ -23,8 +23,6 @@ R1 dùng `Install-USBShield.cmd` gọi script PowerShell trong gói ZIP. `jpacka
 
 ## Gate phát hành và phần còn mở
 
-Launcher P2 nằm trong một gói Windows cùng API JAR, JavaFX app image và Java runtime. Desktop dùng IP SAN `127.0.0.1` để kết nối trực tiếp đến listener loopback, Nginx dùng DNS SAN riêng cho Agent LAN. Cách này bỏ DNS khỏi đường xác thực Desktop. Gói tích hợp provision PKI lab, PostgreSQL và cấu hình các Windows service. [Hướng dẫn IT](../IT_SETUP_GUIDE.md)
+Gói R1 chứa API JAR, JavaFX app image, Java runtime, PostgreSQL riêng và Nginx. Bộ cài tạo CA lab và chứng chỉ server trên chính máy Central, với DNS SAN `usbshield.lab` cùng IP SAN `127.0.0.1`. Desktop kết nối trực tiếp listener loopback bằng IP SAN, nên DNS không nằm trên đường xác thực Desktop. Dịch vụ dùng LocalService cùng ACL theo Service SID. Installer kiểm checksum payload và giữ dữ liệu bảo vệ nếu setup dừng giữa chừng. [Hướng dẫn IT](../IT_SETUP_GUIDE.md)
 
-Kiểm parity API/Desktop qua LAN khi ngắt Internet. Kiểm cài sạch, restart, quyền service, TLS và khôi phục lỗi trên Windows. Chạy kiểm thử lifecycle của Agent .deb riêng trên Ubuntu. E04, E12 và E17 tiếp tục áp dụng cho mục tiêu phát hành. Trước khi phân phối rộng, hoàn thiện và kiểm nâng cấp/gỡ Windows, ký gói và quy tắc rollback.
-
-Bộ cài candidate tạo PostgreSQL riêng, cấu hình Nginx và CA lab có DNS SAN `usbshield.lab` cùng IP SAN `127.0.0.1`. Dịch vụ dùng LocalService cùng ACL theo Service SID. Installer kiểm checksum payload và giữ lại dữ liệu bảo vệ nếu setup dừng giữa chừng. Cài sạch dùng [Install-USBShield.cmd](../../packaging/windows/Install-USBShield.cmd). Cần đóng gate lifecycle và ký gói trước khi phát hành rộng.
+E04, E12 và E17 kiểm phần native của R1 trong [nghiệm thu tổng](../LAB_ACCEPTANCE_GUIDE.md). Trước khi phân phối rộng cần thêm nâng cấp và gỡ trên Windows, ký gói và quy tắc rollback.

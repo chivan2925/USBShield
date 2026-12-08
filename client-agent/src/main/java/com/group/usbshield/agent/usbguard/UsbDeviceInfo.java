@@ -49,6 +49,10 @@ public record UsbDeviceInfo(
         return interfaces.isEmpty() ? "" : interfaces.getFirst();
     }
 
+    public String physicalPort() {
+        return UsbGuardRuleSyntax.physicalPort(rawRule);
+    }
+
     /** Preserve the Agent event device JSON fields agreed in Week 1. */
     public Map<String, Object> toContractDeviceMap() {
         Map<String, Object> map = new HashMap<>();

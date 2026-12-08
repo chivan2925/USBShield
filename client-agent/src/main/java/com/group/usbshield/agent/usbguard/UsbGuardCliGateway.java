@@ -2,6 +2,8 @@ package com.group.usbshield.agent.usbguard;
 
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CancellationException;
+import java.util.function.BooleanSupplier;
 
 public class UsbGuardCliGateway implements UsbGuardGateway {
     private final UsbGuardCommandRunner runner;
@@ -37,9 +39,17 @@ public class UsbGuardCliGateway implements UsbGuardGateway {
 
     @Override
     public boolean applyWhitelist(List<String> legacy) {
+        return applyWhitelist(legacy, () -> true);
+    }
+
+    @Override
+    public boolean applyWhitelist(List<String> legacy, BooleanSupplier mayApply) {
         try {
-            synchronizer.reconcileLegacy(legacy);
+            synchronizer.reconcileLegacy(legacy, mayApply);
             return true;
+        } catch (CancellationException superseded) {
+            if (superseded.getSuppressed().length == 0) return false;
+            throw new IllegalStateException("Superseded USBGuard policy cleanup failed; do not ACK", superseded);
         } catch (RuntimeException failure) {
             throw new IllegalStateException("USBGuard policy apply failed; do not ACK", failure);
         }

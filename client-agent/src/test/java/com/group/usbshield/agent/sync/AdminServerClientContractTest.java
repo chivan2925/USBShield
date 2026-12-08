@@ -7,12 +7,17 @@ import com.group.usbshield.agent.sync.dto.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -29,6 +34,87 @@ class AdminServerClientContractTest {
     private AdminServerClient client;
     private MockRestServiceServer mockServer;
     private ObjectMapper objectMapper;
+
+    @ParameterizedTest
+    @CsvSource({
+            "86400, 60000",
+            "'Fri, 2 Jan 2026 00:00:00 GMT', 60000",
+            "3, 3000"
+    })
+    void capsRetryAfterFromHeartbeatAtSixtySeconds(String header, long expectedMillis) {
+        var configuration = new AgentProperties();
+        var builder = RestClient.builder().baseUrl(configuration.getServerUrl());
+        var transport = MockRestServiceServer.bindTo(builder).build();
+        var clock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
+        var http = new AdminServerClient(configuration, builder.build(), clock);
+        transport.expect(requestTo(configuration.getServerUrl() + "/api/agent/heartbeat"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).header("Retry-After", header));
+
+        var heartbeat = HeartbeatRequest.builder().endpointId("EP-01").build();
+        assertTrue(http.sendHeartbeat(heartbeat, "fixture-token").isEmpty());
+        assertEquals(expectedMillis, http.retryAfterMillis());
+        transport.verify();
+    }
+
+    @Test void retryAfterFromEnrollmentAndHeartbeatPausesAgentRequests() {
+        var configuration = new AgentProperties();
+        var builder = RestClient.builder().baseUrl(configuration.getServerUrl());
+        var transport = MockRestServiceServer.bindTo(builder).build();
+        var clock = mockClock();
+        var http = new AdminServerClient(configuration, builder.build(), clock);
+        var now = java.time.Instant.parse("2026-01-01T00:00:00Z");
+        org.mockito.Mockito.when(clock.instant()).thenReturn(now);
+
+        transport.expect(requestTo("http://localhost:8080/api/agent/enroll"))
+                .andRespond(withStatus(HttpStatus.TOO_MANY_REQUESTS).header("Retry-After", "5"));
+        transport.expect(requestTo("http://localhost:8080/api/agent/heartbeat"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE)
+                        .header("Retry-After", "Thu, 1 Jan 2026 00:00:16 GMT"));
+
+        var enrollment = EnrollmentRequest.builder().hostname("fixture").build();
+        var heartbeat = HeartbeatRequest.builder().endpointId("EP-01").build();
+        assertTrue(http.enroll(enrollment).isEmpty());
+        assertEquals(5_000, http.retryAfterMillis());
+        assertTrue(http.sendHeartbeat(heartbeat, "fixture-token").isEmpty());
+        org.mockito.Mockito.when(clock.instant()).thenReturn(now.plusSeconds(5));
+        assertEquals(0, http.retryAfterMillis());
+        assertTrue(http.sendHeartbeat(heartbeat, "fixture-token").isEmpty());
+        assertEquals(11_000, http.retryAfterMillis());
+        assertFalse(http.sendEvent("EP-01", "fixture-token", UsbEventPayload.builder().build()));
+        transport.verify();
+    }
+
+    private static java.time.Clock mockClock() {
+        return org.mockito.Mockito.mock(java.time.Clock.class);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"413", "422"})
+    void fileActivitySplitsOnlyWhenTheReceiverRejectsTheBatch(int code) {
+        mockServer.expect(requestTo("http://localhost:8080/api/agent/file-activity"))
+                .andExpect(method(HttpMethod.POST)).andExpect(header("X-USBShield-Protocol", "2"))
+                .andExpect(header("X-Endpoint-Id", "EP-TEST-001")).andExpect(header("X-Agent-Token", "fixture-token"))
+                .andExpect(content().string("[]"))
+                .andRespond(withStatus(HttpStatus.valueOf(code)));
+        assertSame(AdminServerClient.FileActivityReply.SPLIT,
+                client.sendFileActivity("EP-TEST-001", "fixture-token", "[]".getBytes(java.nio.charset.StandardCharsets.US_ASCII)));
+        mockServer.verify();
+    }
+
+    @Test
+    void fileActivityDecodesValidReceiptsAndRetainsRowsOnServiceFailure() {
+        var receipt = UUID.randomUUID().toString();
+        var body = "[]".getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        mockServer.expect(requestTo("http://localhost:8080/api/agent/file-activity"))
+                .andRespond(withSuccess("[{\"eventId\":\"" + receipt + "\",\"result\":\"DUPLICATE\"}]", MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo("http://localhost:8080/api/agent/file-activity"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE).header("Retry-After", "3"));
+        assertEquals(List.of(new AdminServerClient.FileReceipt(receipt, AdminServerClient.FileResult.DUPLICATE)),
+                client.sendFileActivity("EP-TEST-001", "fixture-token", body).receipts());
+        assertSame(AdminServerClient.FileActivityReply.RETRY, client.sendFileActivity("EP-TEST-001", "fixture-token", body));
+        assertTrue(client.retryAfterMillis() > 0);
+        mockServer.verify();
+    }
 
     @Test void reportEnforcementPostsExactReceiptAndKeepsRetryableFailures() throws Exception {
         var report = new EnforcementReport(UUID.randomUUID(), 13, UUID.randomUUID(), 4, CONFIRMED, 2, 2, null, "usbdev");

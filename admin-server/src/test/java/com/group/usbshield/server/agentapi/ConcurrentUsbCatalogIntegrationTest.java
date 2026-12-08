@@ -37,6 +37,16 @@ class ConcurrentUsbCatalogIntegrationTest {
     @Autowired UsbDeviceRepository devices;
 
     @Test void twoIndependentEndpointsShareOneCanonicalUsbHash() throws Exception {
+        checkTwoEndpoints("R02-same-hash-" + UUID.randomUUID(), null, 1);
+    }
+
+    @Test void serialOnlyObservationsShareOneRowButUnidentifiableObservationsDoNot() throws Exception {
+        checkTwoEndpoints(null, "R02-same-serial-" + UUID.randomUUID(), 1);
+        checkTwoEndpoints(null, null, 2);
+    }
+
+    private void checkTwoEndpoints(String hash, String serial, long expected) throws Exception {
+        long before = matchingDevices(hash, serial);
         String token = WorkspaceTestData.digest(UUID.randomUUID().toString());
         String a = "EP-R02-A-" + UUID.randomUUID();
         String b = "EP-R02-B-" + UUID.randomUUID();
@@ -44,33 +54,41 @@ class ConcurrentUsbCatalogIntegrationTest {
                 .agentTokenHash(WorkspaceTestData.digest(token)).build());
         endpoints.save(workspace.endpoint().endpointId(b).hostname("ubuntu-b")
                 .agentTokenHash(WorkspaceTestData.digest(token)).build());
-        String hash = "R02-same-hash-" + UUID.randomUUID();
         CountDownLatch gate = new CountDownLatch(1);
         var pool = Executors.newFixedThreadPool(2);
         try {
-            var first = pool.submit(() -> post(gate, a, token, hash));
-            var second = pool.submit(() -> post(gate, b, token, hash));
+            var first = pool.submit(() -> post(gate, a, token, hash, serial));
+            var second = pool.submit(() -> post(gate, b, token, hash, serial));
             gate.countDown();
             assertEquals(HttpStatus.OK, first.get(20, TimeUnit.SECONDS));
             assertEquals(HttpStatus.OK, second.get(20, TimeUnit.SECONDS));
-            assertEquals(1L, devices.findAll().stream()
-                    .filter(device -> hash.equals(device.getDeviceHash())).count());
+            assertEquals(expected, matchingDevices(hash, serial) - before);
         } finally { pool.shutdownNow(); }
     }
 
-    private HttpStatusCode post(CountDownLatch gate, String id, String token, String hash) {
+    private long matchingDevices(String hash, String serial) {
+        return devices.findAll().stream()
+                .filter(device -> device.getWorkspaceId() == workspace.workspaceId()
+                        && java.util.Objects.equals(hash, device.getDeviceHash())
+                        && java.util.Objects.equals(serial, device.getSerialNumber())).count();
+    }
+
+    private HttpStatusCode post(CountDownLatch gate, String id, String token, String hash, String serial) {
         try { gate.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new RuntimeException(e); }
         var headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.set("X-Endpoint-Id", id);
         headers.set("X-Agent-Token", token);
         headers.set("X-USBShield-Protocol", "2");
+        var device = new java.util.HashMap<>(Map.of("vendorId", "0951", "productId", "1665",
+                "name", "UsbDevice", "interfaceClass", "08:06:50"));
+        if (hash != null) device.put("hash", hash);
+        if (serial != null) device.put("serial", serial);
         Map<String, Object> body = Map.of(
                 "endpointId", id, "hostname", "ubuntu-test", "linuxUsername", "UNKNOWN",
                 "eventId", UUID.randomUUID().toString(), "eventType", "CONNECTED",
                 "decision", "BLOCKED", "occurredAt", "2026-11-03T01:53:03Z",
-                "device", Map.of("vendorId", "0951", "productId", "1665", "hash", hash,
-                        "name", "UsbDevice", "interfaceClass", "08:06:50"));
+                "device", device);
         return http.postForEntity("/api/agent/events", new HttpEntity<>(body, headers), String.class).getStatusCode();
     }
 }

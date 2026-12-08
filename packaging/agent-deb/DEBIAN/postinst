@@ -407,9 +407,40 @@ if [ "$migrate_plugdev" -eq 1 ]; then
     mv -T -- "$legacy_pending" "$legacy_backup"
     echo 'Retired the stock Ubuntu :plugdev USBGuard ACL.'
 fi
-systemctl enable --now usbshield-revoke.socket
+configure_revoke_socket() {
+    local dropins=$1
+    local legacy="$dropins/10-boot-order.conf"
+    if [[ -e $legacy || -L $legacy ]]; then
+        if [[ ! -L $dropins && -f $legacy && ! -L $legacy ]] && cmp -s -- "$legacy" <(
+            printf '%s\n' '[Unit]' 'DefaultDependencies=no' 'Requires=sysinit.target' \
+                'After=sysinit.target' 'Conflicts=shutdown.target' 'Before=shutdown.target'
+        ); then
+            rm -- "$legacy"
+            rmdir --ignore-fail-on-non-empty -- "$dropins"
+        else
+            printf 'WARNING: Preserving local USBShield boot-order override: %s\n' "$legacy" >&2
+        fi
+    fi
+    systemctl daemon-reload
+    systemctl reenable usbshield-revoke.socket
+    systemctl start usbshield-revoke.socket
+}
+configure_revoke_socket /etc/systemd/system/usbshield-revoke.socket.d
+
+configure_file_monitor() {
+    local start=$1
+    if ! systemd-tmpfiles --create /usr/lib/tmpfiles.d/usbshield-file-monitor.conf ||
+            ! systemctl enable usbshield-file-monitor.service; then
+        echo 'WARNING: USBShield file monitor setup failed. Inspect the service and tmpfiles status.' >&2
+        return 0
+    fi
+    if [ "$start" = yes ] && ! systemctl start usbshield-file-monitor.service; then
+        echo 'WARNING: USBShield file monitor did not start. Inspect journalctl -u usbshield-file-monitor.service.' >&2
+    fi
+}
 
 if [ ! -f /etc/usbshield-agent/agent.env ]; then
+    configure_file_monitor no
     echo 'USBShield Agent installed. Configure the Central URL and TLS before starting the Agent.'
     exit 0
 fi
@@ -429,5 +460,6 @@ if [ "$ready" -ne 1 ]; then
     exit 1
 fi
 echo 'USBShield Agent is running. Central enrollment is checked separately.'
+configure_file_monitor yes
 
 exit 0

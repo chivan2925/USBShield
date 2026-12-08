@@ -1,8 +1,8 @@
 [Unit]
 Description=USBShield Client Agent Protection Service
 Documentation=https://github.com/chivan2925/USBShield
-After=network-online.target usbguard.service
-Wants=network-online.target
+After=network-online.target usbguard.service usbshield-revoke.socket
+Wants=network-online.target usbshield-revoke.socket
 Requires=usbguard.service
 
 [Service]
@@ -25,6 +25,19 @@ SyslogIdentifier=usbshield-agent
 ProtectSystem=full
 ProtectHome=read-only
 NoNewPrivileges=true
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+# USBGuard watch and CLI IPC need the daemon's shared /dev/shm. Keep PrivateDevices off.
 
 [Install]
 WantedBy=multi-user.target

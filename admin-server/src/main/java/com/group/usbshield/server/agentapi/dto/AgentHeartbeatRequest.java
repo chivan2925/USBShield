@@ -30,4 +30,7 @@ public class AgentHeartbeatRequest {
     /** Optional for older Agent versions; validated and recorded at SERVER receive time. */
     @jakarta.validation.constraints.Pattern(regexp = "HEALTHY|DEGRADED|UNAVAILABLE|UNKNOWN")
     private String usbGuardStatus;
+
+    @jakarta.validation.constraints.Pattern(regexp = "ON|OFF|UNAVAILABLE|UNKNOWN")
+    private String fileMonitorStatus;
 }

@@ -67,6 +67,13 @@ public class Endpoint {
 
     @Column(nullable = false)
     @Builder.Default
+    private boolean fileMonitorEnabled = true;
+
+    @Column(length = 11)
+    private String fileMonitorReported;
+
+    @Column(nullable = false)
+    @Builder.Default
     private Long policyVersion = 1L;
 
     @Column(nullable = false)

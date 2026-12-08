@@ -7,19 +7,35 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.Locale;
+import java.util.regex.Pattern;
 
 final class DesktopLabels {
     private static final DateTimeFormatter LOCAL = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+    private static final String UNKNOWN_TIME = "Không rõ thời điểm";
+    private static final String UNNAMED_USB = "USB chưa có tên";
+    private static final int AUDIT_HASH_PREFIX_LENGTH = 12;
+    private static final Pattern HIDDEN_FORMAT = Pattern.compile("[\\p{Cf}&&[^\\x{200C}\\x{200D}]]");
+    private static final Pattern NAME_SEPARATORS = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]+");
 
     private DesktopLabels() {}
 
     static String time(String value) {
         if (value == null || value.isBlank()) return "—";
+        Instant instant = parseTime(value);
+        return expiryTime(instant);
+    }
+
+    static Instant parseTime(String value) {
+        if (value == null || value.isBlank()) return null;
         try {
-            return LOCAL.format(Instant.parse(value).atZone(ZoneId.systemDefault()));
+            return Instant.parse(value);
         } catch (DateTimeParseException invalid) {
-            return "Không rõ thời điểm";
+            return null;
         }
+    }
+
+    static String expiryTime(Instant expiry) {
+        return expiry == null ? UNKNOWN_TIME : LOCAL.format(expiry.atZone(ZoneId.systemDefault()));
     }
 
     static String status(String value) {
@@ -40,6 +56,9 @@ final class DesktopLabels {
             case "UNKNOWN" -> "Chưa xác định";
             case "POLICY_ALLOW" -> "Cấp quyền USB";
             case "POLICY_REVOKE" -> "Thu hồi quyền USB";
+            case "FILE_MONITOR_ENABLED" -> "Bật theo dõi tệp";
+            case "FILE_MONITOR_DISABLED" -> "Tắt theo dõi tệp";
+            case "FILE_MONITOR_CHANGE" -> "Đổi theo dõi tệp";
             case "ADMIN_CREATED" -> "Tạo tài khoản";
             case "ADMIN_CREDENTIAL_CHANGED", "ADMIN_CREDENTIALS_CHANGED" -> "Đổi thông tin đăng nhập";
             case "ADMIN_USERNAME_CHANGED" -> "Đổi tên đăng nhập";
@@ -94,6 +113,64 @@ final class DesktopLabels {
 
     static String adminOutcome(String outcome) {
         return "FAILED".equals(outcome) ? "Thất bại" : "Thành công";
+    }
+
+    static String auditEndpointId(Audit audit) {
+        if (hasText(audit.endpointId())) return audit.endpointId();
+        String targetId = audit.targetId();
+        if (!hasText(targetId) || "—".equals(targetId)) return null;
+        return switch (audit.action()) {
+            case "ENDPOINT_SLOT_CREATED", "ENROLLMENT_TICKET_ISSUED", "ENDPOINT_CREDENTIAL_REVOKED" -> targetId;
+            case null, default -> null;
+        };
+    }
+
+    static String auditWorkstation(Audit audit) {
+        String name = displayName(audit.endpointName());
+        if (hasText(name)) return name;
+        String endpointId = auditEndpointId(audit);
+        return endpointId == null ? "—" : endpointId;
+    }
+
+    static String auditUsb(Audit audit) {
+        String name = displayName(audit.deviceName());
+        if (hasText(name)) return name;
+        String hash = audit.deviceHash();
+        if (!hasText(hash)) return "—";
+        String displayHash = hash.length() > AUDIT_HASH_PREFIX_LENGTH
+                ? hash.substring(0, AUDIT_HASH_PREFIX_LENGTH) + "…" : hash;
+        return UNNAMED_USB + " (" + displayHash + ")";
+    }
+
+    static String displayName(String name) {
+        if (name == null) return null;
+        String visible = HIDDEN_FORMAT.matcher(name).replaceAll("");
+        return NAME_SEPARATORS.matcher(visible).replaceAll(" ");
+    }
+
+    static boolean hasHiddenControls(String raw) {
+        return raw != null && !raw.equals(displayName(raw));
+    }
+
+    static String field(String label, String raw) {
+        String value = lines(label, displayName(raw));
+        return hasHiddenControls(raw) ? value + lines("Cảnh báo", "Có ký tự điều khiển đã ẩn hoặc thay (" + label + ")") : value;
+    }
+
+    static String text(Object value) {
+        return value == null || value.toString().isBlank() ? "—" : value.toString();
+    }
+
+    static String lines(Object... pairs) {
+        var result = new StringBuilder();
+        for (int i = 0; i < pairs.length; i += 2) {
+            result.append(pairs[i]).append(": ").append(text(pairs[i + 1])).append('\n');
+        }
+        return result.toString();
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
     }
 
     static String usbModel(String vendor, String product) {

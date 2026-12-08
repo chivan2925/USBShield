@@ -26,6 +26,7 @@ public class AgentHeartbeatController {
             e.setUsbGuardReportedStatus(request.getUsbGuardStatus());
             e.setUsbGuardCheckedAt(Instant.now());
         }
+        e.setFileMonitorReported(request.getFileMonitorStatus());
         return AgentHeartbeatResponse.builder().accepted(true).serverTime(Instant.now()).desiredPolicyVersion(e.getPolicyVersion()).serverPolicyVersion(e.getPolicyVersion()).lastAppliedPolicyVersion(e.getAppliedPolicyVersion()).status("OK").build();
     }
 }

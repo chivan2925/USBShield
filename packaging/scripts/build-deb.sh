@@ -11,6 +11,7 @@ stage="$packaging/staging/linux-deb"
 dist="$packaging/dist"
 jar="$root/client-agent/target/usbshield-agent.jar"
 helper="$root/target/usbshield-revoke-helper/usbshield-revoke-helper"
+monitor="${USBSHIELD_FILE_MONITOR_BINARY:-$root/target/usbshield-file-monitor/usbshield-file-monitor}"
 
 for command in dpkg dpkg-deb sha256sum md5sum find sort sed date git make; do
     command -v "$command" >/dev/null 2>&1 || { echo "ERROR: missing build tool $command" >&2; exit 1; }
@@ -38,12 +39,17 @@ printf '=== Building Client Agent JAR ===\n'
 [[ -s "$jar" ]] || { echo "ERROR: Missing or empty Agent JAR: $jar" >&2; exit 1; }
 make -C "$packaging/revoke-helper" all
 [[ -x "$helper" ]] || { echo 'ERROR: Missing native Revoke helper.' >&2; exit 1; }
+if [[ ! -v USBSHIELD_FILE_MONITOR_BINARY ]]; then
+    make -C "$packaging/file-monitor" all
+fi
+[[ -x "$monitor" ]] || { echo 'ERROR: Missing native file monitor helper.' >&2; exit 1; }
 
 printf '=== Preparing Linux-only Debian staging directory ===\n'
 rm -rf -- "$stage"
 install -d -m 0755 "$stage/DEBIAN" "$stage/opt/usbshield-agent" \
     "$stage/etc/usbshield-agent" "$stage/usr/lib/systemd/system" \
-    "$stage/etc/xdg/autostart" "$stage/usr/libexec/usbshield" "$stage/usr/lib/systemd/system/usbguard.service.d" "$dist"
+    "$stage/etc/xdg/autostart" "$stage/usr/libexec/usbshield" "$stage/usr/lib/systemd/system/usbguard.service.d" \
+    "$stage/usr/lib/tmpfiles.d" "$dist"
 
 copy_text() {
     local input="$1" target="$2" mode="$3"
@@ -63,6 +69,7 @@ sed -i "s/^Version: 1\.0\.0$/Version: $version/" "$stage/DEBIAN/control"
 grep -qxF "Version: $version" "$stage/DEBIAN/control"
 copy_text "$packaging/agent-deb/DEBIAN/postinst" "$stage/DEBIAN/postinst" 0755
 copy_text "$packaging/agent-deb/DEBIAN/prerm" "$stage/DEBIAN/prerm" 0755
+copy_text "$packaging/agent-deb/DEBIAN/postrm" "$stage/DEBIAN/postrm" 0755
 
 cp -- "$jar" "$stage/opt/usbshield-agent/usbshield-agent.jar"
 chmod 0755 "$stage/opt/usbshield-agent/usbshield-agent.jar"
@@ -70,6 +77,9 @@ copy_text "$packaging/agent-deb/etc/usbshield-agent/application.yml" "$stage/etc
 copy_text "$packaging/usbguard/rules-v0.1.conf" "$stage/etc/usbshield-agent/rules-v0.1.conf" 0644
 copy_text "$packaging/systemd/usbshield-agent.service" "$stage/usr/lib/systemd/system/usbshield-agent.service" 0644
 install -m 0755 "$helper" "$stage/usr/libexec/usbshield/usbshield-revoke-helper"
+install -m 0755 "$monitor" "$stage/usr/libexec/usbshield/usbshield-file-monitor"
+copy_text "$packaging/file-monitor/usbshield-file-monitor.service" "$stage/usr/lib/systemd/system/usbshield-file-monitor.service" 0644
+copy_text "$packaging/file-monitor/usbshield-file-monitor.conf" "$stage/usr/lib/tmpfiles.d/usbshield-file-monitor.conf" 0644
 copy_text "$packaging/revoke-helper/usbshield-revoke-check.sh" "$stage/usr/libexec/usbshield/usbshield-revoke-check" 0755
 copy_text "$packaging/revoke-helper/usbshield-revoke.acl" "$stage/usr/libexec/usbshield/usbshield-revoke.acl" 0644
 copy_text "$packaging/revoke-helper/usbshield-revoke@.service" "$stage/usr/lib/systemd/system/usbshield-revoke@.service" 0644

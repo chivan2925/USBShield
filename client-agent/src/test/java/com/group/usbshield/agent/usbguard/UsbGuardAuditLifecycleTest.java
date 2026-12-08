@@ -6,6 +6,7 @@ import com.group.usbshield.agent.event.UsbEventPayload;
 import com.group.usbshield.agent.notification.DesktopNotificationService;
 import com.group.usbshield.agent.session.ActiveUserInfo;
 import com.group.usbshield.agent.session.ActiveUserResolver;
+import com.group.usbshield.agent.sync.FileActivityEvidence;
 import com.group.usbshield.agent.system.SystemInfoProvider;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,6 +25,7 @@ class UsbGuardAuditLifecycleTest {
     private DesktopNotificationService notifier;
     private UsbGuardGateway gateway;
     private UsbGuardEventListener listener;
+    private FileActivityEvidence activity;
 
     @BeforeEach void setUp() {
         var user = mock(ActiveUserResolver.class);
@@ -32,13 +34,14 @@ class UsbGuardAuditLifecycleTest {
         sender = mock(EventSenderService.class);
         notifier = mock(DesktopNotificationService.class);
         gateway = mock(UsbGuardGateway.class);
+        activity = mock(FileActivityEvidence.class);
         when(endpoint.getEndpointId()).thenReturn("EP-A");
         when(system.getHostname()).thenReturn("ubuntu-a");
         when(user.resolveCurrentActiveUser()).thenReturn(
                 ActiveUserInfo.resolved("student01", 1000L, "3", "wayland", "seat0"));
         listener = new UsbGuardEventListener(new UsbGuardEventParser(), user, endpoint,
                 system, sender, notifier, gateway,
-                () -> { throw new IOException("no USBGuard in Windows test"); }, 0);
+                () -> { throw new IOException("no USBGuard in Windows test"); }, 0, new UsbInsertionTracker(), activity);
     }
 
     private void presence(String event) {
@@ -95,6 +98,18 @@ class UsbGuardAuditLifecycleTest {
         assertEquals("DETECTED", events.getAllValues().get(0).getDecision());
         assertEquals("DETECTED", events.getAllValues().get(2).getDecision());
         verify(notifier, never()).notifyBlockedUsb(any(), any());
+    }
+
+    @Test void onlyExplicitRemoveFeedsFileActivityAfterDisconnectAudit() {
+        presence("Insert");
+        when(gateway.listDevices()).thenReturn(List.of());
+        listener.recoverPending(true);
+        verifyNoInteractions(activity);
+
+        listener.handleDeviceRuleEvent("12: block " + DEVICE + " name \"fixture\\x7f\" via-port \"1-2\"", "DISCONNECTED");
+        var order = inOrder(sender, activity);
+        order.verify(sender, atLeastOnce()).enqueuePayload(argThat(row -> "DISCONNECTED".equals(row.getEventType())));
+        order.verify(activity).unplugged(argThat(device -> device.physicalPort().equals("1-2")), any());
     }
 
     @Test void failedRemoveEnqueueDoesNotSuppressRapidReinsertionAndCanRetryAudit() {

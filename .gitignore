@@ -51,3 +51,7 @@ docs_hbao/
 .env
 .env.*
 !.env.example
+
+### Agent handoff (local only) ###
+.codex/handoff/
+.claude/settings.local.json

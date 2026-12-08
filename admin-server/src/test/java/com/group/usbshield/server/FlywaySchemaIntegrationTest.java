@@ -21,7 +21,8 @@ class FlywaySchemaIntegrationTest {
     @Test void freshSchemaMigratesAndValidatesWithoutWritingApplicationDatabase() {
         assertThat(jdbc.queryForObject("select current_database()", String.class)).isEqualTo("usbshield_test");
         assertThat(jdbc.queryForObject("select count(*) from flyway_schema_history where success", Long.class))
-                .isEqualTo(11L);
+                .isEqualTo(13L);
+        assertThat(jdbc.queryForObject("select count(*) from usb_device_states", Long.class)).isZero();
         assertThat(jdbc.queryForObject("""
                 select count(*) from information_schema.tables
                 where table_schema=current_schema() and table_name in

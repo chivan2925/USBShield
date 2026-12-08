@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class UsbGuardHealthProjectionTest {
     private AdminEndpointController controller(EndpointRepository repo) {
-        var ctrl = new AdminEndpointController(repo);
+        var ctrl = new AdminEndpointController(repo, null, null);
         ReflectionTestUtils.setField(ctrl,"offlineAfter",90L);
         return ctrl;
     }

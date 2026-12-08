@@ -50,14 +50,18 @@ public class PolicyCommandReceipts {
     }
 
     EndpointPolicyService.EntryResponse response(Receipt receipt) {
+        return response(receipt, EndpointPolicyService.EntryResponse.class);
+    }
+
+    <T> T response(Receipt receipt, Class<T> type) {
         try {
-            return json.readValue(receipt.response(), EndpointPolicyService.EntryResponse.class);
+            return json.readValue(receipt.response(), type);
         } catch (JsonProcessingException invalid) {
             throw new IllegalStateException("Invalid stored policy response", invalid);
         }
     }
 
-    void save(long workspace, String endpoint, Command command, EndpointPolicyService.EntryResponse response) {
+    void save(long workspace, String endpoint, Command command, Object response) {
         try {
             db.update("""
                     INSERT INTO policy_command_receipts

@@ -126,9 +126,9 @@ public class PolicyEnforcementReports {
                 report.verified(), report.failure() == null ? null : report.failure().name(), now, window.expiresAt());
     }
 
-    @Transactional
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ)
     public List<Status> activeStatus(long workspaceId, String endpointId) {
-        var endpoint = endpoints.lockByWorkspaceIdAndEndpointId(workspaceId, endpointId)
+        var endpoint = endpoints.findByWorkspaceIdAndEndpointId(workspaceId, endpointId)
                 .orElseThrow(() -> new ResponseStatusException(NOT_FOUND, "Endpoint not found"));
         var now = OffsetDateTime.now(ZoneOffset.UTC);
         return db.query("""

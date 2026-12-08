@@ -1,0 +1,16 @@
+#!/bin/bash
+set -e
+
+case "${1:-}" in
+    remove|purge)
+        if [ -d /run/systemd/system ]; then
+            systemctl daemon-reload || true
+        fi
+        ;;
+esac
+
+if [ "${1:-}" = purge ]; then
+    rm -rf --one-file-system -- /var/lib/usbshield-file-monitor
+fi
+
+exit 0

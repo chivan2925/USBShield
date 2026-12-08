@@ -28,7 +28,7 @@ class DurableAsyncDispatchRegressionTest {
         doAnswer(invocation -> {
             entered.countDown();
             assertTrue(release.await(2, TimeUnit.SECONDS));
-            return null;
+            return false;
         }).when(spool).drainOutbox(eq("EP-A"), eq("lab-token"), same(server));
         EventSenderService sender = new EventSenderService(registration, mock(ActiveUserResolver.class),
                 mock(SystemInfoProvider.class), server, spool);

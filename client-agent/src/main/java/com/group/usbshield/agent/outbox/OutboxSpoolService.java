@@ -2,6 +2,7 @@ package com.group.usbshield.agent.outbox;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.group.usbshield.agent.config.AgentProperties;
+import com.group.usbshield.agent.config.StartupTemporaryFiles;
 import com.group.usbshield.agent.event.UsbEventPayload;
 import com.group.usbshield.agent.sync.AdminServerClient;
 import jakarta.annotation.PostConstruct;
@@ -42,6 +43,10 @@ public class OutboxSpoolService {
     // been verified or the move has been durably rolled back.
     private volatile boolean quarantineSyncUncertain;
     private static final Pattern EVENT_FILENAME = Pattern.compile("event_(\\d{13,19})_.*\\.json");
+    private static final Pattern TEMPORARY_FILE = Pattern.compile(
+            "\\.event_\\d{13,19}_" + StartupTemporaryFiles.UUID_FILENAME + "\\.json\\.tmp");
+    private static final int DRAIN_MAX_EVENTS = 200;
+    private static final int DRAIN_MAX_BYTES = 1024 * 1024;
     private long lastLogicalTimestamp;
     // Single-writer Agent spool: cache accounting after a startup scan. A directory
     // modification (drain, quarantine or an operator-created entry) triggers a
@@ -82,6 +87,7 @@ public class OutboxSpoolService {
                     configuredPath, e.getMessage());
         }
         if (spoolPath != null) {
+            StartupTemporaryFiles.removeUnpublished(spoolPath, TEMPORARY_FILE);
             // Re-synchronize recovered evidence directories before serving new
             // events on Linux. If a past quarantine move was not durable,
             // startup must fail closed rather than silently drain later audit.
@@ -211,6 +217,10 @@ public class OutboxSpoolService {
         cachedQuarantineMtime = directoryMtime(spoolPath.resolve("quarantine"));
     }
 
+    private synchronized void invalidateUsage() {
+        cachedUsage = null;
+    }
+
     private SpoolUsage currentUsage() throws IOException {
         // O(1) metadata reads for ordinary appends; a metadata change indicates
         // external modification, drain deletion or quarantine relocation.
@@ -320,11 +330,18 @@ public class OutboxSpoolService {
     /**
      * Quét và gửi bù các sự kiện cũ trong hàng đợi khi Server đã ONLINE trở lại
      */
-    public void drainOutbox(String endpointId, String agentToken, AdminServerClient client) {
+    public boolean drainOutbox(String endpointId, String agentToken, AdminServerClient client) {
         synchronized (drainLock) {
-        if (spoolPath == null || !Files.exists(spoolPath)) {
-            return;
+            return drainBatch(endpointId, agentToken, client);
         }
+    }
+
+    /** True when the next drain should wait for the heartbeat. */
+    private boolean drainBatch(String endpointId, String agentToken, AdminServerClient client) {
+        if (spoolPath == null || !Files.exists(spoolPath)) {
+            return false;
+        }
+        if (client.retryAfterMillis() > 0) return true;
         if (quarantineSyncUncertain) {
             try {
                 syncDirectory(spoolPath);
@@ -333,20 +350,23 @@ public class OutboxSpoolService {
             } catch (IOException | SecurityException failure) {
                 log.error("[OUTBOX-QUARANTINE] Directory durability still uncertain; "
                         + "refusing to drain newer audit: {}", failure.getMessage());
-                return;
+                return true;
             }
         }
 
         File[] files = spoolPath.toFile().listFiles((dir, name) -> name.startsWith("event_") && name.endsWith(".json"));
         if (files == null || files.length == 0) {
-            return;
+            return false;
         }
 
         // Sắp xếp theo thứ tự thời gian xảy ra sự kiện (FIFO)
         Arrays.sort(files, Comparator.comparing(File::getName));
         log.info("[OUTBOX-DRAIN] Found {} spooled event(s). Attempting to deliver in FIFO order...", files.length);
 
+        int examined = 0;
+        int sentBytes = 0;
         for (File file : files) {
+            if (examined++ == DRAIN_MAX_EVENTS) return true;
             if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
                 // Do not read or move a symlink using privileged service rights.
                 log.error("[OUTBOX-SPOOL] Non-regular event entry; operator inspection required: {}", file.getName());
@@ -383,6 +403,21 @@ public class OutboxSpoolService {
                 }
             }
 
+            int eventBytes;
+            try {
+                eventBytes = AdminServerClient.eventBody(payload).length;
+            } catch (IOException malformed) {
+                if (!quarantine(file, "event could not be serialized for transport")) break;
+                continue;
+            }
+            if (eventBytes > DRAIN_MAX_BYTES) {
+                // Retain the original evidence as with the proxy's HTTP 413.
+                if (!quarantine(file, "event exceeds the 1 MiB Agent transport limit")) break;
+                continue;
+            }
+            if (eventBytes > DRAIN_MAX_BYTES - sentBytes) return true;
+            sentBytes += eventBytes;
+
             boolean success = false;
             try {
                 success = client.sendEvent(endpointId, agentToken, payload);
@@ -390,11 +425,12 @@ public class OutboxSpoolService {
                 // Ngoại lệ mạng / HTTP server lỗi -> KHÔNG XÓA FILE, bảo lưu trên đĩa cho chu kỳ kế tiếp
                 log.warn("[OUTBOX-DRAIN] Exception while delivering spooled event {}: {}. Preserving event on disk for retry.",
                         file.getName(), e.getMessage());
-                break;
+                return true;
             }
 
             if (success) {
                 if (file.delete()) {
+                    invalidateUsage();
                     log.info("[OUTBOX-DRAIN] Successfully delivered and cleared spooled event: {}", file.getName());
                 } else {
                     log.warn("[OUTBOX-DRAIN] Successfully delivered but failed to delete file: {}", file.getName());
@@ -407,9 +443,9 @@ public class OutboxSpoolService {
             } else {
                 // Auth, network, rate limit, 5xx: retain head and retry FIFO later.
                 log.warn("[OUTBOX-DRAIN] Transient Server rejection/unreachable for event {}. Pausing drain.", file.getName());
-                break;
+                return true;
             }
         }
-        } // drainLock
+        return examined >= DRAIN_MAX_EVENTS || sentBytes >= DRAIN_MAX_BYTES;
     }
 }

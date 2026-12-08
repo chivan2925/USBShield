@@ -39,36 +39,21 @@ public class AdminScalabilityController {
     private final NamedParameterJdbcTemplate jdbc;
     private final UsbEventRepository events;
 
-    private static final String IDENTITY = """
-        CASE WHEN d.device_hash IS NOT NULL AND TRIM(d.device_hash) <> ''
-                 THEN CONCAT('hash:', d.device_hash)
-             WHEN d.serial_number IS NOT NULL AND TRIM(d.serial_number) <> ''
-                 THEN CONCAT('serial:', d.vendor_id, ':', d.product_id, ':', d.serial_number)
-             ELSE CONCAT('event:', CAST(e.id AS VARCHAR)) END
-        """;
-
-    // Columns use Hibernate's canonical snake_case naming strategy in PostgreSQL.
-    // ROW_NUMBER chooses the latest event within a device lifecycle identity.
-    private static final String LATEST = """
-        WITH ranked AS (
-          SELECT e.ingest_order, e.endpoint_id, e.usb_device_id, e.event_type,
-                 e.decision, e.occurred_at, COALESCE(e.hostname, ep.hostname) AS endpoint_name,
+    // The projection's composite FK guarantees a catalog row. A LEFT JOIN lets
+    // PostgreSQL omit both display joins when a count does not use their columns.
+    private static final String CURRENT_DEVICES = """
+        WITH current_devices AS (
+          SELECT s.ingest_order, s.endpoint_id, s.usb_device_id, s.identity_key,
+                 s.decision, s.occurred_at, COALESCE(s.event_hostname, ep.hostname) AS endpoint_name,
                  d.device_name, d.device_hash, d.vendor_id, d.product_id, d.serial_number,
-                 """ + IDENTITY + """
-                 AS identity_key,
-                 ROW_NUMBER() OVER (PARTITION BY e.endpoint_id, """ + IDENTITY + """
-                   ORDER BY e.occurred_at DESC, e.ingest_order DESC) AS rn
-          FROM usb_events e
-          JOIN usb_devices d ON d.workspace_id = e.workspace_id AND d.id = e.usb_device_id
-          LEFT JOIN endpoints ep ON ep.workspace_id = e.workspace_id AND ep.endpoint_id = e.endpoint_id
-          WHERE e.workspace_id = :workspaceId AND e.event_type NOT IN ('POLICY_REVOKE_APPLIED', 'POLICY_ALLOW_APPLIED')
-            AND NOT (e.event_type = 'POLICY_APPLIED' AND e.decision = 'ALLOWED')
-        ), current_devices AS (
-          SELECT *, CASE WHEN event_type = 'DISCONNECTED' THEN 'disconnected'
-                         WHEN decision = 'BLOCKED' THEN 'blocked'
-                         WHEN decision = 'ALLOWED' THEN 'allowed'
-                         ELSE 'detected' END AS status
-          FROM ranked WHERE rn = 1
+                 CASE WHEN s.event_type = 'DISCONNECTED' THEN 'disconnected'
+                      WHEN s.decision = 'BLOCKED' THEN 'blocked'
+                      WHEN s.decision = 'ALLOWED' THEN 'allowed'
+                      ELSE 'detected' END AS status
+          FROM usb_device_states s
+          LEFT JOIN usb_devices d ON d.workspace_id = s.workspace_id AND d.id = s.usb_device_id
+          LEFT JOIN endpoints ep ON ep.workspace_id = s.workspace_id AND ep.endpoint_id = s.endpoint_id
+          WHERE s.workspace_id = :workspaceId
         )
         """;
 
@@ -97,7 +82,7 @@ public class AdminScalabilityController {
 
     private static String where(String endpointId, String status, Object searchPattern) {
         // Add only active filters so PostgreSQL never needs to infer types for NULL predicates.
-        StringBuilder where = new StringBuilder("WHERE rn = 1");
+        StringBuilder where = new StringBuilder("WHERE TRUE");
         if (endpointId != null) where.append(" AND endpoint_id = :endpointId");
         if (status != null) where.append(" AND status = :status");
         if (searchPattern != null) where.append(" ").append("""
@@ -152,9 +137,9 @@ public class AdminScalabilityController {
             where += " AND occurred_at < :before";
             args.addValue("before", before.atOffset(ZoneOffset.UTC));
         }
-        long total = jdbc.queryForObject(LATEST + "SELECT COUNT(*) FROM current_devices " + where, args, Long.class);
+        long total = jdbc.queryForObject(CURRENT_DEVICES + "SELECT COUNT(*) FROM current_devices " + where, args, Long.class);
         args.addValue("limit", size).addValue("offset", (long) page * size);
-        List<DeviceRow> rows = jdbc.query(LATEST + """
+        List<DeviceRow> rows = jdbc.query(CURRENT_DEVICES + """
             SELECT endpoint_id, identity_key, usb_device_id, device_hash, device_name, endpoint_name,
                    vendor_id, product_id, serial_number, status, decision, occurred_at,
                    EXISTS (SELECT 1 FROM endpoint_whitelist_entries w
@@ -180,7 +165,7 @@ public class AdminScalabilityController {
             .addValue("to", to.atOffset(ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE);
         // PostgreSQL preserves lower-case unquoted aliases; do not depend on
         // H2's upper-case Map keys. Read via ResultSet column labels instead.
-        long[] totals = jdbc.query(LATEST + """
+        long[] totals = jdbc.query(CURRENT_DEVICES + """
             SELECT COUNT(*) AS total_devices,
                    COALESCE(SUM(CASE WHEN status = 'blocked' THEN 1 ELSE 0 END), 0) AS blocked_devices,
                    COALESCE(SUM(CASE WHEN status = 'allowed' THEN 1 ELSE 0 END), 0) AS allowed_devices,

@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1020 571" width="1020" height="571" role="img" aria-labelledby="title desc">
+  <title id="title">Hoạt động tệp trên USB</title>
+  <desc id="desc">Helper ghi metadata vào hàng đợi. Agent bổ sung HASH và nguyên nhân nếu có bằng chứng rồi gửi Central. Tiến độ hai chiều đi từ ảnh chụp trong run đến bộ nhớ Central, rồi tới Desktop. Desktop đọc theo workspace và đặt cờ theo dõi qua policy.</desc>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M 0 1 L 8 5 L 0 9 Z" fill="#526b75"/>
+    </marker>
+    <style>
+      text { font-family: "Segoe UI", Arial, sans-serif; fill: #274b58; font-size: 14px; }
+      .title { fill: #142f39; font-size: 23px; font-weight: 700; }
+      .heading { fill: #142f39; font-size: 16px; font-weight: 700; }
+      .box { fill: #fff; stroke: #a4b8bf; }
+      .link { stroke: #526b75; fill: none; stroke-width: 1.8; marker-end: url(#arrow); }
+    </style>
+  </defs>
+  <rect width="1020" height="571" fill="#f3f7f7"/>
+  <text class="title" x="28" y="41">Hoạt động tệp trên USB</text>
+  <text x="28" y="68">Luồng hiện hành · USB NTFS dùng ntfs3</text>
+
+  <rect x="28" y="94" width="564" height="116" rx="6" fill="#e4eeee"/>
+  <rect x="610" y="94" width="382" height="116" rx="6" fill="#e4eeee"/>
+  <text class="heading" x="43" y="116">Máy trạm Ubuntu</text>
+  <text class="heading" x="625" y="116">Central Windows</text>
+
+  <g class="box">
+    <rect x="43" y="128" width="150" height="64" rx="5"/>
+    <rect x="229" y="128" width="150" height="64" rx="5"/>
+    <rect x="415" y="128" width="160" height="64" rx="5"/>
+    <rect x="625" y="128" width="160" height="64" rx="5"/>
+    <rect x="821" y="128" width="155" height="64" rx="5"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="118" y="154" class="heading">Helper fanotify</text>
+    <text x="118" y="176">Quan sát metadata</text>
+    <text x="304" y="154" class="heading">Hàng đợi</text>
+    <text x="304" y="176">JSON Lines bền vững</text>
+    <text x="495" y="154" class="heading">Agent Ubuntu</text>
+    <text x="495" y="176">Bổ sung HASH, gửi lô</text>
+    <text x="705" y="154" class="heading">Central Server</text>
+    <text x="705" y="176">Chống trùng, gộp dòng</text>
+    <text x="899" y="154" class="heading">Admin Desktop</text>
+    <text x="899" y="176">Hoạt động tệp</text>
+  </g>
+  <path class="link" d="M193 160 H225"/>
+  <path class="link" d="M379 160 H411"/>
+  <path class="link" d="M575 160 H621"/>
+  <path class="link" d="M785 160 H817"/>
+  <text x="43" y="232">Khi mất LAN, Agent giữ cursor và gửi bù từ hàng đợi khi kết nối lại.</text>
+  <text x="625" y="232">Desktop đọc theo quyền của workspace.</text>
+
+  <text class="heading" x="28" y="275">Bật hoặc tắt theo dõi</text>
+  <g text-anchor="middle">
+    <text x="899" y="313">Admin xác nhận</text>
+    <text x="705" y="313">Lưu cờ vào policy</text>
+    <text x="495" y="313">Nhận policy, ghi cờ</text>
+    <text x="118" y="313">Helper đọc cờ cục bộ</text>
+  </g>
+  <path class="link" d="M842 308 H770"/>
+  <path class="link" d="M644 308 H564"/>
+  <path class="link" d="M420 308 H194"/>
+  <text x="43" y="346">Agent báo kết quả ghi cờ qua heartbeat. Desktop hiện chênh lệch và lỗi ghi cờ.</text>
+
+  <text class="heading" x="28" y="394">Nguyên nhân gián đoạn</text>
+  <text x="43" y="423">Rút USB tường minh hoặc Revoke đã xác minh → nhật ký ngắn hạn của Agent → bổ sung nguyên nhân khi khớp bản ghi.</text>
+  <text x="43" y="444">Khi thiếu bằng chứng, Desktop chỉ hiện trạng thái gián đoạn.</text>
+
+  <text class="heading" x="28" y="488">Tiến độ chép hai chiều</text>
+  <g text-anchor="middle">
+    <text x="118" y="523">Mẫu tiến độ từ helper</text>
+    <text x="304" y="523">Ảnh chụp trong /run</text>
+    <text x="495" y="523">Worker Agent riêng</text>
+    <text x="705" y="523">Bộ nhớ Central · 30 s</text>
+    <text x="899" y="523">Thanh tiến độ Desktop</text>
+  </g>
+  <path class="link" d="M196 518 H231"/>
+  <path class="link" d="M376 518 H425"/>
+  <path class="link" d="M562 518 H626"/>
+  <path class="link" d="M782 518 H819"/>
+  <text x="43" y="551">Bản ghi kết thúc xóa mục đang chép cùng máy và UUID sau khi Central lưu lịch sử.</text>
+</svg>

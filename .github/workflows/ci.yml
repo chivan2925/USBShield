@@ -1,0 +1,194 @@
+# Automated USBShield checks. Native USB, USBGuard, LAN/TLS and installer
+# acceptance stay in docs/LAB_ACCEPTANCE_GUIDE.md for the consolidated native run.
+name: CI
+
+on:
+  push:
+    branches: [vinhkhang, main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # Keep every main run; superseded branch runs may be cancelled.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  harness:
+    name: Harness and packaging scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Harness guard and candidate gate tests
+        run: python -B .codex/test_guard.py
+      - name: Desktop design contract
+        run: |
+          python -B admin-desktop/tools/check_design.py
+          python -B -m unittest discover -s admin-desktop/tools -p "test_*.py"
+      - name: VMware USB verifier tests
+        run: python -B packaging/tests/test_verify_vmware_usb.py
+      - name: Shell syntax
+        run: |
+          git ls-files -z '*.sh' packaging/agent-deb/DEBIAN/postinst packaging/agent-deb/DEBIAN/prerm packaging/agent-deb/DEBIAN/postrm |
+            xargs -0 -n1 bash -n
+      - name: Agent service identity preflight
+        run: bash packaging/tests/test-agent-service-identities.sh
+      - name: USBGuard boot order and restart recovery
+        run: |
+          bash packaging/tests/test-systemd-boot-order.sh
+          bash packaging/tests/test-revoke-listener-deadline.sh
+          bash packaging/tests/test-revoke-socket-upgrade.sh
+          sudo bash packaging/tests/test-systemd-restart.sh
+
+  revoke-helper:
+    name: Revoke helper (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y g++ make libusbguard-dev libqb-dev
+      - name: Build and test
+        run: make -C packaging/revoke-helper all test
+
+  file-monitor:
+    name: USB file monitor (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Install build and fixture dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y g++ make libusbguard-dev libqb-dev ntfs-3g
+      - name: Build and test helper
+        run: |
+          make -C packaging/file-monitor all test
+          bash packaging/tests/test-file-monitor-unit.sh
+      - name: Test synthetic NTFS3 mount
+        run: sudo bash packaging/tests/test-file-monitor-integration.sh
+      - name: Build Agent DEB with the tested binary
+        run: USBSHIELD_FILE_MONITOR_BINARY="$PWD/target/usbshield-file-monitor/usbshield-file-monitor" bash packaging/scripts/build-deb.sh
+
+  agent:
+    name: Client Agent (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B -ntp -f client-agent/pom.xml test
+
+  server:
+    name: Admin Server with PostgreSQL 18
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: usbshield_test
+          POSTGRES_DB: usbshield_test
+          # Throwaway per-run password for an isolated CI container.
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U usbshield_test -d usbshield_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      USBSHIELD_TEST_DB_HOST: 127.0.0.1
+      USBSHIELD_TEST_DB_PORT: "5432"
+      USBSHIELD_TEST_DB_USERNAME: usbshield_test
+      USBSHIELD_TEST_DB_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B -ntp -f admin-server/pom.xml test
+
+  load:
+    name: 100 Agent load (PostgreSQL 18)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: usbshield_test
+          POSTGRES_DB: usbshield_test
+          POSTGRES_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U usbshield_test -d usbshield_test"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      USBSHIELD_TEST_DB_HOST: 127.0.0.1
+      USBSHIELD_TEST_DB_PORT: "5432"
+      USBSHIELD_TEST_DB_USERNAME: usbshield_test
+      USBSHIELD_TEST_DB_PASSWORD: ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B -ntp -f admin-server/pom.xml -Dusbshield.load=true -Dtest=HundredAgentsLoadTest test
+
+  desktop:
+    name: Admin Desktop (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Windows installer and launcher checks
+        shell: pwsh
+        run: ./packaging/tests/test-windows-installer.ps1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - run: mvn -B -ntp -f admin-desktop/pom.xml test

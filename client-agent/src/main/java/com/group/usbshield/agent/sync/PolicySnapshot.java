@@ -50,7 +50,12 @@ record PolicySnapshot(PolicyCheckpoint checkpoint, List<String> hashes,
             }
             observation = new Observation(canonicalId(window.id()), window.credentialGeneration());
         }
-        return new PolicySnapshot(new PolicyCheckpoint(version, digest(canonical), revokeDigest, ordered, obligations), ordered,
+        Boolean enabled = response.getFileMonitorEnabled();
+        Integer monitorContract = response.getFileMonitorContract();
+        if ((monitorContract != null || enabled != null) && (!Integer.valueOf(1).equals(monitorContract) || enabled == null)) {
+            throw new IllegalArgumentException("Missing or unsupported file monitor contract");
+        }
+        return new PolicySnapshot(new PolicyCheckpoint(version, digest(canonical), revokeDigest, ordered, obligations, enabled), ordered,
                 obligations == null ? List.of() : obligations, observation);
     }
 
@@ -60,7 +65,9 @@ record PolicySnapshot(PolicyCheckpoint checkpoint, List<String> hashes,
                 .whitelistedDevices(saved.hashes().stream()
                         .map(hash -> WhitelistedDeviceDto.builder().deviceHash(hash).build()).toList())
                 .revokeContract(saved.obligations() == null ? null : 1)
-                .revokeObligations(saved.obligations()).build();
+                .revokeObligations(saved.obligations())
+                .fileMonitorContract(saved.fileMonitorEnabled() == null ? null : 1)
+                .fileMonitorEnabled(saved.fileMonitorEnabled()).build();
         var snapshot = read(endpointId, response, appliedVersion);
         if (!saved.equals(snapshot.checkpoint())) throw new IllegalArgumentException("Invalid durable policy recovery data");
         return snapshot;

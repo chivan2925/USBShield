@@ -69,4 +69,20 @@ class OutboxUsageCacheRegressionTest {
         assertTrue(service.spool(event("second")), "deletion must invalidate cached quota");
         verify(client, times(1)).sendEvent(eq("EP-A"), eq("token"), any());
     }
+
+    @Test void deliveredEventFreesCapacityEvenWhenDirectoryMtimeDoesNotChange() throws Exception {
+        OutboxSpoolService service = create(1);
+        assertTrue(service.spool(event("first")));
+        Path spool = temp.resolve("spool");
+        FileTime recordedMtime = Files.getLastModifiedTime(spool);
+        AdminServerClient client = mock(AdminServerClient.class);
+        when(client.sendEvent(eq("EP-A"), eq("token"), any())).thenReturn(true);
+
+        service.drainOutbox("EP-A", "token", client);
+        Files.setLastModifiedTime(spool, recordedMtime);
+
+        assertEquals(recordedMtime, Files.getLastModifiedTime(spool));
+        verify(client).sendEvent(eq("EP-A"), eq("token"), any());
+        assertTrue(service.spool(event("second")), "delivered file must free quota at the same directory mtime");
+    }
 }

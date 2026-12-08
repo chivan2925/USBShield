@@ -60,6 +60,6 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
 - Đánh dấu filesystem chứa `/home` sinh nhiều sự kiện trong lúc có lần chép USB. Helper chỉ bật mark này khi cần, lọc theo PID trong bộ nhớ có giới hạn và báo gián đoạn khi quá tải. Hiệu năng được đo trong CI và nghiệm thu native.
 - Hai USB nhân bản cắm cùng lúc có cùng định danh filesystem nên không phân biệt được. Bản ghi của chúng có USB `UNKNOWN`.
 - fanotify không báo khi ntfs3 mất thiết bị. Helper theo dõi mountinfo và sysfs để phát hiện USB bị chặn hoặc rút.
-- Gói Agent không cấu hình udisks2. Kiểm cách udisks2 trên Ubuntu 24.04 mount NTFS ở [bước 1 của E21](../LAB_ACCEPTANCE_GUIDE.md#kiểm-hoạt-động-tệp-trên-usb-e21). Nếu FSTYPE khác `ntfs3`, ghi **UNSUPPORTED** kèm FSTYPE.
+- Gói Agent không cấu hình udisks2. Kiểm cách udisks2 trên Ubuntu 24.04 mount NTFS ở [phần chuẩn bị của E21](../LAB_ACCEPTANCE_GUIDE.md#kiểm-hoạt-động-tệp-trên-usb-e21). Nếu FSTYPE khác `ntfs3`, ghi **UNSUPPORTED** kèm FSTYPE.
 - Tên tệp có thể là dữ liệu nhạy cảm. Chỉ Admin của workspace sở hữu máy trạm được đọc. Log của helper và Agent không ghi tên tệp. Gỡ gói với purge xóa hàng đợi.
 - Các giới hạn của bản ghi và luồng hiện hành nằm trong [kiến trúc](../ARCHITECTURE.md#helper-theo-dõi-tệp-usb) và [hướng dẫn Admin](../ADMIN_GUIDE.md#hoạt-động-tệp).

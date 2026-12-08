@@ -240,7 +240,7 @@ Kênh phân phối dự kiến sau review tổng là GitHub Releases. Build từ
 | E18 | No GUI/user session, notifier failure | protection/audit independent; no unauthorized commands via notifier |
 | E19 | Revoke while USB idle/busy, active I/O, multiple partitions, failure/reboot | actual block verified without replug, direct block without safe-eject, incomplete I/O/data-loss risk accepted and disclosed, failure never reported as success, retry and deny on reconnect |
 | E20 | Normal Ubuntu user attempts policy change or forges notifier IPC | denied even without LAN; no local admin interface; no access to other endpoints/workspaces |
-| E21 | Chạy [nghiệm thu hoạt động tệp trên USB NTFS](docs/LAB_ACCEPTANCE_GUIDE.md#kiểm-hoạt-động-tệp-trên-usb-e21) trên Ubuntu và Desktop | Kiểm tiến độ và kết quả của cùng dòng khi chép hai chiều, tháo an toàn, thao tác thư mục và tệp, nguyên nhân gián đoạn, cờ tắt/bật và gửi bù đúng một lần. |
+| E21 | Chạy [nghiệm thu hoạt động tệp trên USB NTFS](docs/LAB_ACCEPTANCE_GUIDE.md#kiểm-hoạt-động-tệp-trên-usb-e21) trên Ubuntu và Desktop | Phần A đạt: tiến độ và kết quả của cùng dòng khi chép hai chiều, thao tác thư mục và tệp, cờ tắt/bật và tháo an toàn. Phần B (nguyên nhân gián đoạn, gửi bù đúng một lần, `/var/tmp`) ghi kết quả riêng và báo Owner nếu FAIL. |
 | E22 | Reboot the Ubuntu endpoint after install | USBGuard, Agent, Revoke socket and file monitor start without manual action; no systemd ordering cycle in the boot journal |
 | E23 | 100 concurrent simulated Agents | CI job `load` meets the latency, recovery, event delivery and final policy ACK thresholds. Native acceptance uses two Ubuntu VMs. |
 

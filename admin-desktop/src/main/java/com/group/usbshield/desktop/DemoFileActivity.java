@@ -39,7 +39,8 @@ final class DemoFileActivity {
         rows.add(row(8, usb, "COPY", "HOST_TO_USB", "UNKNOWN", "RESTART", null, "tệp nguyên bản.dat", now.minusSeconds(60), null, List.of(), List.of()));
         rows.add(row(9, usb, "READ", "READ", "DONE", "", null, "ghi chú.txt", now.minusSeconds(70), null, List.of(), List.of()));
         rows.add(row(10, usb, "EXEC", "EXEC", "DONE", "", null, "công cụ kiểm tra", now.minusSeconds(80), null, List.of(), List.of()));
-        rows.add(row(11, usb, "RENAME", "ON_USB", "DONE", "", null, "ảnh mới.png", now.minusSeconds(90), null, List.of(), List.of()));
+        rows.add(row(11, usb, "RENAME", "ON_USB", "DONE", "", null, "ảnh mới.png", now.minusSeconds(90),
+                null, List.of(), List.of(), "bàn-giao/ảnh cũ.png"));
         rows.add(row(12, usb, "DELETE", "ON_USB", "DONE", "", null, "ảnh cũ.png", now.minusSeconds(100), null, List.of(), List.of()));
         rows.add(row(13, usb, "CREATE_DIRECTORY", "ON_USB", "DONE", "", null, "Bản lưu", now.minusSeconds(110), null, List.of(), List.of()));
         rows.add(row(14, usb, "queue", "", "", "QUEUE_FULL", null, null, now.minusSeconds(120), null, List.of(), List.of()));
@@ -80,6 +81,12 @@ final class DemoFileActivity {
     private static FileActivity row(long id, Device usb, String operation, String direction, String state,
                                     String cause, String agentCause, String name, Instant time, String group,
                                     List<String> lossy, List<FileActivity> children) {
+        return row(id, usb, operation, direction, state, cause, agentCause, name, time, group, lossy, children, null);
+    }
+
+    private static FileActivity row(long id, Device usb, String operation, String direction, String state,
+                                    String cause, String agentCause, String name, Instant time, String group,
+                                    List<String> lossy, List<FileActivity> children, String previousUsbPath) {
         boolean copying = direction.equals("HOST_TO_USB") || direction.equals("USB_TO_HOST");
         boolean absent = direction.isEmpty();
         String recordType = operation.equals("queue") ? "GAP" : absent ? "UNSUPPORTED" : copying
@@ -88,7 +95,7 @@ final class DemoFileActivity {
         long bytes = id == 1 || id == 17 ? ("DONE".equals(state) ? TRANSFER_SECONDS * 1_000_000 : 0) : 4096L * id;
         return new FileActivity(id, recordType, usb.endpointId(), usb.endpointName(), unknown ? null : usb.hash(),
                 unknown ? null : usb.name(), operation, direction, absent ? null : copying ? "INFERRED" : "OBSERVED",
-                state, cause, agentCause, name == null ? null : "bàn-giao/" + name,
+                state, cause, agentCause, name == null ? null : "bàn-giao/" + name, previousUsbPath,
                 copying ? "/home/lab-user/" + name : null, name, name == null ? null : BigInteger.valueOf(bytes),
                 absent ? null : "lab-user", absent ? null : copying ? "nautilus" : "cp",
                 absent ? null : copying ? "/usr/bin/nautilus" : "/usr/bin/cp", group,

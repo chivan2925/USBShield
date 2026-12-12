@@ -484,6 +484,8 @@ if sys.argv[2] == 'accepted':
     assert long_rows and all(r.get('truncated') and len(r['fileName'].encode()) <= 255 for r in long_rows), (
         'NTFS3 accepted a long name but the helper did not record a truncated name'
     )
+assert any(r['type'] == 'OP' and r['operation'] == 'RENAME' and r.get('usbPath') == 'y'
+           and r.get('previousUsbPath') == 'x' for r in rows), 'missing old USB path on x to y rename'
 assert any(r['direction'] == 'HOST_TO_USB' for r in rows), 'missing HOST_TO_USB'
 fixture_rows = [r for r in rows if r.get('fileName') == 'fixture-copy']
 to_usb = [r for r in fixture_rows if r['direction'] == 'HOST_TO_USB']

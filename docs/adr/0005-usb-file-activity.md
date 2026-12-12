@@ -25,7 +25,7 @@ Owner mở lại việc theo dõi tệp, thay quyết định D04/D08 ngày 30/1
    | Chạy tệp thực thi trên USB (Owner chọn 03/12/2026) | `EXEC` (Chạy trên USB) | `OBSERVED` |
    | Tạo thư mục, xóa, đổi tên, di chuyển trong USB | `ON_USB` | `OBSERVED` |
 
-   Mỗi bản ghi có tên tệp, đường dẫn tương đối trong USB, đường dẫn trên máy khi có, dung lượng, thời điểm, tài khoản Linux, tên chương trình và HASH USB. Sao chép thư mục được gộp thành một dòng có số tệp và tổng dung lượng, giữ chi tiết từng tệp. Đọc lặp lại cùng tệp bởi cùng tiến trình trong 60 giây được gộp làm một. Ghi ra tệp tạm rồi đổi tên được gộp thành một dòng theo tên cuối.
+   Mỗi bản ghi có tên tệp, đường dẫn tương đối trong USB, đường dẫn trên máy khi có, dung lượng, thời điểm, tài khoản Linux, tên chương trình và HASH USB. Bản ghi đổi tên hoặc di chuyển trên USB có thêm đường dẫn cũ tương đối so với gốc USB khi helper ghép được hai đầu thao tác. Sao chép thư mục được gộp thành một dòng có số tệp và tổng dung lượng, giữ chi tiết từng tệp. Đọc lặp lại cùng tệp bởi cùng tiến trình trong 60 giây được gộp làm một. Helper bỏ qua bản ghi đọc độc lập của tệp có tên bắt đầu bằng `.goutputstream-`. Ghi ra tệp tạm rồi đổi tên được gộp thành một dòng theo tên cuối.
 4. **Trạng thái một lần chép.**
 
    | Trạng thái | Khi nào |

@@ -12,7 +12,7 @@ import java.util.UUID;
 final class QueuedFileActivity {
     private static final Map<String, Integer> TOP = Map.of(
             "fileName", 255, "program", 256, "exe", 256, "linuxUsername", 256,
-            "groupId", 64, "usbPath", 4096, "homePath", 4096);
+            "groupId", 64, "usbPath", 4096, "previousUsbPath", 4096, "homePath", 4096);
     private static final Map<String, Integer> DEVICE = Map.of("port", 255, "vidPid", 9, "serial", 255);
     private static final Set<String> TYPES = Set.of("START", "FINISH", "OP", "GAP", "UNSUPPORTED");
     private static final Set<String> REQUIRED_TEXT = Set.of("operation", "direction", "evidence", "state", "cause");

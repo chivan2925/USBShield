@@ -1,10 +1,10 @@
 # PostgreSQL và Flyway của Central
 
-Central chạy Flyway V1–V13 khi khởi động rồi để Hibernate kiểm schema. Luôn giữ `spring.flyway.baseline-on-migrate=false` và `spring.jpa.hibernate.ddl-auto=validate`. Cách chuẩn bị DB test nằm trong [hướng dẫn phát triển](../../docs/DEVELOPER_GUIDE.md#build-và-test-từ-repo-root).
+Central chạy Flyway V1–V14 khi khởi động rồi để Hibernate kiểm schema. Luôn giữ `spring.flyway.baseline-on-migrate=false` và `spring.jpa.hibernate.ddl-auto=validate`. Cách chuẩn bị DB test nằm trong [hướng dẫn phát triển](../../docs/DEVELOPER_GUIDE.md#build-và-test-từ-repo-root).
 
 ## DB mới
 
-Bộ cài Windows tạo PostgreSQL riêng và chạy V1–V13 trên DB rỗng. Các migration:
+Bộ cài Windows tạo PostgreSQL riêng và chạy V1–V14 trên DB rỗng. Các migration:
 
 | Migration | Nội dung |
 | --- | --- |
@@ -17,8 +17,9 @@ Bộ cài Windows tạo PostgreSQL riêng và chạy V1–V13 trên DB rỗng. C
 | V11 | Liên kết sự kiện `POLICY_REVOKE_APPLIED` do ACK tạo với obligation Revoke, kèm ràng buộc duy nhất |
 | V12 | Backfill trạng thái USB gần nhất vào `usb_device_states` và thêm index cho trạng thái, tra cứu khi Allow và retention sau này. Lịch sử `usb_events` được giữ nguyên |
 | V13 | Tạo hoạt động tệp và receipt chống trùng, thêm cờ theo dõi mặc định bật cùng trạng thái đã báo trên endpoint, mở rộng ràng buộc audit để lưu lần đổi cờ |
+| V14 | Thêm cột đường dẫn cũ trên USB. Cột để trống với bản ghi có từ V13 |
 
-## Nâng cấp DB đã có lên V13
+## Nâng cấp DB đã có lên V14
 
 Bộ cài Windows chỉ hỗ trợ cài mới. Nâng cấp DB cần kế hoạch bảo trì và rollback riêng:
 

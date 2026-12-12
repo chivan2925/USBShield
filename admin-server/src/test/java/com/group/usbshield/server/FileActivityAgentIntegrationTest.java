@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.mockito.Mockito.doAnswer;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
@@ -58,6 +59,31 @@ class FileActivityAgentIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @SpyBean AgentCredentialService credentials;
+
+    @Test
+    void storesAndReturnsPreviousUsbPathForRename() throws Exception {
+        var ep = endpoint(workspace.workspaceId());
+        var eventId = UUID.randomUUID();
+        var rename = json.createObjectNode().put("schema", 1).put("eventId", eventId.toString())
+                .put("type", "OP").put("transferId", "").put("occurredAt", Instant.now().toString())
+                .put("operation", "RENAME").put("direction", "ON_USB").put("evidence", "OBSERVED")
+                .put("state", "DONE").put("cause", "").put("fileName", "abc-moi.txt")
+                .put("usbPath", "abc-moi.txt").put("previousUsbPath", "abc.txt");
+        rename.putObject("device").put("ambiguous", false);
+        post(ep, batch(rename, "UNKNOWN", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].result").value("ACCEPTED"));
+
+        var stored = row(ep, eventId);
+        assertAll(
+                () -> assertThat(stored.get("previous_usb_path")).isEqualTo("abc.txt"),
+                () -> mvc.perform(get("/api/admin/file-activity").param("endpointId", ep.id)
+                                .with(workspace.adminRequest()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.content[0].previousUsbPath").value("abc.txt")),
+                () -> mvc.perform(get("/api/admin/file-activity/{id}", stored.get("id")).with(workspace.adminRequest()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.previousUsbPath").value("abc.txt")));
+    }
 
     @Test
     void liveActivityIsScopedAndCompletesUnderTheHistoryKey() throws Exception {

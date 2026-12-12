@@ -32,10 +32,16 @@ final class FileActivityView {
     private static final String DONE = "Đã xong";
     private static final List<String> HEADINGS = List.of("Thời điểm", "Máy trạm", "USB", "Thao tác", "Tệp",
             "Dung lượng", "Người dùng", "Chương trình", "Trạng thái");
-    private static final Map<String, String> LOSSY_LABELS = Map.of(
-            "fileName", "Tệp", "usbPath", "Đường dẫn USB", "homePath", "Đường dẫn home", "program", "Chương trình",
-            "linuxUsername", "Người dùng", "exe", "Tệp thực thi", "device.port", "Cổng USB",
-            "device.vidPid", "VID:PID", "device.serial", "Serial USB", "groupId", "Nhóm");
+    private static final String USB_PATH_LABEL = "Đường dẫn trên USB";
+    private static final String PREVIOUS_USB_PATH_LABEL = "Đường dẫn cũ trên USB";
+    private static final String HOST_PATH_LABEL = "Đường dẫn trên máy";
+    private static final Map<String, String> LOSSY_LABELS = Map.ofEntries(
+            Map.entry("fileName", "Tệp"), Map.entry("usbPath", USB_PATH_LABEL),
+            Map.entry("previousUsbPath", PREVIOUS_USB_PATH_LABEL), Map.entry("homePath", HOST_PATH_LABEL),
+            Map.entry("program", "Chương trình"), Map.entry("linuxUsername", "Người dùng"),
+            Map.entry("exe", "Tệp thực thi"), Map.entry("device.port", "Cổng USB"),
+            Map.entry("device.vidPid", "VID:PID"), Map.entry("device.serial", "Serial USB"),
+            Map.entry("groupId", "Nhóm"));
 
     private FileActivityView() {}
 
@@ -258,7 +264,12 @@ final class FileActivityView {
 
     static List<String> cells(FileActivity row) {
         return List.of(time(row.occurredAt()), name(workstation(row)), usb(row), operation(row), name(row.fileName()),
-                size(row.sizeBytes()), name(row.linuxUsername()), name(row.program()), state(row.state(), row.agentCause()));
+                size(row.sizeBytes()), name(row.linuxUsername()), name(programName(row)), state(row.state(), row.agentCause()));
+    }
+
+    private static String programName(FileActivity row) {
+        String exe = row.exe();
+        return hasText(exe) ? exe.substring(exe.lastIndexOf('/') + 1) : row.program();
     }
 
     private static String workstation(FileActivity row) {
@@ -278,7 +289,8 @@ final class FileActivityView {
             case "EXEC" -> "Chạy trên USB";
             case "CREATE_DIRECTORY" -> "Tạo thư mục";
             case "DELETE" -> "Xóa";
-            case "RENAME", "MOVE", "MOVE_TO", "MOVE_FROM" -> "Đổi tên/di chuyển";
+            case "RENAME" -> "Đổi tên";
+            case "MOVE", "MOVE_TO", "MOVE_FROM" -> "Di chuyển";
             case "UNSUPPORTED_FILESYSTEM" -> "Không hỗ trợ filesystem";
             case "UNSUPPORTED_FANOTIFY_MARK" -> "Không theo dõi được USB";
             default -> "GAP".equals(row.recordType()) ? "Mất bản ghi · " + cause(row.cause()) : "—";
@@ -312,8 +324,9 @@ final class FileActivityView {
                 "USB", usb(row), "Trạng thái", state(row.state(), row.agentCause())))
                 .append(field("Máy trạm", workstation(row)))
                 .append(field("Tệp", row.fileName()))
-                .append(field("Đường dẫn USB", row.usbPath()))
-                .append(field("Đường dẫn home", row.homePath()))
+                .append(usbPathField(USB_PATH_LABEL, row.usbPath()))
+                .append(usbPathField(PREVIOUS_USB_PATH_LABEL, row.previousUsbPath()))
+                .append(hasText(row.homePath()) ? field(HOST_PATH_LABEL, row.homePath()) : "")
                 .append(field("Người dùng", row.linuxUsername()))
                 .append(field("Chương trình", row.program()))
                 .append(field("Tệp thực thi", row.exe()));
@@ -341,6 +354,10 @@ final class FileActivityView {
             if (warn) details.append(lines("Cảnh báo", "Tên chứa byte không hợp lệ hoặc ký tự điều khiển (tệp con)"));
         }
         return details.toString();
+    }
+
+    private static String usbPathField(String label, String path) {
+        return hasText(path) ? field(label, "/" + path) : "";
     }
 
     private static String evidence(String value) {

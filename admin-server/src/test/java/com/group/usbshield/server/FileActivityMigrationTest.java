@@ -44,6 +44,17 @@ class FileActivityMigrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
         assertThat(db.queryForList("select action from admin_audit", String.class))
                 .containsExactlyInAnyOrder("POLICY_ALLOW", "FILE_MONITOR_DISABLED", "FILE_MONITOR_ENABLED");
+
+        db.update("""
+                insert into usb_file_activity (workspace_id, endpoint_id, record_key, record_type, operation,
+                                               direction, evidence, state, cause, usb_path, occurred_at, received_at,
+                                               device_ambiguous)
+                values (20, 'ep', gen_random_uuid(), 'OP', 'RENAME', 'ON_USB', 'OBSERVED', 'DONE', '',
+                        'abc-moi.txt', now(), now(), false)
+                """);
+        assertThat(TestPostgresSchemas.flywayFor(getClass()).load().migrate().migrationsExecuted).isEqualTo(1);
+        assertThat(db.queryForObject("select previous_usb_path from usb_file_activity", String.class)).isNull();
+        assertThat(db.queryForObject("select usb_path from usb_file_activity", String.class)).isEqualTo("abc-moi.txt");
     }
 
     private static void audit(JdbcTemplate db, String action, String outcome, String endpoint,

@@ -16,10 +16,11 @@ record FileActivityRecord(UUID eventId, UUID key, String type, String operation,
                           String evidence, String state, String cause, Instant occurredAt,
                           Map<String, String> fields, Map<String, String> rawB64, boolean ambiguous,
                           boolean truncated, BigInteger sizeBytes, BigInteger sourceSizeBytes, Long fileCount) {
-    private static final Map<String, Integer> TEXT_LIMITS = Map.of(
-            "fileName", 255, "program", 256, "exe", 256, "linuxUsername", 256,
-            "groupId", 64, "usbPath", 4096, "homePath", 4096,
-            "device.port", 255, "device.vidPid", 9, "device.serial", 255);
+    private static final Map<String, Integer> TEXT_LIMITS = Map.ofEntries(
+            Map.entry("fileName", 255), Map.entry("program", 256), Map.entry("exe", 256),
+            Map.entry("linuxUsername", 256), Map.entry("groupId", 64),
+            Map.entry("usbPath", 4096), Map.entry("previousUsbPath", 4096), Map.entry("homePath", 4096),
+            Map.entry("device.port", 255), Map.entry("device.vidPid", 9), Map.entry("device.serial", 255));
     private static final Set<String> TRANSFER_CAUSES = Set.of("RESTART", "DISABLED", "OVERFLOW", "STALE");
     private static final Set<String> DIRECTORY_CAUSES = Set.of("OVERFLOW", "STALE");
     private static final Set<String> USB_OPERATIONS = Set.of("CREATE_DIRECTORY", "DELETE", "MOVE_TO", "MOVE_FROM", "MOVE", "RENAME");

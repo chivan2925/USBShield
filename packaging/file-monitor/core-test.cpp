@@ -293,6 +293,39 @@ void transfers() {
     check(test.output.back().cause == "DISABLED", "disabled closes active transfer");
 }
 
+void recordsPreviousPathForRename() {
+    Test test;
+    test.core.handle(test.event(Kind::movedFrom, 1, "folder/abc.txt"));
+    test.core.handle(test.event(Kind::movedTo, 2, "folder/abc-moi.txt"));
+    check(test.output.size() == 1 && test.output.back().operation == "RENAME" &&
+          test.output.back().usbPath == "folder/abc-moi.txt" && test.output.back().previousUsbPath == "folder/abc.txt",
+          "RENAME keeps the previous USB path");
+}
+
+void recordsPreviousPathForMove() {
+    Test test;
+    test.core.handle(test.event(Kind::movedFrom, 1, "folder/abc.txt"));
+    test.core.handle(test.event(Kind::movedTo, 2, "other/abc.txt"));
+    check(test.output.size() == 1 && test.output.back().operation == "MOVE" &&
+          test.output.back().usbPath == "other/abc.txt" && test.output.back().previousUsbPath == "folder/abc.txt",
+          "MOVE keeps the previous USB path");
+}
+
+void suppressesStandaloneReadOfGoutputstreamFile() {
+    Test test;
+    test.core.handle(test.event(Kind::closeRead, 1, "folder/.goutputstream-ABC"));
+    test.core.advance(7);
+    check(test.output.empty(), "standalone READ of a .goutputstream file is suppressed");
+}
+
+void keepsStandaloneReadOfOrdinaryFile() {
+    Test test;
+    test.core.handle(test.event(Kind::closeRead, 1, "tai-lieu.txt"));
+    test.core.advance(7);
+    check(test.output.size() == 1 && test.output.back().operation == "READ" &&
+          test.output.back().usbPath == "tai-lieu.txt", "ordinary file still produces a READ");
+}
+
 void directoryOperations() {
     Test test;
     auto create = test.event(Kind::create, 1, "folder");
@@ -645,7 +678,7 @@ void aUniqueClosedWriterGetsTheFinalName() {
 void aMergedClosedWriterGetsTheFinalName() {
     Test test([](int, std::uint64_t) { return true; });
     auto writer = knownWriter(test);
-    writer.path = "x.tmp";
+    writer.path = ".goutputstream-ABC";
     test.core.handle(writer);
     test.core.handle(closeWithoutStart(writer, 2));
     auto move = test.event(Kind::movedTo, 3, "x", writer.handle);
@@ -739,6 +772,8 @@ int main() {
     check(!enabledFlag({}, {}) && enabledFlag({}, true) && !enabledFlag(false, true), "saved enable flag and safe default");
     unsigned failures = 0;
     for (auto test : {execAndRead, incoming, recoversOnlyTheRecentExitedReaderForACopy, transfers, directoryOperations, ambiguityAndHomeOrder,
+                      recordsPreviousPathForRename, recordsPreviousPathForMove,
+                      suppressesStandaloneReadOfGoutputstreamFile, keepsStandaloneReadOfOrdinaryFile,
                       aReapedWriterAndRenamerDoNotSplitRecords, observedCloseSurvivesLossDuringTheRenameWindow,
                       anExecHandleStaysSuppressibleWhileItsProcessIsCached,
                       anUnknownCloseDoesNotCompleteAnotherProcessGeneration, handleBudgetRetiresWholeProcessEntries,

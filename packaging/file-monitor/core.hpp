@@ -39,6 +39,7 @@ struct Record {
     std::string cause;
     std::string transferId;
     std::string usbPath;
+    std::string previousUsbPath;
     std::string homePath;
     std::string fileName;
     std::optional<Bytes> size;

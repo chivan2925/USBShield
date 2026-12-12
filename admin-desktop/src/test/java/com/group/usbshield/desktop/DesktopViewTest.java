@@ -1,5 +1,6 @@
 package com.group.usbshield.desktop;
 
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import javafx.application.Platform;
 import javafx.css.PseudoClass;
@@ -198,6 +199,24 @@ class DesktopViewTest {
             assertTrue(directoryDetails.contains("dữ liệu�.csv"));
             assertEquals(1, directoryDetails.lines().filter(line -> line.startsWith("Cảnh báo:")).count());
         }
+    }
+
+    @Test void describesRenameAndMoveWithUsbPathsAndExecutableName() throws Exception {
+        var json = new ObjectMapper().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
+        var record = json.createObjectNode().put("id", 1).put("operation", "RENAME").put("direction", "ON_USB")
+                .put("usbPath", "abc-moi.txt").put("previousUsbPath", "abc.txt")
+                .put("exe", "/usr/bin/gnome-text-editor").put("program", "gnome-text-edit");
+        var rename = json.treeToValue(record, CentralData.FileActivity.class);
+        var move = json.treeToValue(record.put("operation", "MOVE"), CentralData.FileActivity.class);
+        String details = FileActivityView.detail(rename);
+        var cells = FileActivityView.cells(rename);
+        assertAll(
+                () -> assertEquals("Đổi tên", cells.get(3)),
+                () -> assertEquals("Di chuyển", FileActivityView.cells(move).get(3)),
+                () -> assertTrue(details.contains("Đường dẫn cũ trên USB: /abc.txt\n")),
+                () -> assertTrue(details.contains("Đường dẫn trên USB: /abc-moi.txt\n")),
+                () -> assertFalse(details.contains("Đường dẫn trên máy") || details.contains("Đường dẫn home")),
+                () -> assertEquals("gnome-text-editor", cells.get(7)));
     }
 
     @Test void describesFileMonitorAuditWithOnlyRecordedTargetsAndRevision() {

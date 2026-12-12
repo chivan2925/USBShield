@@ -48,6 +48,8 @@ Record record(const std::string& type = "OP") {
 
 Record jsonExample() {
     auto item = record();
+    item.operation = "RENAME";
+    item.previousUsbPath = "folder/abc\"\n.txt";
     item.fileName = "a\n{\"type\":\"FINISH\"}\\\xFF\xE2\x80\xA8";
     return item;
 }
@@ -60,10 +62,11 @@ void jsonContract() {
     require(line.find("\\u0022") != std::string::npos && line.find("\\u005c") != std::string::npos, "escaped quotes and slashes");
     require(line.find("\"fileNameLossy\":true") != std::string::npos && line.find("\"fileNameB64\":") != std::string::npos,
             "invalid UTF-8 preserves original bytes");
-    item.usbPath = item.homePath = std::string(5000, '\r');
+    item.usbPath = item.homePath = item.previousUsbPath = std::string(5000, '\r');
     item.fileName = std::string(300, 'a');
     item.actor.exe = std::string(500, '\xFF');
     line = encodeRecord(item, "record-2");
+    require(line.find("\"previousUsbPath\":\"") != std::string::npos, "long previous path is still encoded");
     require(line.size() <= maxLine && line.find("\"truncated\":true") != std::string::npos, "line and field limits");
 }
 

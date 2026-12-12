@@ -39,7 +39,7 @@ final class CentralData {
 
     record FileActivity(long id, String recordType, String endpointId, String endpointName, String deviceHash,
                         String deviceName, String operation, String direction, String evidence, String state,
-                        String cause, String agentCause, String usbPath, String homePath, String fileName,
+                        String cause, String agentCause, String usbPath, String previousUsbPath, String homePath, String fileName,
                         BigInteger sizeBytes, String linuxUsername, String program, String exe, String groupId,
                         Long fileCount, String occurredAt, List<String> lossyFields, boolean truncated,
                         boolean deviceAmbiguous, String deviceVidPid, String devicePort, String deviceSerial,

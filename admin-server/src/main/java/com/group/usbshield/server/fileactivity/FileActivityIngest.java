@@ -30,7 +30,7 @@ class FileActivityIngest {
     record Receipt(UUID eventId, Result result) {}
 
     private static final List<String> RECORD_METADATA = List.of("operation", "direction", "evidence", "state", "cause",
-            "usb_path", "home_path", "file_name", "size_bytes", "source_size_bytes", "linux_username", "program",
+            "usb_path", "previous_usb_path", "home_path", "file_name", "size_bytes", "source_size_bytes", "linux_username", "program",
             "exe", "group_id", "file_count", "finished_at", "device_port", "device_vid_pid", "device_serial",
             "device_ambiguous", "truncated", "lossy_fields", "raw_b64");
     private static final String INSERT_RECEIPT = """
@@ -177,6 +177,7 @@ class FileActivityIngest {
                 .addValue("operation", record.operation()).addValue("direction", record.direction())
                 .addValue("evidence", record.evidence()).addValue("state", record.state()).addValue("cause", record.cause())
                 .addValue("file_name", fields.get("fileName")).addValue("usb_path", fields.get("usbPath"))
+                .addValue("previous_usb_path", fields.get("previousUsbPath"))
                 .addValue("home_path", fields.get("homePath")).addValue("linux_username", fields.get("linuxUsername"))
                 .addValue("program", fields.get("program")).addValue("exe", fields.get("exe"))
                 .addValue("size_bytes", decimal(record.sizeBytes())).addValue("source_size_bytes", decimal(record.sourceSizeBytes()))

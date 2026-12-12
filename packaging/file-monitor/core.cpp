@@ -215,6 +215,7 @@ bool Core::mergeUnknownClose(const FileKey& file, const Event& event) {
 }
 
 void Core::emitRead(Record record) {
+    if (record.fileName.rfind(".goutputstream-", 0) == 0) return;
     record.transferId.clear();
     sink_(record);
 }
@@ -379,8 +380,12 @@ void Core::directoryEvent(const ActivityKey& key, const Event& event) {
         auto previous = moves_.find(key.second);
         const auto change = previous == moves_.end() ? "MOVE_TO"
             : parentOf(previous->second.path) == parentOf(event.path) ? "RENAME" : "MOVE";
-        moves_.erase(key.second);
-        sink_(observed(event, actor, "ON_USB", change));
+        auto record = observed(event, actor, "ON_USB", change);
+        if (previous != moves_.end()) {
+            record.previousUsbPath = std::move(previous->second.path);
+            moves_.erase(previous);
+        }
+        sink_(record);
         return;
     }
     sink_(observed(event, actor, "ON_USB", event.kind == Kind::create ? "CREATE_DIRECTORY" : "DELETE"));

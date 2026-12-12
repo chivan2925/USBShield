@@ -132,8 +132,9 @@ std::string encodeRecord(const Record& record, const std::string& eventId) {
     if (record.sourceSize) json += ",\"sourceSizeBytes\":" + std::to_string(*record.sourceSize);
     if (record.fileCount) json += ",\"fileCount\":" + std::to_string(record.fileCount);
     if (json.size() >= maxLine - 3000) throw std::runtime_error("record prefix too large");
-    const auto limit = (maxLine - json.size() - 3000) / 2;
+    const auto limit = (maxLine - json.size() - 3000) / 3;
     textField(json, "usbPath", record.usbPath, 4096, limit, truncated);
+    textField(json, "previousUsbPath", record.previousUsbPath, 4096, limit, truncated);
     textField(json, "homePath", record.homePath, 4096, limit, truncated);
     json += ",\"device\":{\"ambiguous\":";
     json += record.device.ambiguous ? "true" : "false";

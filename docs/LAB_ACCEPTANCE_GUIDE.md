@@ -98,14 +98,14 @@ Phần A là luồng chính để trình bày, Phần B kiểm thêm khi tập d
 
 Làm theo thứ tự. Sau mỗi bước, chờ Files báo chép xong, chờ thêm khoảng 10 giây rồi mới làm bước kế tiếp. Nếu làm quá nhanh, hai lần chép liên tiếp có thể bị gộp thành một dòng thư mục. Mở chi tiết dòng để chỉ đường dẫn, tài khoản Linux và chương trình. Bảng có thể có thêm dòng **Đọc trên USB** do Files tạo ảnh xem trước. Đó là hành vi bình thường.
 
-1. **Máy → USB, một tệp (Copy/Paste).** Trong `~/Demo`, chuột phải `bao-cao.pdf` → **Copy**. Mở USB, chuột phải vùng trống → **Paste**. Desktop hiện **Chép Máy → USB · Đã xong**, chi tiết có **Đường dẫn home** là `~/Demo/bao-cao.pdf`.
+1. **Máy → USB, một tệp (Copy/Paste).** Trong `~/Demo`, chuột phải `bao-cao.pdf` → **Copy**. Mở USB, chuột phải vùng trống → **Paste**. Desktop hiện **Chép Máy → USB · Đã xong**. Trong chi tiết, **Đường dẫn trên máy** trỏ tới `~/Demo/bao-cao.pdf`.
 2. **Máy → USB, thư mục (kéo thả).** Kéo thư mục `~/ho-so` thả vào cửa sổ USB. Desktop hiện một dòng **Tạo thư mục** và ba dòng chép từng tệp. Khoảng 5 giây sau khi chép xong, ba dòng tệp được gộp thành **Chép thư mục (3 tệp)**. Mở chi tiết, có đủ ba tệp con.
 3. **Máy → USB, có tiến độ (Copy/Paste).** Copy `tep-lon.iso` rồi Paste vào USB, bấm ngay vào cửa sổ Desktop. Dòng **Đang chép** hiện phần trăm tăng dần, rồi cùng dòng đổi sang **Đã xong**.
-4. **USB → Máy, có tiến độ (kéo thả).** Kéo `video-1.mp4` từ USB thả vào `~/Demo`, bấm vào cửa sổ Desktop. Dòng **Đang chép** ở chiều **Chép USB → Máy** tăng dần, rồi đổi sang **Chép USB → Máy · Đã xong**. Chi tiết có **Đường dẫn home** là `~/Demo/video-1.mp4`.
+4. **USB → Máy, có tiến độ (kéo thả).** Kéo `video-1.mp4` từ USB thả vào `~/Demo`, bấm vào cửa sổ Desktop. Dòng **Đang chép** ở chiều **Chép USB → Máy** tăng dần, rồi đổi sang **Chép USB → Máy · Đã xong**. Trong chi tiết, **Đường dẫn trên máy** trỏ tới `~/Demo/video-1.mp4`.
 5. **USB → Máy (Copy/Paste).** Trên USB, chuột phải `video-2.mp4` → **Copy**. Trong `~/Demo`, chuột phải → **Paste**. Desktop hiện **Chép USB → Máy · Đã xong**.
 6. **Thao tác trên USB.**
    - Mở `tai-lieu.txt` trên USB bằng Text Editor rồi đóng. Sau vài giây, Desktop hiện **Đọc trên USB**.
-   - Chuột phải `tai-lieu.txt` → **Rename**, đổi thành `tai-lieu-moi.txt`. Desktop hiện **Đổi tên/di chuyển**.
+   - Chuột phải `tai-lieu.txt` → **Rename**, đổi thành `tai-lieu-moi.txt`. Desktop hiện **Đổi tên**. Chi tiết hiện **Đường dẫn cũ trên USB: /tai-lieu.txt** và **Đường dẫn trên USB: /tai-lieu-moi.txt**.
    - Chọn `tai-lieu-moi.txt`, nhấn **Shift+Delete** và xác nhận **Delete**. Desktop hiện **Xóa**. Không dùng **Move to Trash**, vì Files sẽ chuyển tệp vào thư mục `.Trash-1000` trên USB và Desktop hiện thêm các dòng di chuyển.
 7. **Tắt và bật theo dõi.**
    - Mở chi tiết máy trạm, chọn **Tắt theo dõi tệp**, nhập lý do. Desktop báo **Đã lưu thay đổi theo dõi tệp**. Bấm **Tải lại** đến khi chi tiết máy hết dòng **Agent chưa nhận thay đổi**.

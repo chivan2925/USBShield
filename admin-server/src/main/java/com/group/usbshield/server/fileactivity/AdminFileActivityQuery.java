@@ -1,5 +1,6 @@
 package com.group.usbshield.server.fileactivity;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonUnwrapped;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -58,7 +59,8 @@ class AdminFileActivityQuery {
     record Page(List<Row> content, int page, int size, long totalElements, long totalPages) {}
     record Row(long id, String recordType, String endpointId, String endpointName, String deviceHash, String deviceName,
                String operation, String direction, String evidence, String state, String cause, String agentCause,
-               String usbPath, String homePath, String fileName, BigDecimal sizeBytes, BigDecimal sourceSizeBytes,
+               String usbPath, @JsonInclude(JsonInclude.Include.NON_NULL) String previousUsbPath, String homePath,
+               String fileName, BigDecimal sizeBytes, BigDecimal sourceSizeBytes,
                String linuxUsername, String program, String exe, String groupId, Long fileCount,
                Instant occurredAt, Instant finishedAt, Instant receivedAt, List<String> lossyFields,
                boolean truncated, boolean deviceAmbiguous, String deviceVidPid, UUID recordKey) {}
@@ -118,7 +120,8 @@ class AdminFileActivityQuery {
         return new Row(rs.getLong("id"), rs.getString("record_type"), rs.getString("endpoint_id"),
                 rs.getString("endpoint_name"), rs.getString("device_hash"), rs.getString("device_name"),
                 rs.getString("operation"), rs.getString("direction"), rs.getString("evidence"), rs.getString("state"),
-                rs.getString("cause"), rs.getString("agent_cause"), rs.getString("usb_path"), rs.getString("home_path"),
+                rs.getString("cause"), rs.getString("agent_cause"), rs.getString("usb_path"),
+                rs.getString("previous_usb_path"), rs.getString("home_path"),
                 rs.getString("file_name"), rs.getBigDecimal("size_bytes"), rs.getBigDecimal("source_size_bytes"),
                 rs.getString("linux_username"), rs.getString("program"), rs.getString("exe"), rs.getString("group_id"),
                 rs.getObject("file_count", Long.class), rs.getTimestamp("occurred_at").toInstant(),

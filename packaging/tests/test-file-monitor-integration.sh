@@ -407,6 +407,8 @@ import sys
 import time
 
 home = pathlib.Path(sys.argv[2])
+incoming = home / "incoming"
+incoming.mkdir(exist_ok=True)
 
 def wait_for(name):
     deadline = time.monotonic() + 40
@@ -415,7 +417,7 @@ def wait_for(name):
             raise TimeoutError("incoming copy fixture timed out")
         time.sleep(0.05)
 
-with open(sys.argv[1], "rb") as source, (home / "fixture-live-copy").open("wb") as destination:
+with open(sys.argv[1], "rb") as source, (incoming / "fixture-copy").open("wb") as destination:
     content = source.read()
     destination.write(content[:1])
     destination.flush()
@@ -441,7 +443,7 @@ for _ in range(160):
         data = json.loads(snapshot.read_text())
     except FileNotFoundError:
         data = {"items": []}
-    if any(row["direction"] == "USB_TO_HOST" and row.get("homePath") == str(home / "fixture-live-copy")
+    if any(row["direction"] == "USB_TO_HOST" and row.get("homePath") == str(home / "incoming" / "fixture-copy")
            and row["bytesDone"] == 1 and row["bytesTotal"] > 1 for row in data["items"]):
         (home / ".live-sampled").touch()
         break

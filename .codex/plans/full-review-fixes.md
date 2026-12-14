@@ -13,7 +13,12 @@ Quyết định Owner ngày 14/12/2026:
 4. **Q3 a.** Giữ nguyên cơ chế SKIP của test tích hợp NTFS3 trên CI.
 5. **Q4 a.** Purge `.deb` giữ nguyên hành vi hiện tại. Chỉ ghi hành vi này vào IT_SETUP_GUIDE.
 6. **Q6 b.** Xóa thư mục trên USB vẫn sinh mỗi mục một dòng **Xóa**. Chỉ ghi hành vi này vào tài liệu.
-7. Hai sửa nhỏ ở Agent:
+7. **Ngưỡng tải live (Owner 14/12/2026, hướng 1).**
+   - Job `100 Agent load` ở commit `4ac41cc` fail ba lần liên tiếp chỉ vì p95 của `/file-activity/live` là 300,67 ms, trong khi ngưỡng là < 300 ms (`HundredAgentsLoadTest.java:636`). Mọi chỉ số khác đều đạt.
+   - Vòng đọc Admin chỉ đọc route live khoảng 40 lần, nên p95 tính trên ít mẫu và dao động mạnh.
+   - Nâng ngưỡng p95 của route live lên 500 ms, bằng ngưỡng p95 heartbeat. Ngưỡng 1000 ms của các route Admin khác giữ nguyên.
+   - Owner cho phép bắt đầu slice dù CI của baseline đỏ vì đúng lỗi này. CI sau khi push slice phải xanh.
+8. Hai sửa nhỏ ở Agent:
    - Live snapshot gửi lỗi thì phải được gửi lại.
    - Phản hồi không 2xx từ Central được log WARN kèm mã HTTP.
 
@@ -27,6 +32,8 @@ Ngoài phạm vi:
 ## 2. Scope
 
 Baseline là HEAD `vinhkhang` lúc Codex bắt đầu, khi plan này đã có trên nhánh. Không có slice nào phải xong trước.
+
+CI của baseline được phép đỏ, nhưng chỉ khi job `100 Agent load` là job duy nhất fail và lý do duy nhất là assert p95 `/file-activity/live` < 300 ms (§1 mục 7). Nếu có job khác fail hoặc assert khác fail, dừng và báo.
 
 Scope gate (mỗi dòng là một `--scope`):
 - `.codex/plans/full-review-fixes.md`
@@ -140,8 +147,9 @@ Các phần sau đã tổng quát, không cần sửa:
    - `AdminServerClientContractTest`: heartbeat trả 401 hai lần thì có một WARN chứa `401`, và log không chứa giá trị token. Nếu không bắt log được mà không thêm dependency, chỉ test rằng giá trị trả về vẫn là `Optional.empty()` và ghi lý do trong candidate.
 
    Sau đó sửa theo §3.3.
-5. **Packaging.** Xóa hai script theo §3.5.
-6. **Tài liệu.** Theo §6 và §7.
+5. **Bài tải.** Trong `admin-server/src/test/java/com/group/usbshield/server/load/HundredAgentsLoadTest.java:636`, đổi ngưỡng p95 của `LIVE_ROUTE` từ `300d` thành `500d`. Không đổi tải, chu kỳ đọc hay các ngưỡng khác. Bước này không có test RED vì chính nó là test. Kiểm chứng bằng job CI `load` sau push.
+6. **Packaging.** Xóa hai script theo §3.5.
+7. **Tài liệu.** Theo §6 và §7.
 
 ## 5. Kiểm chứng tự động
 
@@ -192,6 +200,8 @@ Tất cả các ca trên là NOT EXECUTED trong slice.
   - `:52-56`: `OP COPY USB_TO_HOST` có thể ở trạng thái `INTERRUPTED/UNKNOWN` và nhận `agentCause`.
   - `:68`: giới hạn 200 máy.
 - **`docs/ARCHITECTURE.md:81`**: 200 máy.
+- **`docs/DEVELOPER_GUIDE.md:48`**: đổi "Ngưỡng p95 của `/api/admin/file-activity/live` là dưới 300 ms" thành "dưới 500 ms".
+- **`docs/LAB_ACCEPTANCE_GUIDE.md:181`**: đổi "p95 dưới 300 ms cho `/api/admin/file-activity/live`" thành "dưới 500 ms".
 - **`docs/DEVELOPER_GUIDE.md:32`**: bullet CI bổ sung các phần còn thiếu:
   - Job USB file monitor (unit và NTFS3).
   - Các bài kiểm boot order, listener deadline, socket upgrade và restart.
@@ -212,7 +222,7 @@ Tất cả các ca trên là NOT EXECUTED trong slice.
 2. Reviewer nội bộ:
    - linux-usb: helper.
    - security: Central và Agent.
-   - qa-release: tài liệu và E21.
+   - qa-release: tài liệu, E21, ngưỡng tải ở §4 bước 5 và việc đổi 300 ms thành 500 ms trong tài liệu.
 
    Cả ba phải chấp nhận đúng fingerprint đó.
 3. Ghi `.codex/handoff/full-review-fixes-candidate.md` gồm baseline, fingerprint, test RED/GREEN, kết quả các lệnh ở §5 và các mục NOT EXECUTED, rồi dừng chờ Claude.

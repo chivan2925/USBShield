@@ -13,6 +13,7 @@ import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.*;
+import javafx.stage.Stage;
 
 import javax.net.ssl.SSLException;
 import java.net.http.HttpTimeoutException;
@@ -560,7 +561,7 @@ final class DesktopController implements AutoCloseable {
 
     private void pollFileActivity() {
         if (closed || view != View.FILE_ACTIVITY || liveTask != null || active != null || appliedFilters == null
-                || !focusedWorkspace() || clock.instant().isBefore(liveRetryAt)) return;
+                || !visibleWorkspace() || clock.instant().isBefore(liveRetryAt)) return;
         int page = pageIndex;
         var params = fileActivityFilters(appliedFilters, appliedFilters.dates(ZoneId.systemDefault()));
         String endpointId = params.get("endpointId");
@@ -596,10 +597,11 @@ final class DesktopController implements AutoCloseable {
         worker.execute(task);
     }
 
-    private boolean focusedWorkspace() {
+    private boolean visibleWorkspace() {
         var scene = workspace.getScene();
         var window = scene == null ? null : scene.getWindow();
-        return workspace.isVisible() && window != null && window.isFocused();
+        return workspace.isVisible() && window != null && window.isShowing()
+                && (!(window instanceof Stage stage) || !stage.isIconified());
     }
 
     private void stopLivePolling() {

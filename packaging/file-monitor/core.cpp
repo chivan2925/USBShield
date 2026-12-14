@@ -216,6 +216,7 @@ bool Core::mergeUnknownClose(const FileKey& file, const Event& event) {
 
 void Core::emitRead(Record record) {
     if (record.fileName.rfind(".goutputstream-", 0) == 0) return;
+    if (record.actor.program == "nautilus") return;
     record.transferId.clear();
     sink_(record);
 }
@@ -254,7 +255,7 @@ void Core::observeHome(const ActivityKey& key, const Event& event, const Process
         if (event.now > read->second.until) continue;
         const auto& record = read->second.record;
         if (record.fileName != nameOf(event.path) && (!record.size || record.size != event.size)) continue;
-        if (match != reads_.end()) return; // Ambiguous sources are still recorded as READ.
+        if (match != reads_.end()) return; // Leave ambiguous sources for standalone READ handling.
         match = read;
     }
     if (match == reads_.end()) {

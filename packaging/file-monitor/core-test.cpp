@@ -318,9 +318,59 @@ void suppressesStandaloneReadOfGoutputstreamFile() {
     check(test.output.empty(), "standalone READ of a .goutputstream file is suppressed");
 }
 
+void suppressesStandaloneReadByNautilus() {
+    Test test;
+    auto read = test.event(Kind::closeRead, 1, "video.mp4");
+    read.process = {42, 1, 1000, "tester", "nautilus", "/usr/bin/nautilus"};
+    test.core.handle(read);
+    test.core.advance(7);
+    check(test.output.empty(), "standalone READ by nautilus is suppressed");
+}
+
+void keepsCopiesByNautilus() {
+    const Process nautilus{42, 1, 1000, "tester", "nautilus", "/usr/bin/nautilus"};
+    for (bool homeClosesFirst : {false, true}) {
+        Test test;
+        auto read = test.event(Kind::open, 1, "video.mp4", "usb-file");
+        read.process = nautilus;
+        read.size = 64;
+        test.core.handle(read);
+
+        read.kind = Kind::closeRead;
+        read.now = homeClosesFirst ? 3 : 2;
+        auto home = test.event(Kind::homeClose, homeClosesFirst ? 2 : 3, "/home/tester/video.mp4", "home-file");
+        home.process = nautilus;
+        home.size = 64;
+        test.core.handle(homeClosesFirst ? home : read);
+        test.core.handle(homeClosesFirst ? read : home);
+        test.core.advance(9);
+        check(test.output.size() == 1 && test.output.front().operation == "COPY" &&
+              test.output.front().direction == "USB_TO_HOST" && test.output.front().state == "DONE" &&
+              test.output.front().homePath == home.path, "nautilus produces a completed USB_TO_HOST copy");
+    }
+
+    Test test;
+    auto write = test.event(Kind::modify, 1, "video.mp4");
+    write.process = nautilus;
+    write.source = Source{"/home/tester/video.mp4", 64};
+    write.size = 32;
+    test.core.handle(write);
+    write.kind = Kind::closeWrite;
+    write.now = 2;
+    write.size = 64;
+    test.core.handle(write);
+    test.core.advance(8);
+    check(test.output.size() == 2 && test.output.front().type == "START" &&
+          test.output.back().operation == "COPY" && test.output.back().direction == "HOST_TO_USB" &&
+          test.output.back().state == "DONE" && test.output.back().homePath == write.source->path,
+          "nautilus produces a completed HOST_TO_USB copy");
+}
+
 void keepsStandaloneReadOfOrdinaryFile() {
     Test test;
-    test.core.handle(test.event(Kind::closeRead, 1, "tai-lieu.txt"));
+    auto read = test.event(Kind::closeRead, 1, "tai-lieu.txt");
+    read.process = {42, 1, 1000, "tester", "gnome-text-edit", "/usr/bin/gnome-text-editor"};
+    test.core.handle(read);
     test.core.advance(7);
     check(test.output.size() == 1 && test.output.back().operation == "READ" &&
           test.output.back().usbPath == "tai-lieu.txt", "ordinary file still produces a READ");
@@ -773,7 +823,8 @@ int main() {
     unsigned failures = 0;
     for (auto test : {execAndRead, incoming, recoversOnlyTheRecentExitedReaderForACopy, transfers, directoryOperations, ambiguityAndHomeOrder,
                       recordsPreviousPathForRename, recordsPreviousPathForMove,
-                      suppressesStandaloneReadOfGoutputstreamFile, keepsStandaloneReadOfOrdinaryFile,
+                      suppressesStandaloneReadOfGoutputstreamFile, suppressesStandaloneReadByNautilus,
+                      keepsCopiesByNautilus, keepsStandaloneReadOfOrdinaryFile,
                       aReapedWriterAndRenamerDoNotSplitRecords, observedCloseSurvivesLossDuringTheRenameWindow,
                       anExecHandleStaysSuppressibleWhileItsProcessIsCached,
                       anUnknownCloseDoesNotCompleteAnotherProcessGeneration, handleBudgetRetiresWholeProcessEntries,

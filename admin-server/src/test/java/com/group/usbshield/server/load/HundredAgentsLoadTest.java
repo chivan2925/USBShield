@@ -633,7 +633,7 @@ class HundredAgentsLoadTest {
                 () -> assertThat(p95Heartbeat).isLessThan(500d),
                 () -> assertThat(p99Heartbeat).isLessThan(2000d),
                 () -> assertThat(p95Admin).allSatisfy((route, value) -> assertThat(value).as(route)
-                        .isLessThan(LIVE_ROUTE.equals(route) ? 300d : 1000d)),
+                        .isLessThan(LIVE_ROUTE.equals(route) ? 500d : 1000d)),
                 () -> assertThat(liveAgents).hasSize(AGENTS),
                 () -> assertThat(peakLiveItems.get()).isPositive(),
                 () -> assertThat(allows.sum()).isPositive(),

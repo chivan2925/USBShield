@@ -58,6 +58,16 @@ Khi kết nối lần đầu, xác minh khóa SSH của Ubuntu trước khi ch�
 
 Allow trực tiếp cần cả Central và Agent hỗ trợ. Nếu lab đang chạy bản cũ, cập nhật Central trước rồi triển khai Agent tương ứng. Tháo an toàn USB lưu trữ trước khi nâng cấp Agent nếu USBGuard cần khởi động lại.
 
+Sau khi cài, tránh sửa tay `/etc/usbguard/rules.conf`. Rule `allow` ngoài cấu hình được hỗ trợ khiến bước kiểm trước khi khởi động USBGuard thất bại.
+
+## Gỡ cài đặt Agent
+
+Trước khi gỡ, tháo an toàn mọi USB lưu trữ đang được Allow và giữ USBGuard chạy. Gói từ chối gỡ khi vẫn còn USB lưu trữ được phép hoặc khi không kiểm tra được USBGuard.
+
+- `sudo apt remove usbshield-agent` dừng dịch vụ của gói, gỡ các grant `usbshield-managed` và ACL USBGuard do gói quản lý. Khởi động lại USBGuard sau khi gỡ để xóa quyền IPC còn lưu trong bộ nhớ của daemon.
+- `sudo apt purge usbshield-agent` còn xóa `/var/lib/usbshield-file-monitor`, gồm hàng đợi hoạt động tệp.
+- Cả hai giữ `/etc/usbshield-agent/agent.env` và `/var/lib/usbshield-agent/`, gồm thông tin đăng ký của Agent. Để xóa hẳn thông tin đăng ký, thu hồi credential của máy trạm trên Central và xóa thủ công hai đường dẫn này.
+
 ## Khi cài hoặc đăng ký chưa xong
 
 - **Windows:** Bộ cài tích hợp dành cho máy Central mới. Nếu phát hiện bản cài, dữ liệu hoặc dịch vụ đã có, bộ cài dừng và giữ nguyên dữ liệu. Kiểm tra nguyên nhân trước khi thử lại. Kiểm tra cổng 443, 15432 và 18080 nếu có thông báo xung đột. Nếu PostgreSQL khởi động không thành công, giữ thư mục `USBShield-recovery-*` mà bộ cài in ra và đọc log dịch vụ trong thư mục `database` của bản phục hồi ở ProgramData. [Quy trình bảo trì](DEVELOPER_GUIDE.md#bảo-trì-và-chẩn-đoán)

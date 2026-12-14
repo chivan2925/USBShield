@@ -22,6 +22,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.net.URI;
 import java.net.HttpURLConnection;
@@ -52,6 +53,8 @@ public class AdminServerClient {
     private final AgentProperties properties;
     private final Clock clock;
     private final AtomicReference<Instant> retryAt = new AtomicReference<>(Instant.MIN);
+    private final AtomicInteger lastHeartbeatFailureStatus = new AtomicInteger();
+    private final AtomicInteger lastPolicyFailureStatus = new AtomicInteger();
     // Same-thread status from the most recent sendEvent() call. Outbox invokes
     // sendEvent synchronously, so mock/test compatibility is preserved.
     private final ThreadLocal<Boolean> permanentEventRejection = ThreadLocal.withInitial(() -> false);
@@ -255,7 +258,7 @@ public class AdminServerClient {
                     .header("X-Agent-Token", agentToken != null ? agentToken : "")
                     .contentType(MediaType.APPLICATION_JSON)
                     .body(request);
-            return readSyncResponse(requestSpec, HEARTBEAT_READER);
+            return readSyncResponse(requestSpec, HEARTBEAT_READER, "heartbeat", lastHeartbeatFailureStatus);
         } catch (Exception e) {
             log.debug("Heartbeat response unavailable or invalid ({})", e.getClass().getSimpleName());
             return Optional.empty();
@@ -277,17 +280,28 @@ public class AdminServerClient {
                     .header("X-Endpoint-Id", endpointId)
                     .header("X-Agent-Token", agentToken != null ? agentToken : "")
                     .accept(MediaType.APPLICATION_JSON);
-            return readSyncResponse(requestSpec, POLICY_READER);
+            return readSyncResponse(requestSpec, POLICY_READER, "policy", lastPolicyFailureStatus);
         } catch (Exception e) {
             log.warn("Policy response unavailable or invalid ({})", e.getClass().getSimpleName());
             return Optional.empty();
         }
     }
 
-    private <T> Optional<T> readSyncResponse(RestClient.RequestHeadersSpec<?> request, ObjectReader reader) {
+    private <T> Optional<T> readSyncResponse(RestClient.RequestHeadersSpec<?> request, ObjectReader reader,
+                                             String route, AtomicInteger lastFailureStatus) {
         T decoded = request.exchange((sent, response) -> {
-            if (response.getStatusCode().is2xxSuccessful()) return reader.readValue(response.getBody());
+            var status = response.getStatusCode();
+            if (status.is2xxSuccessful()) {
+                lastFailureStatus.set(0);
+                return reader.readValue(response.getBody());
+            }
             observeRetryAfter(response.getHeaders().getFirst("Retry-After"));
+            int code = status.value();
+            if (lastFailureStatus.getAndSet(code) != code) {
+                log.warn("Central returned HTTP {} for {}", code, route);
+            } else {
+                log.debug("Central returned HTTP {} for {}", code, route);
+            }
             return null;
         });
         return Optional.ofNullable(decoded);

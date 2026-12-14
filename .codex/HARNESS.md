@@ -32,7 +32,7 @@ Guard so mẫu lệnh phổ biến. Nó không xử lý mọi wrapper, alias, sh
 
 | Job | Nội dung |
 | --- | --- |
-| Harness and packaging scripts | Test guard và gate, design contract JavaFX, verifier VMware, cú pháp shell, preflight danh tính dịch vụ |
+| Harness and packaging scripts | Test guard và gate, design contract JavaFX, verifier VMware, cú pháp shell, preflight danh tính dịch vụ, thứ tự boot USBGuard, deadline listener revoke, nâng cấp socket revoke và khôi phục sau restart |
 | Revoke helper | Build và test helper C++ trên Ubuntu 24.04 |
 | USB file monitor | Build và test helper C++, kiểm unit và thử mount NTFS3 mô phỏng nếu runner hỗ trợ. Gói Agent dùng chính binary đã test |
 | Client Agent | `mvn test` trên Ubuntu 24.04 và Windows |

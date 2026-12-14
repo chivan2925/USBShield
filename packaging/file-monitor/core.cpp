@@ -216,6 +216,7 @@ bool Core::mergeUnknownClose(const FileKey& file, const Event& event) {
 
 void Core::emitRead(Record record) {
     if (record.fileName.rfind(".goutputstream-", 0) == 0) return;
+    if (record.actor.program == "nautilus") return;
     record.transferId.clear();
     sink_(record);
 }
@@ -254,7 +255,7 @@ void Core::observeHome(const ActivityKey& key, const Event& event, const Process
         if (event.now > read->second.until) continue;
         const auto& record = read->second.record;
         if (record.fileName != nameOf(event.path) && (!record.size || record.size != event.size)) continue;
-        if (match != reads_.end()) return; // Ambiguous sources are still recorded as READ.
+        if (match != reads_.end()) return; // Leave ambiguous sources for standalone READ handling.
         match = read;
     }
     if (match == reads_.end()) {
@@ -480,13 +481,19 @@ std::vector<LiveItem> Core::sampleLive(Seconds now, const std::string& time, con
         const auto earlier = current != openReads_.begin() && std::prev(current)->first.first == current->first.first;
         const auto later = entry != openReads_.end() && entry->first.first == current->first.first;
         const auto target = earlier || later ? std::nullopt : destination(record.actor);
-        if (!target) {
+        if (!target || nameOf(target->path) != record.fileName || hiddenDirectory(target->path)) {
             if (++open.misses >= maxDestinationMisses) openReads_.erase(current);
             continue;
         }
         open.misses = 0;
         if (record.transferId.empty()) record.transferId = id_();
-        if (record.homePath != target->path || record.size != target->size) {
+        const bool sameDestination = record.homePath == target->path;
+        if (!sameDestination) {
+            open.grew = false;
+        } else if (record.size && target->size > *record.size) {
+            open.grew = true;
+        }
+        if (!sameDestination || record.size != target->size) {
             record.homePath = target->path;
             record.size = target->size;
             open.live.updatedAt = time;
@@ -562,8 +569,22 @@ void Core::closeVolume(const std::optional<std::string>& volume, const std::stri
 void Core::removeVolume(const std::string& volume, Seconds now, const std::string& timestamp) {
     closeVolume(volume, "INTERRUPTED", "UNKNOWN", timestamp, now);
     for (auto open = openReads_.begin(); open != openReads_.end();) {
-        if (open->first.second.first == volume) open = openReads_.erase(open);
-        else ++open;
+        if (open->first.second.first != volume) {
+            ++open;
+            continue;
+        }
+        const auto& live = open->second.live.record;
+        if (!live.transferId.empty() && open->second.grew) {
+            auto record = live;
+            record.type = "OP";
+            record.evidence = "INFERRED";
+            Event groupEvent{};
+            groupEvent.volume = volume;
+            groupEvent.now = now;
+            auto group = assignGroup(open->first.first, groupEvent, record);
+            finish({std::move(record), now, {}, group}, "INTERRUPTED", "UNKNOWN", timestamp, now);
+        }
+        open = openReads_.erase(open);
     }
 }
 

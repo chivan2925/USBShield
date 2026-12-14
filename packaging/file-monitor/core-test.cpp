@@ -240,7 +240,7 @@ void nonCopyOpNeverCarriesALiveIdentity() {
     open.size = 128;
     test.core.handle(open);
     const auto destination = [](const Process&) -> std::optional<Source> {
-        return Source{"/home/tester/another-file", 64};
+        return Source{"/home/tester/read", 64};
     };
     check(test.core.sampleLive(4, "2026-12-07T00:00:04Z", destination).size() == 1,
           "fixture records a live identity before an unmatched read");
@@ -256,10 +256,125 @@ void nonCopyOpNeverCarriesALiveIdentity() {
     open.now = 13;
     open.kind = Kind::closeWrite;
     test.core.handle(open);
-    const auto afterClose = test.core.sampleLive(15, "2026-12-07T00:00:15Z", destination);
+    const auto afterClose = test.core.sampleLive(15, "2026-12-07T00:00:15Z", [](const Process&) {
+        return Source{"/home/tester/written", 64};
+    });
     check(std::none_of(afterClose.begin(), afterClose.end(), [](const auto& item) {
         return item.record.direction == "USB_TO_HOST";
     }), "closeWrite removes the tentative incoming item");
+}
+
+void rejectsUsbToHostLiveDestination(const std::string& path, const char* description) {
+    Test test;
+    auto open = test.event(Kind::open, 1, "video.mp4");
+    open.size = 128;
+    test.core.handle(open);
+    const auto live = test.core.sampleLive(4, open.timestamp, [&](const Process&) { return Source{path, 64}; });
+    test.core.removeVolume(open.volume, 5, open.timestamp);
+    check(live.empty() && test.output.empty(), description);
+}
+
+void aLiveDestinationWithAnotherNameIsIgnored() {
+    rejectsUsbToHostLiveDestination("/home/tester/Demo/diag.log", "a different destination name is not a live copy");
+}
+
+void aLiveDestinationInAHiddenDirectoryIsIgnored() {
+    rejectsUsbToHostLiveDestination("/home/tester/.cache/x/video.mp4", "a hidden destination is not a live copy");
+}
+
+void anUnchangedExistingDestinationLeavesNoInterruption() {
+    Test test;
+    auto open = test.event(Kind::open, 1, "video.mp4");
+    open.size = 128;
+    test.core.handle(open);
+    const auto destination = [](const Process&) { return Source{"/home/tester/Demo/video.mp4", 64}; };
+    const auto first = test.core.sampleLive(4, open.timestamp, destination);
+    const auto second = test.core.sampleLive(6, open.timestamp, destination);
+    check(first.size() == 1 && second.size() == 1 && !first.front().record.transferId.empty() &&
+          first.front().record.transferId == second.front().record.transferId,
+          "an unchanged destination can still appear in live progress");
+    test.core.removeVolume(open.volume, 7, open.timestamp);
+    check(test.output.empty(), "an unchanged existing destination leaves no interruption record");
+}
+
+void growthOnThePreviousPathDoesNotInterruptANewDestination() {
+    Test test;
+    const auto open = test.event(Kind::open, 1, "video.mp4");
+    test.core.handle(open);
+    Source destination{"/home/tester/Demo/video.mp4", 16};
+    const auto find = [&](const Process&) { return destination; };
+    test.core.sampleLive(4, open.timestamp, find);
+    destination.size = 32;
+    test.core.sampleLive(6, open.timestamp, find);
+    destination = {"/home/tester/Other/video.mp4", 96};
+    const auto switched = test.core.sampleLive(8, open.timestamp, find);
+    check(switched.size() == 1 && switched.front().record.homePath == destination.path,
+          "live progress can move to a new destination with the same file name");
+    test.core.removeVolume(open.volume, 9, open.timestamp);
+    check(test.output.empty(), "growth on the previous path does not count for a new destination");
+}
+
+void aUsbToHostLiveCopyIsInterruptedWhenTheVolumeGoes() {
+    Test test;
+    auto open = test.event(Kind::open, 1, "video.mp4");
+    open.size = 128;
+    test.core.handle(open);
+    Bytes size = 32;
+    const auto destination = [&](const Process&) { return Source{"/home/tester/Demo/video.mp4", size}; };
+    const auto live = test.core.sampleLive(4, open.timestamp, destination);
+    check(live.size() == 1 && !live.front().record.transferId.empty(), "the incoming copy has a live identity");
+    size = 64;
+    test.core.sampleLive(6, open.timestamp, destination);
+    test.core.sampleLive(8, open.timestamp, destination);
+    test.core.removeVolume(open.volume, 9, open.timestamp);
+    check(test.output.size() == 1, "removing the volume emits one incoming copy record");
+    const auto& record = test.output.front();
+    check(record.type == "OP" && record.operation == "COPY" && record.direction == "USB_TO_HOST" &&
+          record.evidence == "INFERRED" && record.state == "INTERRUPTED" && record.cause == "UNKNOWN" &&
+          record.transferId == live.front().record.transferId && record.homePath == "/home/tester/Demo/video.mp4" &&
+          record.sourceSize == 128 && record.size == 64, "the interruption preserves incoming copy identity and progress");
+}
+
+void aUsbToHostFolderSummaryIsInterruptedWhenTheVolumeGoes() {
+    Test test;
+    Seconds now = 1;
+    for (const std::string name : {"first", "second"}) {
+        auto read = test.event(Kind::open, now++, "folder/" + name, name);
+        read.size = 128;
+        test.core.handle(read);
+        read.kind = Kind::closeRead;
+        read.now = now++;
+        test.core.handle(read);
+        auto home = test.event(Kind::homeClose, now++, "/home/tester/Demo/folder/" + name, "home-" + name);
+        home.size = 128;
+        test.core.handle(home);
+    }
+    check(test.output.size() == 2 && test.output[0].state == "DONE" && test.output[1].state == "DONE" &&
+          !test.output[0].groupId.empty() && test.output[0].groupId == test.output[1].groupId,
+          "two completed incoming files belong to the same folder group");
+    auto open = test.event(Kind::open, now, "folder/third", "third");
+    open.size = 128;
+    test.core.handle(open);
+    Bytes size = 32;
+    const auto destination = [&](const Process&) { return Source{"/home/tester/Demo/folder/third", size}; };
+    const auto live = test.core.sampleLive(now + 2, open.timestamp, destination);
+    check(live.size() == 1 && !live.front().record.transferId.empty(), "the third file of the folder is still copying");
+    size = 64;
+    test.core.sampleLive(now + 3, open.timestamp, destination);
+    test.core.removeVolume(open.volume, now + 3, open.timestamp);
+    test.core.advance(now + 9);
+    const auto& summary = test.output.back();
+    check(test.output.size() == 4 && summary.operation == "COPY_DIRECTORY" && summary.direction == "USB_TO_HOST" &&
+          summary.state == "INTERRUPTED" && summary.cause == "UNKNOWN" && summary.fileCount == 3 &&
+          summary.groupId == test.output[0].groupId, "the incoming folder counts the interrupted file and retains its cause");
+}
+
+void anOpenUsbFileWithoutLiveIdentityLeavesNoRecordOnRemoval() {
+    Test test;
+    const auto open = test.event(Kind::open, 1);
+    test.core.handle(open);
+    test.core.removeVolume(open.volume, 2, open.timestamp);
+    check(test.output.empty(), "an unsampled USB read leaves no interruption record");
 }
 
 void transfers() {
@@ -318,9 +433,59 @@ void suppressesStandaloneReadOfGoutputstreamFile() {
     check(test.output.empty(), "standalone READ of a .goutputstream file is suppressed");
 }
 
+void suppressesStandaloneReadByNautilus() {
+    Test test;
+    auto read = test.event(Kind::closeRead, 1, "video.mp4");
+    read.process = {42, 1, 1000, "tester", "nautilus", "/usr/bin/nautilus"};
+    test.core.handle(read);
+    test.core.advance(7);
+    check(test.output.empty(), "standalone READ by nautilus is suppressed");
+}
+
+void keepsCopiesByNautilus() {
+    const Process nautilus{42, 1, 1000, "tester", "nautilus", "/usr/bin/nautilus"};
+    for (bool homeClosesFirst : {false, true}) {
+        Test test;
+        auto read = test.event(Kind::open, 1, "video.mp4", "usb-file");
+        read.process = nautilus;
+        read.size = 64;
+        test.core.handle(read);
+
+        read.kind = Kind::closeRead;
+        read.now = homeClosesFirst ? 3 : 2;
+        auto home = test.event(Kind::homeClose, homeClosesFirst ? 2 : 3, "/home/tester/video.mp4", "home-file");
+        home.process = nautilus;
+        home.size = 64;
+        test.core.handle(homeClosesFirst ? home : read);
+        test.core.handle(homeClosesFirst ? read : home);
+        test.core.advance(9);
+        check(test.output.size() == 1 && test.output.front().operation == "COPY" &&
+              test.output.front().direction == "USB_TO_HOST" && test.output.front().state == "DONE" &&
+              test.output.front().homePath == home.path, "nautilus produces a completed USB_TO_HOST copy");
+    }
+
+    Test test;
+    auto write = test.event(Kind::modify, 1, "video.mp4");
+    write.process = nautilus;
+    write.source = Source{"/home/tester/video.mp4", 64};
+    write.size = 32;
+    test.core.handle(write);
+    write.kind = Kind::closeWrite;
+    write.now = 2;
+    write.size = 64;
+    test.core.handle(write);
+    test.core.advance(8);
+    check(test.output.size() == 2 && test.output.front().type == "START" &&
+          test.output.back().operation == "COPY" && test.output.back().direction == "HOST_TO_USB" &&
+          test.output.back().state == "DONE" && test.output.back().homePath == write.source->path,
+          "nautilus produces a completed HOST_TO_USB copy");
+}
+
 void keepsStandaloneReadOfOrdinaryFile() {
     Test test;
-    test.core.handle(test.event(Kind::closeRead, 1, "tai-lieu.txt"));
+    auto read = test.event(Kind::closeRead, 1, "tai-lieu.txt");
+    read.process = {42, 1, 1000, "tester", "gnome-text-edit", "/usr/bin/gnome-text-editor"};
+    test.core.handle(read);
     test.core.advance(7);
     check(test.output.size() == 1 && test.output.back().operation == "READ" &&
           test.output.back().usbPath == "tai-lieu.txt", "ordinary file still produces a READ");
@@ -563,6 +728,21 @@ void aHostToUsbFolderSummaryFinishesDone() {
           "aHostToUsbFolderSummaryFinishesDone: expected a DONE summary without a file transfer ID");
 }
 
+void aHostToUsbFolderSummaryIsInterruptedWhenTheVolumeGoes() {
+    Test test;
+    const auto first = folderWriter(test, 1, "first");
+    const auto second = folderWriter(test, 3, "second");
+    test.core.handle(first);
+    closeKnownWriter(test, first, 2, 128);
+    test.core.handle(second);
+    test.core.removeVolume(second.volume, 4, second.timestamp);
+    test.core.advance(10);
+    const auto& summary = test.output.back();
+    check(test.output.size() == 5 && summary.operation == "COPY_DIRECTORY" && summary.direction == "HOST_TO_USB" &&
+          summary.state == "INTERRUPTED" && summary.cause == "UNKNOWN" && summary.fileCount == 2,
+          "the outgoing folder still records the interrupted file");
+}
+
 void aFolderSummaryKeepsTheCauseOfAnEarlierFailure() {
     Test test;
     const auto first = folderWriter(test, 1, "first");
@@ -773,7 +953,8 @@ int main() {
     unsigned failures = 0;
     for (auto test : {execAndRead, incoming, recoversOnlyTheRecentExitedReaderForACopy, transfers, directoryOperations, ambiguityAndHomeOrder,
                       recordsPreviousPathForRename, recordsPreviousPathForMove,
-                      suppressesStandaloneReadOfGoutputstreamFile, keepsStandaloneReadOfOrdinaryFile,
+                      suppressesStandaloneReadOfGoutputstreamFile, suppressesStandaloneReadByNautilus,
+                      keepsCopiesByNautilus, keepsStandaloneReadOfOrdinaryFile,
                       aReapedWriterAndRenamerDoNotSplitRecords, observedCloseSurvivesLossDuringTheRenameWindow,
                       anExecHandleStaysSuppressibleWhileItsProcessIsCached,
                       anUnknownCloseDoesNotCompleteAnotherProcessGeneration, handleBudgetRetiresWholeProcessEntries,
@@ -785,7 +966,11 @@ int main() {
                       aFolderSummaryKeepsTheStaleCauseAfterALaterDone,
                       aUniqueClosedWriterGetsTheFinalName, aMergedClosedWriterGetsTheFinalName, equallyRankedRenameCandidatesRemainUnmatched,
                       repeatedReadsStillAllowSeparateHomeCopies, liveCopiesKeepTheirIdentityUntilCompletion,
-                      nonCopyOpNeverCarriesALiveIdentity, infersCopiesInTheAllowedUserAreas}) {
+                      nonCopyOpNeverCarriesALiveIdentity, infersCopiesInTheAllowedUserAreas,
+                      aLiveDestinationWithAnotherNameIsIgnored, aLiveDestinationInAHiddenDirectoryIsIgnored,
+                      anUnchangedExistingDestinationLeavesNoInterruption, growthOnThePreviousPathDoesNotInterruptANewDestination,
+                      aUsbToHostLiveCopyIsInterruptedWhenTheVolumeGoes, aUsbToHostFolderSummaryIsInterruptedWhenTheVolumeGoes,
+                      anOpenUsbFileWithoutLiveIdentityLeavesNoRecordOnRemoval, aHostToUsbFolderSummaryIsInterruptedWhenTheVolumeGoes}) {
         try {
             test();
         } catch (const std::runtime_error& error) {

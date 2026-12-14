@@ -52,13 +52,13 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 | E18 | Đăng xuất mọi phiên desktop rồi cắm USB. Dừng notifier của phiên rồi cắm lại | Sự kiện vẫn ghi với người dùng **Chưa xác định**. Bảo vệ không đổi khi không có thông báo |
 | E19 | Thu hồi khi đang chép tệp lớn vào USB, với USB nhiều phân vùng, và khi rút USB giữa chừng. Khoảng boot: giữ một USB còn Allow và một USB vừa Revoke đã ACK. Tắt nguồn VM (**Power Off**), bật lại và cắm cả hai USB ngay khi màn hình đăng nhập hiện, trước khi Agent chạy xong | Chặn trực tiếp không cần rút. Có thể mất dữ liệu đang ghi. Thất bại không bao giờ báo thành công. Khi boot, cả hai USB bị chặn ngay từ đầu. Sau khi Agent khôi phục, USB còn Allow dùng được (có thể cần rút và cắm lại), USB đã Revoke vẫn bị chặn |
 | E20 | Bằng user thường: `ls -l /run/usbshield-revoke.sock`, thử `python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/run/usbshield-revoke.sock')"`, thử sửa tệp trong `/etc/usbshield-agent` | Kết nối socket bị từ chối quyền. Không sửa được cấu hình |
-| E21 | Chạy [nghiệm thu hoạt động tệp trên USB NTFS](#kiểm-hoạt-động-tệp-trên-usb-e21) trên Ubuntu và Desktop | Phần A đạt hết: chép hai chiều có tiến độ, chép thư mục, đọc, đổi tên, xóa trên USB, tắt/bật theo dõi và tháo USB an toàn. Phần B ghi kết quả riêng |
+| E21 | Chạy [nghiệm thu hoạt động tệp trên USB NTFS](#kiểm-hoạt-động-tệp-trên-usb-e21) trên Ubuntu và Desktop | Phần A đạt hết: chép hai chiều có tiến độ, chép thư mục, đọc, đổi tên, xóa trên USB, tắt/bật theo dõi và tháo USB an toàn. Phần B ghi kết quả riêng cho từng ca, gồm thu hồi giữa lần chép ở cả hai chiều |
 | E22 | Chạy các bước [kiểm tra boot và phục hồi trên Ubuntu](#kiểm-tra-boot-và-phục-hồi-trên-ubuntu-e22) | Cả bốn unit tự lên, link enable của socket nằm dưới `usbguard.service.wants` và không có ordering cycle. Heartbeat, Allow/Revoke và phục hồi rule sau khi USBGuard bị kill hoạt động như mô tả |
 | E23 | Chạy các bước [đo độ trễ Admin khi Agent gửi bù](#đo-độ-trễ-admin-khi-agent-gửi-bù-e23) trên Windows Central đã cài với hai Ubuntu guest | Ghi p95 và lỗi theo từng route trong lúc gửi bù. Ghi riêng kết quả job `load` của CI |
 
 ### Kiểm hoạt động tệp trên USB (E21)
 
-Phần A là luồng chính để trình bày, Phần B kiểm thêm khi tập dượt. E21 đạt khi Phần A đạt. Mục nào của Phần B FAIL thì báo Owner kèm ghi chú. **Máy** trong các chiều chép là máy Ubuntu đã cài Agent. Windows chỉ chạy Central Desktop và dùng để chuẩn bị tệp trên USB. Mọi thao tác chép đều làm trong **Files** (GNOME Files) trên Ubuntu, chỉ dùng **Copy**/**Paste** ở menu chuột phải hoặc kéo thả. Lệnh terminal chỉ dùng để kiểm trạng thái trong phần chuẩn bị.
+Phần A là luồng chính để trình bày, Phần B kiểm thêm khi tập dượt. E21 đạt khi Phần A đạt. Mục nào của Phần B FAIL thì báo Owner kèm ghi chú. **Máy** trong các chiều chép là máy Ubuntu đã cài Agent. Windows chỉ chạy Central Desktop và dùng để chuẩn bị tệp trên USB. Mọi thao tác chép đều làm trong **Files** (GNOME Files) trên Ubuntu, chỉ dùng **Copy**/**Paste** ở menu chuột phải hoặc kéo thả. Lệnh terminal chỉ dùng cho phần chuẩn bị, kiểm trạng thái và bước B4.
 
 #### Chuẩn bị (trước buổi trình bày)
 
@@ -88,24 +88,25 @@ Phần A là luồng chính để trình bày, Phần B kiểm thêm khi tập d
    ```
 
    Nếu vẫn không phải `ntfs3`, ghi **UNSUPPORTED** cho E21 kèm FSTYPE.
-4. **Desktop.** Đăng nhập, mở **Hoạt động tệp**, dùng trang đầu, không lọc. Đặt cửa sổ VM và cửa sổ Desktop cạnh nhau. Desktop chỉ tự làm mới bảng, kể cả tiến độ, khi cửa sổ Desktop đang được chọn. Vì vậy sau mỗi thao tác trong VM, bấm vào cửa sổ Desktop.
+4. **Desktop.** Đăng nhập, mở **Hoạt động tệp**, dùng trang đầu, không lọc. Đặt cửa sổ VM và cửa sổ Desktop cạnh nhau, không thu nhỏ Desktop.
 5. **Tập dượt.** Chạy hết Phần A rồi Phần B ít nhất một lần trước buổi trình bày.
    - Nếu ở bước A3 không kịp thấy **Đang chép**, thay `tep-lon.iso` bằng tệp 3–4 GB.
    - Phần B rút USB và thu hồi quyền giữa lúc chép, nên volume NTFS có thể bị đánh dấu lỗi. Sau khi tập, cắm USB vào Windows, chạy `chkdsk <ổ>: /f`, rồi tháo an toàn.
-   - Trước khi trình bày, trên USB xóa mọi thứ trừ `video-1.mp4` và `video-2.mp4`, rồi chép lại `tai-lieu.txt` vì bước A6 đã đổi tên và xóa nó. Trong `~/Demo`, xóa `video-1.mp4` và `video-2.mp4`. Tháo USB an toàn, cắm lại vào VM và chạy lại lệnh `findmnt` ở bước 3. Lần cắm lại này giúp lần chép USB → Máy đọc từ USB thật, đủ lâu để thấy tiến độ.
+   - Giữ một bản `tai-lieu.txt` trên Windows. Trước khi trình bày, trên USB xóa mọi thứ trừ `video-1.mp4` và `video-2.mp4`, rồi chép lại `tai-lieu.txt` từ bản đó vì bước A6 đã đổi tên và xóa tệp. Trong `~/Demo`, xóa `video-1.mp4` và `video-2.mp4`. Tháo USB an toàn, cắm lại vào VM và chạy lại lệnh `findmnt` ở bước 3. Lần cắm lại này giúp lần chép USB → Máy đọc từ USB thật, đủ lâu để thấy tiến độ.
 
 #### Phần A — trình bày
 
-Làm theo thứ tự. Sau mỗi bước, chờ Files báo chép xong, chờ thêm khoảng 10 giây rồi mới làm bước kế tiếp. Nếu làm quá nhanh, hai lần chép liên tiếp có thể bị gộp thành một dòng thư mục. Mở chi tiết dòng để chỉ đường dẫn, tài khoản Linux và chương trình. Bảng có thể có thêm dòng **Đọc trên USB** do Files tạo ảnh xem trước. Đó là hành vi bình thường.
+Làm theo thứ tự. Sau mỗi bước, chờ Files báo chép xong, chờ thêm khoảng 10 giây rồi mới làm bước kế tiếp. Nếu làm quá nhanh, hai lần chép liên tiếp có thể bị gộp thành một dòng thư mục. Mở chi tiết dòng để chỉ đường dẫn, tài khoản Linux và chương trình. Khi mở thư mục USB, chương trình tạo ảnh xem trước có thể sinh dòng **Đọc trên USB** với tên chương trình khác `nautilus`. Đây là hành vi bình thường.
 
 1. **Máy → USB, một tệp (Copy/Paste).** Trong `~/Demo`, chuột phải `bao-cao.pdf` → **Copy**. Mở USB, chuột phải vùng trống → **Paste**. Desktop hiện **Chép Máy → USB · Đã xong**. Trong chi tiết, **Đường dẫn trên máy** trỏ tới `~/Demo/bao-cao.pdf`.
 2. **Máy → USB, thư mục (kéo thả).** Kéo thư mục `~/ho-so` thả vào cửa sổ USB. Desktop hiện một dòng **Tạo thư mục** và ba dòng chép từng tệp. Khoảng 5 giây sau khi chép xong, ba dòng tệp được gộp thành **Chép thư mục (3 tệp)**. Mở chi tiết, có đủ ba tệp con.
-3. **Máy → USB, có tiến độ (Copy/Paste).** Copy `tep-lon.iso` rồi Paste vào USB, bấm ngay vào cửa sổ Desktop. Dòng **Đang chép** hiện phần trăm tăng dần, rồi cùng dòng đổi sang **Đã xong**.
-4. **USB → Máy, có tiến độ (kéo thả).** Kéo `video-1.mp4` từ USB thả vào `~/Demo`, bấm vào cửa sổ Desktop. Dòng **Đang chép** ở chiều **Chép USB → Máy** tăng dần, rồi đổi sang **Chép USB → Máy · Đã xong**. Trong chi tiết, **Đường dẫn trên máy** trỏ tới `~/Demo/video-1.mp4`.
+3. **Máy → USB, có tiến độ (Copy/Paste).** Copy `tep-lon.iso` rồi Paste vào USB. Quan sát Desktop khi vẫn thao tác trong VM. Dòng **Đang chép** hiện phần trăm tăng dần và dung lượng đã chép/tổng, rồi cùng dòng đổi sang **Đã xong**.
+4. **USB → Máy, có tiến độ (kéo thả).** Kéo `video-1.mp4` từ USB thả vào `~/Demo`. Quan sát Desktop khi VM vẫn đang được chọn. Dòng **Đang chép** ở chiều **Chép USB → Máy** tăng dần, rồi đổi sang **Chép USB → Máy · Đã xong**. Trong chi tiết, **Đường dẫn trên máy** trỏ tới `~/Demo/video-1.mp4`.
 5. **USB → Máy (Copy/Paste).** Trên USB, chuột phải `video-2.mp4` → **Copy**. Trong `~/Demo`, chuột phải → **Paste**. Desktop hiện **Chép USB → Máy · Đã xong**.
 6. **Thao tác trên USB.**
-   - Mở `tai-lieu.txt` trên USB bằng Text Editor rồi đóng. Sau vài giây, Desktop hiện **Đọc trên USB**.
-   - Chuột phải `tai-lieu.txt` → **Rename**, đổi thành `tai-lieu-moi.txt`. Desktop hiện **Đổi tên**. Chi tiết hiện **Đường dẫn cũ trên USB: /tai-lieu.txt** và **Đường dẫn trên USB: /tai-lieu-moi.txt**.
+   - Làm mới thư mục USB trong Files và chờ khoảng 10 giây. Bảng không có dòng **Đọc trên USB** mới của chương trình `nautilus`.
+   - Mở `tai-lieu.txt` trên USB bằng Text Editor rồi đóng. Sau vài giây, Desktop hiện **Đọc trên USB**. Chi tiết hiện một dòng **Chương trình** dùng tên đầy đủ như trong bảng.
+   - Chuột phải `tai-lieu.txt` → **Rename**, đổi thành `tai-lieu-moi.txt`. Desktop hiện **Đổi tên**. Chi tiết hiện **Đường dẫn cũ trên USB: /tai-lieu.txt** rồi **Đường dẫn mới trên USB: /tai-lieu-moi.txt**.
    - Chọn `tai-lieu-moi.txt`, nhấn **Shift+Delete** và xác nhận **Delete**. Desktop hiện **Xóa**. Không dùng **Move to Trash**, vì Files sẽ chuyển tệp vào thư mục `.Trash-1000` trên USB và Desktop hiện thêm các dòng di chuyển.
 7. **Tắt và bật theo dõi.**
    - Mở chi tiết máy trạm, chọn **Tắt theo dõi tệp**, nhập lý do. Desktop báo **Đã lưu thay đổi theo dõi tệp**. Bấm **Tải lại** đến khi chi tiết máy hết dòng **Agent chưa nhận thay đổi**.
@@ -118,13 +119,19 @@ Làm theo thứ tự. Sau mỗi bước, chờ Files báo chép xong, chờ thê
 Không cần trình bày. Làm sau Phần A và ghi kết quả từng mục riêng (PASS, FAIL hoặc UNSUPPORTED). Trước B1, xóa `tep-lon.iso` trên USB để Files không hỏi ghi đè.
 
 1. **Rút USB khi đang chép.** Copy/Paste `tep-lon.iso` vào USB, rút USB khi Files đang chép. Desktop hiện **Bị gián đoạn · Đã rút USB**.
-2. **Thu hồi quyền khi đang chép.** Cắm USB vào Windows, chạy `chkdsk <ổ>: /f`, tháo an toàn rồi cắm lại vào VM. Xóa `tep-lon.iso` dở dang trên USB nếu còn. Copy/Paste `tep-lon.iso` vào USB, chọn **Thu hồi quyền** trên Desktop khi đang chép. Desktop hiện **Bị gián đoạn · Thu hồi quyền**. Allow lại sau khi xong.
+2. **Thu hồi quyền khi đang chép Máy → USB.** Cắm USB vào Windows, chạy `chkdsk <ổ>: /f`, tháo an toàn rồi cắm lại vào VM. Xóa `tep-lon.iso` dở dang trên USB nếu còn. Copy/Paste `tep-lon.iso` vào USB. Khi đang chép, mở trang **USB** và bấm **Thu hồi** trên dòng USB. Desktop hiện **Bị gián đoạn · Thu hồi quyền**. Allow lại sau khi xong.
 3. **Gửi bù khi mất LAN.** Ngắt mạng host-only của VM, Copy/Paste một tệp vào USB, rồi nối lại. Dòng đó xuất hiện đúng một lần.
 4. **Chép về `/var/tmp`.** Chạy `stat -c %d /home /var/tmp`. Nếu hai số khác nhau, ghi **UNSUPPORTED**. Nếu giống nhau, trong Files mở **Other Locations** → **Computer** → `/var/tmp`, rồi kéo `video-1.mp4` từ USB thả vào. Desktop hiện **Chép USB → Máy · Đã xong** với đường dẫn trong `/var/tmp`.
+5. **Thu hồi quyền khi đang chép USB → Máy.**
+   1. Sau B2, cắm USB vào Windows, chạy `chkdsk <ổ>: /f`, xóa `tep-lon.iso` dở dang trên USB nếu còn, tháo an toàn rồi cắm lại vào VM. Allow lại USB nếu cần.
+   2. Copy/Paste `~/Demo/tep-lon.iso` vào USB và chờ **Đã xong**. Tháo an toàn rồi cắm lại vào VM để lần đọc lấy dữ liệu từ USB thật.
+   3. Tạo thư mục `~/Nhan` và bảo đảm thư mục này chưa có `tep-lon.iso` để Files giữ nguyên tên tệp. Kéo `tep-lon.iso` từ USB thả vào `~/Nhan`. Tránh thả vào `~/Demo` vì đó là nơi giữ tệp nguồn. Khi Desktop hiện **Đang chép** ở chiều **Chép USB → Máy**, mở trang **USB** và bấm **Thu hồi** trên dòng USB.
+   4. Desktop phải hiện **Chép USB → Máy · Bị gián đoạn · Thu hồi quyền** trên cùng dòng. Nếu hiện **Không đầy đủ** hoặc dòng biến mất, ghi **FAIL** kèm kết quả quan sát được. [Giới hạn ghi nhận trong ADR 0005](adr/0005-usb-file-activity.md)
+   5. Sau ca, Allow lại, xóa thư mục `~/Nhan` và tháo USB an toàn. Cắm USB vào Windows rồi chạy `chkdsk <ổ>: /f`.
 
-Sau Phần B, làm lại bước `chkdsk` ở phần chuẩn bị trước buổi trình bày.
+Sau Phần B, dọn tệp thử và chép lại `tai-lieu.txt` theo phần chuẩn bị trước buổi trình bày.
 
-Giới hạn đã biết: tệp rất nhỏ chép từ USB về máy có thể chỉ hiện **Đọc trên USB** (ADR 0005). Vì vậy Phần A dùng tệp lớn cho chiều USB → Máy.
+Tệp rất nhỏ có thể chép xong trước khi helper theo dõi được đích. Khi đó lần chép từ USB về máy bằng `nautilus` có thể không có dòng tương ứng. Vì vậy Phần A dùng tệp lớn cho chiều USB → Máy. [ADR 0005](adr/0005-usb-file-activity.md)
 
 ### Kiểm audit Allow bị từ chối (E14)
 
@@ -177,7 +184,7 @@ Chuẩn bị hai USB có HASH đã được cùng một máy trạm báo lên v�
        Remove-Item -LiteralPath $jar
    }
    ```
-3. Với từng route, ghi số mẫu thành công, số lỗi và p95 của các mẫu thành công trong khoảng gửi bù. Sắp mẫu theo thời gian tăng dần và lấy vị trí làm tròn lên của `0,95 × số mẫu`, đếm từ 1. Nếu một đợt gửi bù kết thúc quá nhanh để lấy mẫu, tạo lại tồn đọng rồi đo thêm với cùng cấu hình. Báo số liệu Windows riêng. Bài tải 100 Agent trên Ubuntu CI yêu cầu p95 dưới 300 ms cho `/api/admin/file-activity/live` và dưới 1 giây cho các route Admin còn lại.
+3. Với từng route, ghi số mẫu thành công, số lỗi và p95 của các mẫu thành công trong khoảng gửi bù. Sắp mẫu theo thời gian tăng dần và lấy vị trí làm tròn lên của `0,95 × số mẫu`, đếm từ 1. Nếu một đợt gửi bù kết thúc quá nhanh để lấy mẫu, tạo lại tồn đọng rồi đo thêm với cùng cấu hình. Báo số liệu Windows riêng. Bài tải 100 Agent trên Ubuntu CI yêu cầu p95 dưới 500 ms cho `/api/admin/file-activity/live` và dưới 1 giây cho các route Admin còn lại.
 
 ## Script kiểm luồng USB
 

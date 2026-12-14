@@ -115,11 +115,14 @@ class FileActivityLive {
             byte[] payload = JSON.writeValueAsBytes(body);
             if (payload.length > MAX_BYTES || endpoints.getCurrentRegistration() != registration
                     || !enabled(registration) || Thread.currentThread().isInterrupted()) return;
-            lastGeneration = revision;
-            refreshAt = now.plus(REFRESH);
-            boolean delivered = server.sendFileActivityLive(registration.getEndpointId(), registration.getAgentToken(), payload);
-            backoffUntil = delivered ? Instant.MIN : clock.instant().plusMillis(backoff.nextDelayMs(false));
-            if (delivered) backoff.nextDelayMs(true);
+            if (server.sendFileActivityLive(registration.getEndpointId(), registration.getAgentToken(), payload)) {
+                lastGeneration = revision;
+                refreshAt = now.plus(REFRESH);
+                backoffUntil = Instant.MIN;
+                backoff.nextDelayMs(true);
+            } else {
+                backoffUntil = clock.instant().plusMillis(backoff.nextDelayMs(false));
+            }
         } catch (IOException | RuntimeException unavailable) {
             // The next tick reads the current atomic snapshot. There is no replay queue.
         }

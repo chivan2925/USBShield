@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 736" width="920" height="736" font-family="Segoe UI, Arial, sans-serif" role="img" aria-labelledby="policy-sync-title policy-sync-desc" id="policy-sync-root">
   <title id="policy-sync-title">Allow, Revoke và đồng bộ policy</title>
-  <desc id="policy-sync-desc">Luồng Central và Agent từ thay đổi policy đến ACK quy tắc và kết quả xác minh Allow hoặc Revoke trên thiết bị đang cắm.</desc>
+  <desc id="policy-sync-desc">Luồng hiện hành của Central và Agent từ thay đổi policy đến ACK quy tắc và kết quả xác minh Allow hoặc Revoke trên thiết bị đang cắm.</desc>
   <defs>
     <marker id="policy-sync-arrow" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M 0 1 L 8 5 L 0 9 Z" fill="#526b75" />

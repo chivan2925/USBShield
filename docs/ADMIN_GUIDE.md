@@ -17,15 +17,17 @@ Trên **Máy trạm**, **USB**, **Danh sách cho phép**, và **Sự kiện USB*
 
 Mở **Hoạt động tệp** để xem các thao tác đã ghi nhận trên USB NTFS dùng `ntfs3`. **Tìm** áp dụng ID máy trạm, HASH USB, hướng, trạng thái, từ khóa và khoảng ngày theo giờ Windows. Nhập `UNKNOWN` vào ô HASH USB để tìm bản ghi chưa xác định USB. Chọn **Xem chi tiết** để đọc đường dẫn, mức bằng chứng, nguyên nhân, chương trình và các tệp con của dòng thư mục. Trang **Sự kiện USB** vẫn là nơi xem lần cắm, rút và ACK Allow/Revoke.
 
-Khi chép từ USB, đích có thể nằm trong home hoặc trong `/tmp` và `/var/tmp` cùng filesystem với `/home`. Helper có thể ghép bản ghi sau khi tiến trình đã thoát nếu còn nhận diện đã xác minh. Tệp rất nhỏ hoặc lần chép dài có ứng viên bị dọn trước khi ghép vẫn có thể chỉ hiện **Đọc trên USB**.
+Khi chép từ USB, đích có thể nằm trong home hoặc trong `/tmp` và `/var/tmp` cùng filesystem với `/home`. Helper có thể ghép bản ghi sau khi tiến trình đã thoát nếu còn nhận diện đã xác minh. Tệp rất nhỏ hoặc lần chép dài có ứng viên bị dọn trước khi ghép có thể chỉ hiện **Đọc trên USB** nếu lượt đọc qua bộ lọc. Với Files (`nautilus`), lượt đọc độc lập bị bỏ nên lần chép không ghép được đích có thể không có dòng tương ứng.
 
-- **Đang chép** là lần chép còn mở. Thanh tiến độ hiện số byte và phần trăm khi biết tổng dung lượng. Ở trang đầu không lọc, dòng tạm xuất hiện trước khi Central lưu lịch sử. Khi có bản ghi cuối, dòng cùng khóa đổi sang kết quả tương ứng. **Không đầy đủ** cho biết lượt chép kết thúc với dữ liệu không đầy đủ. **Không rõ** cho biết hệ thống chưa xác định được kết quả.
-- **Bị gián đoạn** có thể kèm **Thu hồi quyền** hoặc **Đã rút USB** nếu Agent liên kết được nguyên nhân. **Mất bản ghi** và cảnh báo không hỗ trợ cho biết giới hạn quan sát.
+- **Đang chép** là lần chép còn mở. Thanh tiến độ hiện dung lượng (B/KB/MB/GB/TB) và phần trăm khi biết tổng dung lượng. Ở trang đầu không lọc, dòng tạm xuất hiện trước khi Central lưu lịch sử. Khi có bản ghi cuối, dòng cùng khóa đổi sang kết quả tương ứng. **Không đầy đủ** cho biết lượt chép kết thúc với dữ liệu không đầy đủ. **Không rõ** cho biết hệ thống chưa xác định được kết quả.
+- **Bị gián đoạn** áp dụng cho cả hai chiều và có thể kèm **Thu hồi quyền** hoặc **Đã rút USB** nếu Agent liên kết được nguyên nhân. Chiều USB → Máy chỉ có tiến độ khi đích giữ cùng tên và nằm ngoài thư mục ẩn. Nếu Files đổi tên vì trùng, không có dòng tiến độ hay bản ghi gián đoạn. Lần chép bị cắt ngang có thể hiện **Không đầy đủ** hoặc không có dòng. [ADR 0005](adr/0005-usb-file-activity.md)
+- **Mất bản ghi** và cảnh báo không hỗ trợ cho biết giới hạn quan sát.
 - **Đã xong** nghĩa là chương trình đã ghi xong. Dùng **Tháo USB an toàn** để chắc dữ liệu đã lưu.
+- Khi xóa thư mục trên USB, bảng hiện một dòng **Xóa** cho thư mục và từng tệp hoặc thư mục con bị xóa.
 
 Vào **Máy trạm**, mở chi tiết một máy rồi chọn **Bật theo dõi tệp** hoặc **Tắt theo dõi tệp**. Nhập lý do và xác nhận. Khi Central báo xung đột revision, chọn **Tải lại** rồi kiểm tra trạng thái trước khi thử lại. Dòng **Agent chưa nhận thay đổi** cho biết trạng thái Agent báo đang lệch với cờ đã đặt. **Agent không ghi được cờ cho helper** cho biết lỗi ghi cờ. Xem lý do và revision đã ghi tại **Nhật ký quản trị**.
 
-Trang tự cập nhật khoảng hai giây một lần khi cửa sổ được chọn. Dòng tạm có thể hiện **Đang chờ bản ghi kết thúc** trong khoảng chờ tối đa 10 giây từ lúc nhận tiến độ lần cuối. Khi mất kết nối, **Cập nhật lúc HH:mm:ss** cho biết thời điểm dữ liệu trên màn hình được nhận lần cuối.
+Trang tự cập nhật khoảng hai giây một lần khi cửa sổ đang hiện và không bị thu nhỏ. Dòng tạm có thể hiện **Đang chờ bản ghi kết thúc** trong khoảng chờ tối đa 10 giây từ lúc nhận tiến độ lần cuối. Khi mất kết nối, **Cập nhật lúc HH:mm:ss** cho biết thời điểm dữ liệu trên màn hình được nhận lần cuối.
 
 ## Cho phép và thu hồi quyền USB
 

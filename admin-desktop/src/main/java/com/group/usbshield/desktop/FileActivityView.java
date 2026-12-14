@@ -8,8 +8,8 @@ import javafx.scene.control.TableView;
 import javafx.scene.control.skin.VirtualFlow;
 import javafx.scene.layout.VBox;
 
-import java.math.BigInteger;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.text.NumberFormat;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
@@ -34,12 +34,15 @@ final class FileActivityView {
             "Dung lượng", "Người dùng", "Chương trình", "Trạng thái");
     private static final String USB_PATH_LABEL = "Đường dẫn trên USB";
     private static final String PREVIOUS_USB_PATH_LABEL = "Đường dẫn cũ trên USB";
+    private static final String NEW_USB_PATH_LABEL = "Đường dẫn mới trên USB";
     private static final String HOST_PATH_LABEL = "Đường dẫn trên máy";
+    private static final BigDecimal BYTES_PER_UNIT = BigDecimal.valueOf(1024);
+    private static final List<String> SIZE_UNITS = List.of("B", "KB", "MB", "GB", "TB");
     private static final Map<String, String> LOSSY_LABELS = Map.ofEntries(
             Map.entry("fileName", "Tệp"), Map.entry("usbPath", USB_PATH_LABEL),
             Map.entry("previousUsbPath", PREVIOUS_USB_PATH_LABEL), Map.entry("homePath", HOST_PATH_LABEL),
             Map.entry("program", "Chương trình"), Map.entry("linuxUsername", "Người dùng"),
-            Map.entry("exe", "Tệp thực thi"), Map.entry("device.port", "Cổng USB"),
+            Map.entry("exe", "Chương trình"), Map.entry("device.port", "Cổng USB"),
             Map.entry("device.vidPid", "VID:PID"), Map.entry("device.serial", "Serial USB"),
             Map.entry("groupId", "Nhóm"));
 
@@ -251,15 +254,9 @@ final class FileActivityView {
 
     private static String progressLabel(LiveFileActivity live) {
         double progress = progress(live);
-        if (progress < 0) return "Đang chép · " + liveSize(live.bytesDone());
-        return "Đang chép " + (int) (100 * progress) + "% · " + liveSize(live.bytesDone()) + "/" + liveSize(live.bytesTotal());
-    }
-
-    private static String liveSize(BigInteger bytes) {
-        if (bytes == null || bytes.compareTo(BigInteger.valueOf(1_000_000)) < 0) return size(bytes);
-        var format = NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN"));
-        format.setMaximumFractionDigits(1);
-        return format.format(new BigDecimal(bytes, 6)) + " MB";
+        String done = size(live.bytesDone());
+        if (progress < 0) return "Đang chép · " + done;
+        return "Đang chép " + (int) (100 * progress) + "% · " + done + "/" + size(live.bytesTotal());
     }
 
     static List<String> cells(FileActivity row) {
@@ -320,16 +317,16 @@ final class FileActivityView {
     }
 
     static String detail(FileActivity row) {
+        String usbPathLabel = hasText(row.previousUsbPath()) ? NEW_USB_PATH_LABEL : USB_PATH_LABEL;
         var details = new StringBuilder(lines("Thời điểm", time(row.occurredAt()), "Thao tác", operation(row),
                 "USB", usb(row), "Trạng thái", state(row.state(), row.agentCause())))
                 .append(field("Máy trạm", workstation(row)))
                 .append(field("Tệp", row.fileName()))
-                .append(usbPathField(USB_PATH_LABEL, row.usbPath()))
                 .append(usbPathField(PREVIOUS_USB_PATH_LABEL, row.previousUsbPath()))
+                .append(usbPathField(usbPathLabel, row.usbPath()))
                 .append(hasText(row.homePath()) ? field(HOST_PATH_LABEL, row.homePath()) : "")
                 .append(field("Người dùng", row.linuxUsername()))
-                .append(field("Chương trình", row.program()))
-                .append(field("Tệp thực thi", row.exe()));
+                .append(field("Chương trình", programName(row)));
         if (row.sizeBytes() != null) details.append(lines("Dung lượng", size(row.sizeBytes())));
         if (hasText(row.evidence())) details.append(lines("Mức bằng chứng", evidence(row.evidence())));
         if (hasText(row.cause())) details.append(lines("Nguyên nhân", cause(row.cause())));
@@ -382,7 +379,16 @@ final class FileActivityView {
     }
 
     private static String size(BigInteger bytes) {
-        return bytes == null ? "—" : NumberFormat.getIntegerInstance(Locale.forLanguageTag("vi-VN")).format(bytes) + " B";
+        if (bytes == null) return "—";
+        var value = new BigDecimal(bytes);
+        int unit = 0;
+        while (unit < SIZE_UNITS.size() - 1 && value.compareTo(BYTES_PER_UNIT) >= 0) {
+            value = value.divide(BYTES_PER_UNIT);
+            unit++;
+        }
+        var format = NumberFormat.getNumberInstance(Locale.forLanguageTag("vi-VN"));
+        format.setMaximumFractionDigits(1);
+        return format.format(value) + " " + SIZE_UNITS.get(unit);
     }
 
     private static String name(String value) { return text(displayName(value)); }

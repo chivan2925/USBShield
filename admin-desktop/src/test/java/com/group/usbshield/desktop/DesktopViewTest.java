@@ -33,6 +33,7 @@ import java.time.ZoneId;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
@@ -166,6 +167,43 @@ class DesktopViewTest {
         }
     }
 
+    @Test void pollsFileActivityWhenUnfocusedAndPausesWhenMinimized() throws Exception {
+        try (var fixture = new LocalHttpsFixture(directory, "ip:127.0.0.1");
+             var controller = new DesktopController(new CentralClient(fixture.origin(), CentralTls.trust(fixture.ca)))) {
+            var requests = new LinkedBlockingQueue<String>();
+            var historyRequests = new CopyOnWriteArrayList<String>();
+            fixture.server.createContext("/", exchange -> CentralClientTest.admin(exchange, historyRequests));
+            fixture.server.createContext("/api/admin/file-activity/live", exchange -> {
+                requests.add("live");
+                LocalHttpsFixture.respond(exchange, 200, "[]");
+            });
+            fixture.server.start();
+            var view = signIn(controller, 970, 650);
+            var stage = fx(Stage::new);
+            var foreground = fx(Stage::new);
+            try {
+                fx(() -> {
+                    stage.setScene(view.getScene());
+                    stage.show();
+                    foreground.setScene(new Scene(new Label("Cửa sổ khác"), 160, 100));
+                    foreground.show();
+                    foreground.requestFocus();
+                    return null;
+                });
+                await(() -> stage.isShowing() && !stage.isFocused());
+                fx(() -> { button(view, "Hoạt động tệp").fire(); return null; });
+                assertEquals("live", requests.poll(8, TimeUnit.SECONDS), "visible unfocused window should poll");
+
+                fx(() -> { stage.setIconified(true); return null; });
+                await(stage::isIconified);
+                assertTrue(fx(stage::isShowing), "minimized stage is still showing in JavaFX");
+                assertNull(requests.poll(2_500, TimeUnit.MILLISECONDS), "minimized window should pause polling");
+            } finally {
+                fx(() -> { foreground.close(); stage.close(); return null; });
+            }
+        }
+    }
+
     @Test void opensFileActivityInTheExistingTableAndShowsSafeFileDetails() throws Exception {
         var backend = new DemoBackend();
         try (var controller = new DesktopController(backend)) {
@@ -207,16 +245,67 @@ class DesktopViewTest {
                 .put("usbPath", "abc-moi.txt").put("previousUsbPath", "abc.txt")
                 .put("exe", "/usr/bin/gnome-text-editor").put("program", "gnome-text-edit");
         var rename = json.treeToValue(record, CentralData.FileActivity.class);
-        var move = json.treeToValue(record.put("operation", "MOVE"), CentralData.FileActivity.class);
+        var move = json.treeToValue(record.put("operation", "MOVE").put("usbPath", "chivan 2/abc.txt"),
+                CentralData.FileActivity.class);
         String details = FileActivityView.detail(rename);
         var cells = FileActivityView.cells(rename);
         assertAll(
                 () -> assertEquals("Đổi tên", cells.get(3)),
                 () -> assertEquals("Di chuyển", FileActivityView.cells(move).get(3)),
-                () -> assertTrue(details.contains("Đường dẫn cũ trên USB: /abc.txt\n")),
-                () -> assertTrue(details.contains("Đường dẫn trên USB: /abc-moi.txt\n")),
+                () -> assertTrue(details.contains("Đường dẫn cũ trên USB: /abc.txt\nĐường dẫn mới trên USB: /abc-moi.txt\n")),
+                () -> assertTrue(FileActivityView.detail(move).contains(
+                        "Đường dẫn cũ trên USB: /abc.txt\nĐường dẫn mới trên USB: /chivan 2/abc.txt\n")),
                 () -> assertFalse(details.contains("Đường dẫn trên máy") || details.contains("Đường dẫn home")),
                 () -> assertEquals("gnome-text-editor", cells.get(7)));
+    }
+
+    @Test void describesReadWithOneProgramNameAndItsUsbPath() throws Exception {
+        var json = new ObjectMapper();
+        var record = json.createObjectNode().put("id", 1).put("operation", "READ").put("direction", "READ")
+                .put("usbPath", "abc.txt").put("exe", "/usr/bin/gnome-text-editor").put("program", "gnome-text-edit");
+        record.putArray("lossyFields").add("exe");
+        var details = FileActivityView.detail(json.treeToValue(record, CentralData.FileActivity.class));
+        assertAll(
+                () -> assertTrue(details.contains("Đường dẫn trên USB: /abc.txt\n")),
+                () -> assertFalse(details.contains("Tệp thực thi")),
+                () -> assertTrue(details.contains("Chương trình: gnome-text-editor\n")),
+                () -> assertTrue(details.contains("Tên chứa byte không hợp lệ (Chương trình)")));
+    }
+
+    @Test void formatsFileActivitySizesInBinaryUnits() throws Exception {
+        var json = new ObjectMapper();
+        var record = json.createObjectNode().put("id", 1).put("operation", "READ").put("direction", "READ");
+        var small = json.treeToValue(record.put("sizeBytes", 4), CentralData.FileActivity.class);
+        var kilobyte = json.treeToValue(record.put("sizeBytes", 1024), CentralData.FileActivity.class);
+        var gigabyte = json.treeToValue(record.put("sizeBytes", 1_073_741_824), CentralData.FileActivity.class);
+        var megabytes = json.treeToValue(record.put("sizeBytes", 506_658_816), CentralData.FileActivity.class);
+        var unknown = json.treeToValue(record.putNull("sizeBytes"), CentralData.FileActivity.class);
+        assertAll(
+                () -> assertEquals("4 B", FileActivityView.cells(small).get(5)),
+                () -> assertEquals("1 KB", FileActivityView.cells(kilobyte).get(5)),
+                () -> assertEquals("1 GB", FileActivityView.cells(gigabyte).get(5)),
+                () -> assertEquals("483,2 MB", FileActivityView.cells(megabytes).get(5)),
+                () -> assertEquals("—", FileActivityView.cells(unknown).get(5)),
+                () -> assertTrue(FileActivityView.detail(megabytes).contains("Dung lượng: 483,2 MB\n")));
+    }
+
+    @Test void formatsLiveCopySizesWithAndWithoutTotal() throws Exception {
+        var json = new ObjectMapper();
+        var record = json.createObjectNode().put("endpointId", "EP-TEST").put("direction", "USB_TO_HOST")
+                .put("bytesDone", 506_658_816).put("bytesTotal", 1_073_741_824).put("transferId", "with-total");
+        var withTotal = json.treeToValue(record, CentralData.LiveFileActivity.class);
+        var withoutTotal = json.treeToValue(record.putNull("bytesTotal").put("transferId", "without-total"),
+                CentralData.LiveFileActivity.class);
+        var cells = fx(() -> {
+            var table = new TableView<DesktopTable.Row>();
+            FileActivityView.update(table, java.util.List.of(
+                    new FileActivityView.Entry(null, withTotal), new FileActivityView.Entry(null, withoutTotal)));
+            return table.getItems().stream().map(DesktopTable.Row::cells).toList();
+        });
+        assertAll(
+                () -> assertEquals("483,2 MB", cells.get(0).get(5)),
+                () -> assertEquals("Đang chép 47% · 483,2 MB/1 GB", cells.get(0).getLast()),
+                () -> assertEquals("Đang chép · 483,2 MB", cells.get(1).getLast()));
     }
 
     @Test void describesFileMonitorAuditWithOnlyRecordedTargetsAndRevision() {

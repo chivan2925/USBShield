@@ -1,5 +1,7 @@
 package com.group.usbshield.server.fileactivity;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import java.math.BigInteger;
@@ -16,9 +18,11 @@ import java.util.concurrent.ConcurrentHashMap;
 
 @Component
 class FileActivityLiveStore {
+    private static final Logger log = LoggerFactory.getLogger(FileActivityLiveStore.class);
     static final int MAX_ITEMS = 64;
-    private static final int MAX_ENDPOINTS = 100;
+    private static final int MAX_ENDPOINTS = 200;
     private static final Duration TTL = Duration.ofSeconds(30);
+    private static final Duration DROP_WARNING_INTERVAL = Duration.ofSeconds(60);
 
     record Item(UUID transferId, String direction, String fileName, String usbPath, String homePath,
                 BigInteger bytesDone, BigInteger bytesTotal, Instant startedAt, Instant updatedAt,
@@ -34,6 +38,8 @@ class FileActivityLiveStore {
 
     private final Clock clock;
     private final Map<Endpoint, Snapshot> snapshots = new ConcurrentHashMap<>();
+    private long droppedSnapshots;
+    private Instant nextDropWarning = Instant.MIN;
 
     FileActivityLiveStore(Clock clock) {
         this.clock = clock;
@@ -42,7 +48,10 @@ class FileActivityLiveStore {
     synchronized void replace(long workspace, String endpoint, long generation, List<Item> items) {
         var key = new Endpoint(workspace, endpoint);
         var now = clock.instant();
-        if (!hasRoom(key, now)) return;
+        if (!hasRoom(key, now)) {
+            snapshotDropped(now);
+            return;
+        }
         var previous = snapshots.get(key);
         if (previous != null && !previous.expired(now) && generation < previous.generation()) return;
         var completed = previous == null ? Map.<UUID, Instant>of() : recentCompletions(previous, now);
@@ -53,6 +62,10 @@ class FileActivityLiveStore {
         if (keys.isEmpty()) return;
         var key = new Endpoint(workspace, endpoint);
         var now = clock.instant();
+        if (!hasRoom(key, now)) {
+            snapshotDropped(now);
+            return;
+        }
         var previous = snapshots.get(key);
         // Keep completion fences even if durable ingestion beat the first snapshot.
         if (previous == null || previous.expired(now)) {
@@ -66,9 +79,7 @@ class FileActivityLiveStore {
             completed.put(transfer, now);
             if (completed.size() > MAX_ITEMS) completed.pollFirstEntry();
         }
-        if (hasRoom(key, now)) {
-            snapshots.put(key, new Snapshot(previous.generation(), previous.received(), remaining, completed));
-        }
+        snapshots.put(key, new Snapshot(previous.generation(), previous.received(), remaining, completed));
     }
 
     List<Active> list(long workspace, String endpoint) {
@@ -85,6 +96,15 @@ class FileActivityLiveStore {
         if (snapshots.containsKey(key) || snapshots.size() < MAX_ENDPOINTS) return true;
         snapshots.entrySet().removeIf(entry -> entry.getValue().expired(now));
         return snapshots.size() < MAX_ENDPOINTS;
+    }
+
+    private void snapshotDropped(Instant now) {
+        droppedSnapshots++;
+        if (now.isBefore(nextDropWarning)) return;
+        log.warn("File activity live snapshot dropped: endpoint limit {} reached ({} since last warning)",
+                MAX_ENDPOINTS, droppedSnapshots);
+        droppedSnapshots = 0;
+        nextDropWarning = now.plus(DROP_WARNING_INTERVAL);
     }
 
     private static LinkedHashMap<UUID, Instant> recentCompletions(Snapshot snapshot, Instant now) {

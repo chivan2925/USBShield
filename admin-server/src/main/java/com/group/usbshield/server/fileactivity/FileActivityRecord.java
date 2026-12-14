@@ -53,7 +53,7 @@ record FileActivityRecord(UUID eventId, UUID key, String type, String operation,
                     require((direction.equals("HOST_TO_USB") || direction.equals("USB_TO_HOST")) &&
                             inferredOrUnknown(evidence) && finalState(state, cause, DIRECTORY_CAUSES));
                 } else if (operation.equals("COPY")) {
-                    require(direction.equals("USB_TO_HOST") && evidence.equals("INFERRED") && completed(state) && cause.isEmpty());
+                    require(direction.equals("USB_TO_HOST") && evidence.equals("INFERRED") && finalState(state, cause, Set.of()));
                 } else {
                     require((USB_OPERATIONS.contains(operation) ? direction.equals("ON_USB") :
                             (operation.equals("READ") || operation.equals("EXEC")) && direction.equals(operation)) &&

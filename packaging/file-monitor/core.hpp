@@ -131,6 +131,7 @@ private:
         LiveItem live;
         Seconds openedAt;
         unsigned misses = 0;
+        bool grew = false;
     };
     struct Group {
         Record record;

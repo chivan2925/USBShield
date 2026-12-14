@@ -129,6 +129,47 @@ class FileActivityAgentIntegrationTest {
     }
 
     @Test
+    void interruptedUsbToHostCopyCompletesLiveAndKeepsRevocationCause() throws Exception {
+        var ep = endpoint(workspace.workspaceId());
+        var incoming = incomingCopyRecord();
+        String transferId = incoming.path("transferId").asText();
+
+        postLive(ep, 1, liveItem(transferId, "USB_TO_HOST", 40)).andExpect(status().isNoContent());
+        mvc.perform(get("/api/admin/file-activity/live").param("endpointId", ep.id).with(workspace.adminRequest()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$[0].transferId").value(transferId));
+
+        incoming.put("state", "INTERRUPTED").put("cause", "UNKNOWN");
+        post(ep, batch(incoming, "UNKNOWN", "REVOKED")).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].result").value("ACCEPTED"));
+
+        mvc.perform(get("/api/admin/file-activity").param("endpointId", ep.id).with(workspace.adminRequest()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.totalElements").value(1))
+                .andExpect(jsonPath("$.content[0].state").value("INTERRUPTED"))
+                .andExpect(jsonPath("$.content[0].cause").value("UNKNOWN"))
+                .andExpect(jsonPath("$.content[0].agentCause").value("REVOKED"))
+                .andExpect(jsonPath("$.content[0].recordKey").value(transferId));
+        mvc.perform(get("/api/admin/file-activity/live").param("endpointId", ep.id).with(workspace.adminRequest()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void rejectsStaleUsbToHostCopy() throws Exception {
+        var ep = endpoint(workspace.workspaceId());
+        var incoming = incomingCopyRecord().put("state", "UNKNOWN").put("cause", "STALE");
+
+        post(ep, batch(incoming, "UNKNOWN", null)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].result").value("INVALID"));
+    }
+
+    private ObjectNode incomingCopyRecord() throws Exception {
+        return helperRecords().stream()
+                .filter(record -> record.path("type").asText().equals("OP")
+                        && record.path("operation").asText().equals("COPY")
+                        && record.path("direction").asText().equals("USB_TO_HOST"))
+                .findFirst().orElseThrow().put("transferId", UUID.randomUUID().toString());
+    }
+
+    @Test
     void acceptsHelperRecordsAndKeepsOnlyFinalFileMetadata() throws Exception {
         var ep = endpoint(workspace.workspaceId());
         var records = helperRecords();

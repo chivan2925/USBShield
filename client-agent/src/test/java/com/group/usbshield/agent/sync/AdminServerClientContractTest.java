@@ -7,11 +7,15 @@ import com.group.usbshield.agent.sync.dto.*;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.client.ExpectedCount;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -385,6 +389,37 @@ class AdminServerClientContractTest {
         Optional<HeartbeatResponse> result = client.sendHeartbeat(request, "invalid-token");
         assertTrue(result.isEmpty());
         mockServer.verify();
+    }
+
+    @Test
+    @ExtendWith(OutputCaptureExtension.class)
+    void warnsOnceForRepeatedSyncStatusesPerRouteAndResetsAfterSuccess(CapturedOutput output) throws Exception {
+        String heartbeat = "http://localhost:8080/api/agent/heartbeat";
+        String rejectedToken = "synthetic-credential-not-for-logs";
+        String responseBody = "synthetic-auth-response-not-for-logs";
+        var request = HeartbeatRequest.builder().endpointId("EP-TEST-001").currentPolicyVersion(1L).build();
+        var success = HeartbeatResponse.builder().status("ONLINE").serverPolicyVersion(3L).build();
+        mockServer.expect(ExpectedCount.twice(), requestTo(heartbeat)).andExpect(method(HttpMethod.POST))
+                .andExpect(header("X-Agent-Token", rejectedToken)).andRespond(withUnauthorizedRequest().body(responseBody));
+        mockServer.expect(requestTo("http://localhost:8080/api/agent/policy")).andExpect(method(HttpMethod.GET))
+                .andRespond(withUnauthorizedRequest());
+        mockServer.expect(requestTo(heartbeat)).andRespond(withSuccess(objectMapper.writeValueAsString(success), MediaType.APPLICATION_JSON));
+        mockServer.expect(requestTo(heartbeat)).andRespond(withUnauthorizedRequest());
+
+        assertTrue(client.sendHeartbeat(request, rejectedToken).isEmpty());
+        assertTrue(client.sendHeartbeat(request, rejectedToken).isEmpty());
+        assertTrue(client.fetchPolicy("EP-TEST-001", rejectedToken).isEmpty());
+        assertTrue(client.sendHeartbeat(request, rejectedToken).isPresent());
+        assertTrue(client.sendHeartbeat(request, rejectedToken).isEmpty());
+        mockServer.verify();
+
+        String prefix = "Central returned HTTP ";
+        var warnings = output.getAll().lines().filter(line -> line.contains("WARN") && line.contains(prefix))
+                .map(line -> line.substring(line.indexOf(prefix))).toList();
+        assertEquals(List.of("Central returned HTTP 401 for heartbeat", "Central returned HTTP 401 for policy",
+                "Central returned HTTP 401 for heartbeat"), warnings);
+        assertFalse(output.getAll().contains(rejectedToken));
+        assertFalse(output.getAll().contains(responseBody));
     }
 
     @Test

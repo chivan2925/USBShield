@@ -24,7 +24,7 @@ For host-to-USB copies, progress uses the existing write transfer. For USB-to-ho
 | --- | --- |
 | `schema`, `eventId`, `transferId`, `type` | Schema 1, a UUID per record, a shared UUID for START/FINISH, and `START`, `FINISH`, `OP`, `GAP` or `UNSUPPORTED`. A `COPY` OP in direction `USB_TO_HOST` may carry its live transfer UUID. Other records have an empty transfer ID. |
 | `operation`, `direction`, `evidence` | Copy, folder summary, read, exec, directory creation, delete or move operation. Direction is `HOST_TO_USB`, `USB_TO_HOST`, `READ`, `EXEC` or `ON_USB`. Evidence is `OBSERVED`, `INFERRED` or `UNKNOWN`. |
-| `state`, `cause` | Transfer status and reason, including `ACTIVE`, `DONE`, `INCOMPLETE`, `INTERRUPTED/UNKNOWN` and `UNKNOWN` with `RESTART`, `DISABLED`, `OVERFLOW` or `STALE`. |
+| `state`, `cause` | Transfer status and reason, including `ACTIVE`, `DONE`, `INCOMPLETE`, `INTERRUPTED/UNKNOWN` and `UNKNOWN` with `RESTART`, `DISABLED`, `OVERFLOW` or `STALE`. A `USB_TO_HOST` `COPY` OP can be `INTERRUPTED/UNKNOWN` if the copy had live progress when the volume disappeared. |
 | `usbPath`, `homePath`, `fileName` | Path relative to the USB mount, absolute path on the host when inferred, and basename. |
 | `previousUsbPath` | Optional old path relative to the USB mount for a paired `RENAME` or `MOVE`. |
 | `sizeBytes`, `sourceSizeBytes` | Byte counts when available. |

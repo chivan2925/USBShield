@@ -6,7 +6,7 @@ USBShield quản lý USB Mass Storage trên Ubuntu từ ứng dụng JavaFX trê
 
 Dùng bộ cài tích hợp đi kèm bản phát hành khi có. Tải asset `USBShield-R1-*.zip` và checksum tương ứng. [GitHub Releases](https://github.com/chivan2925/USBShield/releases)
 
-1. **Windows 11 x64.** Giải nén bộ cài tích hợp `USBShield-R1-*.zip` và chạy `Install-USBShield.cmd` từ terminal Admin. Mở **USBShield** từ Start Menu, chọn **Tạo tài khoản**, xác nhận quyền quản trị Windows rồi đăng nhập.
+1. **Windows 11 x64.** Giải nén bộ cài tích hợp `USBShield-R1-*.zip`, nhấp đúp `Install-USBShield.cmd` rồi đồng ý UAC. Mở **USBShield** từ Start Menu, chọn **Tạo tài khoản**, xác nhận quyền quản trị Windows rồi đăng nhập.
 2. **Ubuntu 24.04 amd64.** Từ thư mục USBShield đã cài trên Windows, chạy script `agent\Deploy-USBShieldAgent.ps1` bằng PowerShell đi kèm để triển khai Agent qua SSH. Script chuyển gói `.deb` và CA, thiết lập `https://usbshield.lab` rồi chờ heartbeat. Với máy đăng ký lần đầu, Admin xác minh Installation ID và cấp vé một lần trong Desktop. [Điều kiện cài và lệnh triển khai](docs/IT_SETUP_GUIDE.md#cài-nhanh-từ-gói-r1)
 
 **Thử giao diện:** Chế độ demo chạy bằng `--demo`, dùng dữ liệu mô phỏng và chạy độc lập với Central và Agent. [Cách chạy và tài khoản demo](docs/ADMIN_GUIDE.md#chế-độ-demo)

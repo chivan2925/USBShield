@@ -68,6 +68,21 @@ class FileActivityEvidenceTest {
     }
 
     @Test
+    void attributesAnInterruptedUsbToHostCopyToConfirmedRevoke() {
+        var revoked = device("KnownHash", "block");
+        var pass = pass();
+        pass.blocked("KnownHash", pass.starting("KnownHash"), new AttachedStorageRevoke.Result(CONFIRMED, 1, 1, null));
+        when(guard.listDevices()).thenReturn(List.of(revoked));
+        pass.passFinished();
+        snapshots.removeFirst().run();
+
+        var incoming = record("OP", UUID.randomUUID().toString(), now, false)
+                .put("operation", "COPY").put("direction", "USB_TO_HOST").put("evidence", "INFERRED");
+        assertThat(evidence.attribute(incoming, List.of()))
+                .isEqualTo(new FileActivityEvidence.Attribution("KnownHash", "REVOKED"));
+    }
+
+    @Test
     void aNewAttachmentOfTheSameHashCannotInheritAnOlderRevoke() {
         var endpoint = EndpointRegistration.builder().endpointId("fixture").agentToken("test-token").build();
         var endpoints = mock(EndpointManager.class);

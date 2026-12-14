@@ -78,7 +78,7 @@ Khởi động lại Agent làm mất bảng transfer ID và nhật ký nguyên 
 
 Central dọn hoạt động tệp theo thời điểm nhận, giữ tối đa 30 ngày và 200.000 dòng mỗi workspace. Receipt hết hạn sau 30 ngày. Luồng trên máy được kiểm riêng với USB thật trong E21.
 
-Tiến độ đi qua ảnh chụp ở `/run` và worker Agent riêng. Central thay thế ảnh chụp theo workspace và máy trạm, giới hạn 64 mục mỗi máy trên tối đa 100 máy. Bản ghi kết thúc xóa mục cùng UUID sau commit. Desktop ghép ảnh chụp và lịch sử bằng máy trạm cùng UUID. Ảnh chụp hết hạn sau 30 giây và mất khi Central khởi động lại.
+Tiến độ đi qua ảnh chụp ở `/run` và worker Agent riêng. Central thay thế ảnh chụp theo workspace và máy trạm, giới hạn 64 mục mỗi máy trên tối đa 200 máy dùng chung cho mọi workspace. Bản ghi kết thúc xóa mục cùng UUID sau commit. Desktop ghép ảnh chụp và lịch sử bằng máy trạm cùng UUID. Ảnh chụp hết hạn sau 30 giây và mất khi Central khởi động lại.
 
 ## Quyết định v2.5
 

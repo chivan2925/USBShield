@@ -223,7 +223,7 @@ public class HeartbeatCoordinator {
 
         Optional<HeartbeatResponse> responseOpt = adminServerClient.sendHeartbeat(request, agentToken);
         if (responseOpt.isEmpty()) {
-            log.debug("Heartbeat response empty (Server unreachable).");
+            log.debug("Heartbeat response unavailable");
             recoverPolicy(registration);
             return;
         }

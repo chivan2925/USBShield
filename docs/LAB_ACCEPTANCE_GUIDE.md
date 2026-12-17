@@ -58,7 +58,7 @@ Nếu dùng thêm adapter NAT để tải gói, ngắt adapter đó khi chạy c
 
 ### Kiểm hoạt động tệp trên USB (E21)
 
-Phần A là luồng chính để trình bày, Phần B kiểm thêm khi tập dượt. E21 đạt khi Phần A đạt. Mục nào của Phần B FAIL thì báo Owner kèm ghi chú. **Máy** trong các chiều chép là máy Ubuntu đã cài Agent. Windows chỉ chạy Central Desktop và dùng để chuẩn bị tệp trên USB. Mọi thao tác chép đều làm trong **Files** (GNOME Files) trên Ubuntu, chỉ dùng **Copy**/**Paste** ở menu chuột phải hoặc kéo thả. Lệnh terminal chỉ dùng cho phần chuẩn bị, kiểm trạng thái và bước B4.
+Phần A là luồng chính để trình bày, Phần B kiểm thêm khi tập dượt. E21 đạt khi Phần A đạt. Mục nào của Phần B FAIL thì báo Owner kèm ghi chú. **Máy** trong các chiều chép là máy Ubuntu đã cài Agent. Windows chỉ chạy Central Desktop và dùng để chuẩn bị tệp trên USB. Chép tệp trong Phần A và Phần B bằng **Files** (GNOME Files) trên Ubuntu, dùng **Copy**/**Paste** ở menu chuột phải hoặc kéo thả. Dùng terminal cho phần chuẩn bị, kiểm trạng thái ở bước B4 và đối chiếu khi chẩn đoán.
 
 #### Chuẩn bị (trước buổi trình bày)
 
@@ -132,6 +132,66 @@ Không cần trình bày. Làm sau Phần A và ghi kết quả từng mục ri�
 Sau Phần B, dọn tệp thử và chép lại `tai-lieu.txt` theo phần chuẩn bị trước buổi trình bày.
 
 Tệp rất nhỏ có thể chép xong trước khi helper theo dõi được đích. Khi đó lần chép từ USB về máy bằng `nautilus` có thể không có dòng tương ứng. Vì vậy Phần A dùng tệp lớn cho chiều USB → Máy. [ADR 0005](adr/0005-usb-file-activity.md)
+
+#### Chẩn đoán khi thiếu đường dẫn hoặc dòng chép
+
+Lặp lại ca ở Phần A với tệp thử lớn và đích trống. Ghi riêng việc thấy tiến độ và việc thấy dòng sau khi chép xong. Trong lúc Files đang chép, chạy lệnh sau trên Ubuntu để đếm FD theo quyền mở và vị trí, giữ kín tên đường dẫn.
+
+```bash
+sudo ls -l /proc/$(pgrep -nx nautilus)/fd | grep -E '/home/|/tmp/' |
+  awk '{p = substr($0, index($0, " -> ") + 4); print substr($1, 2, 2), (p ~ /\/\.[^/]+\// ? "hidden-dir" : "other")}' |
+  sort | uniq -c
+```
+
+Sau khi chép xong, chờ khoảng 10 giây rồi xem log. `home_events` là số thông báo home có FID mà helper đã đọc, trước khi lọc tiến trình và đường dẫn. `home_mark_errors` xuất hiện trong tổng kết khi helper dừng bình thường.
+
+```bash
+sudo journalctl -u usbshield-file-monitor -b --no-pager | grep -E 'home_mark|home_events|stopped' | tail -5
+```
+
+Đọc các bản ghi cuối còn trong queue ngay sau mỗi ca. Lệnh chỉ in trạng thái và việc có `homePath`. Agent có thể đã gửi và helper có thể đã dọn segment cũ.
+
+```bash
+sudo python3 - <<'PY'
+from collections import deque
+import json
+from pathlib import Path
+
+fields = ("type", "operation", "direction", "evidence", "state")
+records = deque(maxlen=8)
+for path in sorted(Path("/var/lib/usbshield-file-monitor/queue").glob("*.jsonl"))[-3:]:
+    try:
+        with path.open("rb") as segment:
+            for line in segment:
+                if line.endswith(b"\n"):
+                    try:
+                        row = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict):
+                        records.append({**{key: row.get(key) for key in fields},
+                                        "homePath": bool(row.get("homePath"))})
+    except FileNotFoundError:
+        continue
+for record in records:
+    print(json.dumps(record))
+PY
+```
+
+Để đối chiếu với terminal, thay `usb` bằng mount `ntfs3` đã xác nhận ở bước chuẩn bị. Tạo hai thư mục thử trống và chép cùng tên tệp ở cả hai chiều. Sau mỗi `cp`, kiểm queue và Desktop như với Files.
+
+```bash
+usb='/media/TEN_USER/TEN_USB'
+host_test=$(mktemp -d -- "$HOME/usbshield-cp.XXXXXX") &&
+usb_test=$(mktemp -d -- "$usb/usbshield-cp.XXXXXX") &&
+cp -- "$HOME/Demo/tep-lon.iso" "$usb_test/tep-lon.iso"
+```
+
+```bash
+cp -- "${usb_test:?}/tep-lon.iso" "${host_test:?}/tep-lon.iso"
+```
+
+Ghi cho từng chiều và từng ứng dụng kết quả trên Desktop, các trường queue ở trên và số đếm `home_events` nếu có. Một dòng `READ` từ `cp` cho thấy helper thấy nguồn USB nhưng chưa ghép được đích. Dọn hai thư mục thử sau khi đối chiếu.
 
 ### Kiểm audit Allow bị từ chối (E14)
 

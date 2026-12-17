@@ -72,15 +72,15 @@ void detectsOnlyAGoneProcessGeneration() {
     check(processGone(child, *childStart), "after reap the child's generation is gone");
 }
 
-void findsTheUniqueWritableRegularFileInHome() {
+void findsUniqueFilesInHome() {
     const auto process = inspectProcess(getpid());
     const auto home = fs::path("/home") / process.username;
     if (!inUserArea(process, (home / "fixture").string()) || access(home.c_str(), W_OK) != 0) {
-        std::cout << "SKIP findDestination home fixture: no writable unprivileged home\n";
+        std::cout << "SKIP source and destination home fixture: no writable unprivileged home\n";
         return;
     }
     Root root(home);
-    const auto input = root.path / "input";
+    const auto input = root.path / ".input";
     const auto output = root.path / "output";
     std::ofstream(input) << "input";
     Fd readFd(open(input.c_str(), O_RDONLY | O_CLOEXEC));
@@ -89,8 +89,22 @@ void findsTheUniqueWritableRegularFileInHome() {
     writeFully(writeFd.get(), "abcd", 4);
     const auto found = findDestination(process);
     check(found && found->path == output && found->size == 4, "only the writable home file is the destination");
-    Fd another(open((root.path / "other").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600));
-    check(another && !findDestination(process), "two writable home files are ambiguous");
+    {
+        Fd another(open((root.path / "other").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600));
+        check(another && !findDestination(process), "two writable home files are ambiguous");
+    }
+
+    const auto cache = root.path / ".local/share";
+    fs::create_directories(cache);
+    std::ofstream(cache / "input") << "cache";
+    Fd cacheReader(open((cache / "input").c_str(), O_RDONLY | O_CLOEXEC));
+    Fd cacheWriter(open((cache / "output").c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600));
+    check(cacheReader && cacheWriter, "open background files under a hidden directory");
+    const auto source = findSource(process);
+    const auto destination = findDestination(process);
+    check(source && source->path == input && source->size == 5 &&
+          destination && destination->path == output && destination->size == 4,
+          "hidden-directory descriptors must not make the visible source or destination ambiguous");
 }
 void checksTemporaryFilesAgainstTheHomeFilesystem() {
     const auto process = inspectProcess(getpid());
@@ -120,7 +134,7 @@ void checksTemporaryFilesAgainstTheHomeFilesystem() {
 }
 
 int main() {
-    findsTheUniqueWritableRegularFileInHome();
+    findsUniqueFilesInHome();
     checksTemporaryFilesAgainstTheHomeFilesystem();
     auto mounts = parseMounts(
         "43 29 8:33 / /media/user/my\\040usb rw,nosuid shared:2 - ntfs3 /dev/sdc1 rw\n"

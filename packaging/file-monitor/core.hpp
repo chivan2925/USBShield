@@ -80,6 +80,7 @@ struct Event {
 std::optional<std::uint64_t> parseStartTime(const std::string& stat);
 bool enabledFlag(std::optional<bool> current, std::optional<bool> saved);
 bool inUserArea(const Process& process, const std::string& path);
+bool hiddenDirectory(const std::string& path);
 
 class Core {
 public:

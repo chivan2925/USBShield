@@ -28,13 +28,6 @@ std::string parentOf(const std::string& path) {
     return separator == std::string::npos ? std::string{} : path.substr(0, separator);
 }
 
-bool hiddenDirectory(const std::string& path) {
-    for (auto i = path.find('/', 1); i != std::string::npos; i = path.find('/', i + 1)) {
-        if (i + 1 < path.size() && path[i + 1] == '.' && path.find('/', i + 1) != std::string::npos) return true;
-    }
-    return false;
-}
-
 Record observed(const Event& event, const Process& actor, std::string direction, std::string operation) {
     Record record{};
     record.type = "OP";
@@ -75,6 +68,13 @@ bool inUserArea(const Process& process, const std::string& path) {
     if (path.compare(0, 9, "/var/tmp/") == 0) return path.size() > 9;
     const auto prefix = "/home/" + process.username + "/";
     return path.size() > prefix.size() && path.compare(0, prefix.size(), prefix) == 0;
+}
+
+bool hiddenDirectory(const std::string& path) {
+    for (auto i = path.find('/', 1); i != std::string::npos; i = path.find('/', i + 1)) {
+        if (i + 1 < path.size() && path[i + 1] == '.' && path.find('/', i + 1) != std::string::npos) return true;
+    }
+    return false;
 }
 
 Core::Core(Sink sink, Id id, Gone gone) : sink_(std::move(sink)), id_(std::move(id)), gone_(std::move(gone)) {}

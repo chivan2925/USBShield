@@ -16,7 +16,7 @@ The Agent atomically writes `agent/enabled` with `0` or `1` and optional LF. Onl
 
 The helper atomically replaces `/run/usbshield-file-monitor/live.json` at most once per second when its contents change. Systemd creates the directory as root:usbshield with mode 0750. The file has mode 0640. Its schema is `{"schema":1,"generation":n,"items":[...]}`. An empty list clears the view. The file is limited to 64 items and 256 KiB. Each item carries the transfer UUID, copy direction, byte counts, times and available path, actor and device metadata. Strings use the same escaping, truncation and lossy encoding as queue records.
 
-For host-to-USB copies, progress uses the existing write transfer. For USB-to-host copies, the helper pairs the open USB source with the same process's unique writable regular file under `/home/<user>`, `/tmp`, or `/var/tmp`. Temporary paths must be on the filesystem containing `/home`. The sampler keeps metadata and releases all USB descriptors within the event batch. The Agent reads snapshots separately from the durable queue.
+For host-to-USB copies, progress uses the existing write transfer. For USB-to-host copies, the helper looks for the same process's unique writable regular file under `/home/<user>`, `/tmp`, or `/var/tmp`. Temporary paths must be on the filesystem containing `/home`. The helper then checks that the candidate has the same basename as the open USB source. Both `/proc` lookups (the host source and the live host destination) exclude files inside hidden directories before checking for a unique candidate. The sampler keeps metadata and releases all USB descriptors within the event batch. The Agent reads snapshots separately from the durable queue.
 
 ## Record contract
 
